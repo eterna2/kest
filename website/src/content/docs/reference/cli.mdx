@@ -1,0 +1,147 @@
+---
+title: kest CLI Reference
+description: Complete command, flag, JSON output, and exit code reference for kest-devtools.
+---
+import KestCliDemo from '../../../components/KestCliDemo.astro';
+
+The `kest` CLI is shipped by `kest-devtools` (`kest_devtools.cli:main`). Install via `pip install "kest[cli]"` (or `pip install kest-devtools`), and keep it scoped to developer machines, CI pipelines, and oncall/forensic workstations rather than production containers. Invoke via `uv run kest ...` (or `proto run uv -- run kest ...` inside the monorepo).
+
+<KestCliDemo defaultTab="keygen" title="kest-cli — live command walkthrough" />
+
+All usage errors (missing files, invalid arguments, refused flags) emit on stderr and exit with code **`2`**. Verification failures return non-zero exit codes documented below.
+
+---
+
+## `kest dev-keygen`
+
+Generate local `EdDSA` development keys (`workload_priv.pem`, `manifest_signer_priv.pem`, `policy_signer_priv.pem`, `approval_signer_priv.pem`, `ledger_verifier_priv.pem`), `trust_bundle.json`, and optionally sign unsigned `manifest.json` + `policy.cedar` templates.
+
+```bash
+kest dev-keygen \
+  --out <DIR> \
+  [--bundle-id <ID>] \
+  [--sign-dir <DIR>]
+```
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--out <PATH>` | Required | Output directory for keys, `trust_bundle.json`, and signed bundles. |
+| `--bundle-id <STR>` | `dev-local` | Identifier written into `trust_bundle.json`. |
+| `--sign-dir <PATH>` | `None` | Directory containing unsigned `manifest.json` & `policy.cedar` to sign into `--out` as `manifest.jws` & `policy.jws`. |
+
+---
+
+## `kest verify`
+
+Verify SQLite ledger JWS signatures, per-session Merkle DAG hash chains, and optional peer witness ledgers offline.
+
+```bash
+kest verify \
+  --ledger <DB_PATH> \
+  --trust-bundle <JSON_PATH> \
+  [--witness-ledger <DB_PATH> ...] \
+  [--json]
+```
+
+**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `witness_checks` (`list`), `failures` (`list`).
+
+---
+
+## `kest explain`
+
+Reconstruct an offline, payload-free causal timeline for a Kest session from a SQLite ledger.
+
+```bash
+kest explain \
+  --ledger <DB_PATH> \
+  --session-id <SESSION_ID> \
+  --trust-bundle <JSON_PATH> \
+  [--limit <N>] \
+  [--json]
+```
+
+**JSON output fields:** `session_id`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`), and bounded `events` list (`--limit`).
+
+---
+
+## `kest manifest verify`
+
+Verify a signed Agent Manifest (`manifest.jws`) and optional signed Cedar policy bundle (`policy.jws`) offline against `trust_bundle.json`.
+
+```bash
+kest manifest verify \
+  --manifest <MANIFEST_JWS> \
+  --trust-bundle <TRUST_BUNDLE_JSON> \
+  [--policy <POLICY_JWS>] \
+  [--agent <AGENT_ID>] \
+  [--json]
+```
+
+| Option | Description |
+| :--- | :--- |
+| `--manifest <PATH>` | Path to signed `manifest.jws`. |
+| `--trust-bundle <PATH>` | Path to `trust_bundle.json`. |
+| `--policy <PATH>` | Optional signed `policy.jws` to compile and validate Cedar 4.15 syntax. |
+| `--agent <STR>` | Optional `agent_id` charter filter and expiry check. |
+| `--json` | Emit machine-readable JSON (`valid`, `bundle_epoch`, `revocation_epoch`, `agents`, `error_code`). |
+
+---
+
+## `kest policy check`
+
+Compare signed base vs candidate policy/manifest directories and replay golden security fixtures (`kest-policy-diff.json`).
+
+```bash
+kest policy check \
+  --base <BASE_DIR> \
+  --candidate <CANDIDATE_DIR> \
+  --fixtures <FIXTURES_PATH> \
+  --trust-bundle <TRUST_BUNDLE_JSON> \
+  [--out <DIFF_JSON_PATH>] \
+  [--json]
+```
+
+**JSON output fields:** `base_bundle_epoch`, `candidate_bundle_epoch`, `added_tools`, `added_zones`, `added_egress_classes`, `added_mutation_classes`, `increased_max_depth`, `widened_cedar_rules`, `fixture_results` (also written by default to `--out kest-policy-diff.json`). Exits `0` when all golden assertions pass cleanly and neither `bundle_epoch` nor `revocation_epoch` regresses (exits `1` on any regression or epoch rollback).
+
+---
+
+## `kest audit static`
+
+Statically audit a Python application repository for unwrapped tools, unclassified tools missing from `manifest`, and banned raw egress clients.
+
+```bash
+kest audit static \
+  --target <REPO_OR_PKG_DIR> \
+  --manifest <MANIFEST_JSON_OR_JWS> \
+  --policy <POLICY_CEDAR_OR_JWS> \
+  [--inventory <INVENTORY_JSON_PATH>] \
+  [--trust-bundle <TRUST_BUNDLE_JSON>] \
+  [--json]
+```
+
+**JSON output fields:** `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `findings` (tool inventory defaults to `--inventory kest-inventory.json`). Fails non-zero on unwrapped tools or banned direct network egress.
+
+---
+
+## `kest audit runtime`
+
+Execute `pytest` with the `kest_devtools.audit.runtime_tripwire` plugin enabled to detect unguarded outbound sockets or direct tool bypasses dynamically during test runs.
+
+```bash
+kest audit runtime tests/ -v
+```
+
+Security guardrail: refuses `--noconftest` or any `-p` / `--plugin=` option combining `no:` and `runtime_tripwire` (exits with code `2`).
+
+---
+
+## `kest skills install`
+
+Install the 3 bundled Kest v2 customer skills (`kest-ledger-analyze`, `kest-policy-draft`, `kest-app-integrate`) into a coding-agent harness directory with SHA-256 verification manifests.
+
+```bash
+kest skills install \
+  --harness <antigravity|claude|cursor|codex> \
+  --dest <REPO_ROOT> \
+  [--force]
+```

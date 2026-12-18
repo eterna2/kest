@@ -1,0 +1,6 @@
+# actionlint 1.7.12 does not yet natively parse GitHub's `$/` self-repository syntax
+# recommended by zizmor's `self-repository` audit.
+paths:
+  .github/workflows/release*.yml:
+    ignore:
+      - '^reusable workflow call "\$/\.github/workflows/'

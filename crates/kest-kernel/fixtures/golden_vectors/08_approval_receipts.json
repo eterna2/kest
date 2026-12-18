@@ -1,0 +1,16 @@
+{
+  "approval_vectors": [
+    { "id": "valid_approval_clears_confused_deputy", "expected_decision": "Allow", "consumes_jti": true },
+    { "id": "wrong_args_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_ARGS_MISMATCH" },
+    { "id": "wrong_session_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_ARGS_MISMATCH" },
+    { "id": "wrong_agent_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_ARGS_MISMATCH" },
+    { "id": "wrong_tool_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_ARGS_MISMATCH" },
+    { "id": "replayed_jti_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_REPLAYED" },
+    { "id": "untrusted_signer_fails", "expected_decision": "Deny", "denial_code": "APPROVAL_SIGNER_UNTRUSTED" },
+    { "id": "expired_approval_fails", "expected_decision": "Deny", "denial_code": "MANIFEST_EXPIRED" },
+    { "id": "approval_cannot_override_trifecta", "expected_decision": "Deny", "denial_code": "APPROVAL_CANNOT_OVERRIDE_INVARIANT" },
+    { "id": "approval_cannot_override_chinese_wall", "expected_decision": "Deny", "denial_code": "APPROVAL_CANNOT_OVERRIDE_INVARIANT" },
+    { "id": "approval_cannot_override_ceiling", "expected_decision": "Deny", "denial_code": "APPROVAL_CANNOT_OVERRIDE_INVARIANT" },
+    { "id": "approval_cannot_override_session_locked", "expected_decision": "Deny", "denial_code": "APPROVAL_CANNOT_OVERRIDE_INVARIANT" }
+  ]
+}

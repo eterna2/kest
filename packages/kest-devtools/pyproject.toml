@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kest-devtools"
+version = "2.0.0"
+description = "Kest v2 developer CLI, offline ledger verification/explanation, starter templates, and shippable skills"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+authors = [{ name = "eterna2", email = "ceilingcat@kest.sh" }]
+license = { text = "Apache-2.0" }
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Security",
+]
+dependencies = [
+  "kest-runtime>=2.0.0,<3.0.0",
+  "typer>=0.16",
+  "ruff>=0.15",
+  "pytest>=8.4",
+]
+
+[project.scripts]
+kest = "kest_devtools.cli:main"
+
+[project.urls]
+Homepage = "https://kest.sh"
+Documentation = "https://kest.sh/reference/cli/"
+Repository = "https://github.com/eterna2/kest"
+Changelog = "https://kest.sh/architecture/changelog/"
+Issues = "https://github.com/eterna2/kest/issues"
+
+[tool.uv.sources]
+kest-runtime = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kest_devtools"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"skills" = "kest_devtools/_bundled_skills"
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]

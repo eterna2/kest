@@ -1,0 +1,53 @@
+{
+  "algorithms": ["EdDSA", "ES256"],
+  "all_typs": [
+    "application/kest-manifest+jws",
+    "application/kest-policy+jws",
+    "application/kest-pop+jws",
+    "application/kest-lineage+jws",
+    "application/kest-entry+jws",
+    "application/kest-approval+jws"
+  ],
+  "jwk_rejections": [
+    {
+      "id": "reject_private_d_eddsa",
+      "alg": "EdDSA",
+      "jwk": {
+        "kty": "OKP",
+        "crv": "Ed25519",
+        "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "d": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+      },
+      "expected_error": "MANIFEST_SIGNATURE_INVALID"
+    },
+    {
+      "id": "reject_private_d_es256",
+      "alg": "ES256",
+      "jwk": {
+        "kty": "EC",
+        "crv": "P-256",
+        "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        "y": "BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB",
+        "d": "CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+      },
+      "expected_error": "MANIFEST_SIGNATURE_INVALID"
+    },
+    {
+      "id": "reject_wrong_crv",
+      "alg": "EdDSA",
+      "jwk": {
+        "kty": "OKP",
+        "crv": "Ed448",
+        "x": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      },
+      "expected_error": "MANIFEST_SIGNATURE_INVALID"
+    }
+  ],
+  "cross_role_duplicate_kid_rejected": true,
+  "alg_mismatch_rejected": true,
+  "not_after_boundary": {
+    "not_after": 1700000100,
+    "valid_at": 1700000100,
+    "expired_at": 1700000101
+  }
+}

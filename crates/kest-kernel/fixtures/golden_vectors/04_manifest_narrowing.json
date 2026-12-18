@@ -1,0 +1,19 @@
+{
+  "bundle_rejections": [
+    { "id": "reject_wildcard_tool", "kind": "wildcard_tool", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "reject_wildcard_zone", "kind": "wildcard_zone", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "reject_undeclared_tool", "kind": "undeclared_tool", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "reject_undeclared_zone", "kind": "undeclared_zone", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "reject_undeclared_quarantine", "kind": "undeclared_quarantine", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "reject_overlapping_coi_groups", "kind": "overlapping_coi_groups", "expected_error": "MANIFEST_SIGNATURE_INVALID" }
+  ],
+  "narrowing_checks": {
+    "chartered_intersection_enforces_narrower_child_and_enforce_dominates_shadow": true,
+    "remaining_depth_zero_denies": "MAX_DEPTH_EXCEEDED",
+    "ephemeral_disallowed_denies": "SUBAGENT_UNCHARTERED",
+    "ephemeral_both_some_denies": "MANIFEST_CEILING_EXCEEDED",
+    "ephemeral_both_none_denies": "MANIFEST_CEILING_EXCEEDED",
+    "lineage_jws_budget_bytes": 2048,
+    "over_budget_denies": "MANIFEST_CEILING_EXCEEDED"
+  }
+}

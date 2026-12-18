@@ -5,31 +5,80 @@ inheritedBy:
 
 tasks:
   install:
-    command: "uv sync --all-extras"
+    command: "proto run uv -- sync --all-extras --all-packages"
+    options:
+      mutex: "uv-sync"
     inputs:
       - "pyproject.toml"
-      - "uv.lock"
+      - "/uv.lock"
 
   test:
-    command: "uv run pytest"
+    command: "proto run uv -- run --no-sync pytest"
     deps:
       - "install"
+    options:
+      mutex: "uv-sync"
     inputs:
       - "src/**/*"
       - "tests/**/*"
 
   lint:
-    command: "uv run ruff check ."
+    command: "proto run uv -- run --no-sync ruff check ."
     deps:
       - "install"
+    options:
+      mutex: "uv-sync"
+    inputs:
+      - "src/**/*"
+      - "python/**/*"
+      - "tests/**/*"
+      - "/pyproject.toml"
 
   format:
-    command: "uv run ruff format ."
+    command: "proto run uv -- run --no-sync ruff format --check ."
     deps:
       - "install"
-      - "isort"
+    options:
+      mutex: "uv-sync"
+    inputs:
+      - "src/**/*"
+      - "python/**/*"
+      - "tests/**/*"
+      - "/pyproject.toml"
+
+  format-fix:
+    command: "proto run uv -- run --no-sync ruff format ."
+    deps:
+      - "install"
+    options:
+      runInCI: false
+      mutex: "uv-sync"
+    inputs:
+      - "src/**/*"
+      - "python/**/*"
+      - "tests/**/*"
+      - "/pyproject.toml"
 
   isort:
-    command: "uv run ruff check --select I --fix ."
+    command: "proto run uv -- run --no-sync ruff check --select I --fix ."
     deps:
       - "install"
+    options:
+      runInCI: false
+      mutex: "uv-sync"
+    inputs:
+      - "src/**/*"
+      - "python/**/*"
+      - "tests/**/*"
+      - "/pyproject.toml"
+
+  typecheck:
+    command: "proto run uv -- run --no-sync mypy src --config-file ../../pyproject.toml"
+    deps:
+      - "install"
+    options:
+      mutex: "uv-sync"
+    inputs:
+      - "src/**/*"
+      - "pyproject.toml"
+      - "/pyproject.toml"

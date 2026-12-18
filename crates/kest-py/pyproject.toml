@@ -1,0 +1,47 @@
+[build-system]
+requires = ["maturin>=1.14,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "kest-kernel"
+version = "2.0.0"
+description = "PyO3 FFI bindings for the Kest v2 pure-data Rust kernel"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+authors = [{ name = "eterna2", email = "ceilingcat@kest.sh" }]
+license = { text = "Apache-2.0" }
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Rust",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Security",
+]
+dependencies = []
+
+[project.urls]
+Homepage = "https://kest.sh"
+Documentation = "https://kest.sh/reference/rust-kernel-ffi/"
+Repository = "https://github.com/eterna2/kest"
+Changelog = "https://kest.sh/architecture/changelog/"
+Issues = "https://github.com/eterna2/kest/issues"
+
+[tool.maturin]
+module-name = "kest_kernel._kest_kernel"
+python-source = "python"
+bindings = "pyo3"
+profile = "release"
+
+[tool.uv]
+exclude-newer = "7 days"
+cache-keys = [
+  { file = "Cargo.toml" },
+  { file = "src/**/*.rs" },
+  { file = "../kest-kernel/src/**/*.rs" },
+]

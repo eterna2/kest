@@ -1,0 +1,78 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'library'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/crates/kest-py/Cargo.toml'
+      - '/crates/kest-py/pyproject.toml'
+      - '/crates/kest-py/src/**/*'
+      - '/crates/kest-kernel/src/**/*'
+
+  test:
+    command: 'proto run uv -- run pytest --cov=kest_runtime --cov-report=term-missing --cov-fail-under=85'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/crates/kest-py/python/**/*'
+      - '/crates/kest-py/src/**/*'
+      - '/crates/kest-kernel/src/**/*'
+
+  lint:
+    command: 'proto run uv -- run ruff check src tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run ruff format --check src tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run mypy src tests --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/crates/kest-py/python/**/*'

@@ -1,79 +1,113 @@
 # Contributing to Kest
 
-Thank you for your interest in contributing to the Kest toolkit. This repository operates as a polyglot monorepo and employs a unified toolchain to manage everything from Python builds to Dockerized integration labs.
-
-This document outlines the **Ways of Working**, **Toolchain Usage**, and **High-Level Principles** that govern the repo.
+Thank you for helping harden AI agent infrastructure. Kest `v2.0.0` uses a polyglot **Rust + Python + Astro/Starlight** monorepo orchestrated by [proto](https://moonrepo.dev/proto) and [moon](https://moonrepo.dev/moon).
 
 ---
 
-## 1. Development Environment & Toolchain
+## 1. Prerequisites & Pinned Toolchain
 
-We strictly manage our development environment using `proto` and `moon` to guarantee deterministic builds across all platforms. 
+Install `proto` and let it provision every pinned language runtime defined in `.prototools` (`moon`, `uv`, `rust`, `python`, `node`, `bun`):
 
-- **[Proto](https://moonrepo.dev/proto)**: The foundational version manager. It manages the exact versions of the underlying tools (`moon`, `uv`, `node`, `rust`) used in this project.
-- **[Uv](https://github.com/astral-sh/uv)**: The exclusive Python package manager (we do not use `poetry` or `pip` for internal package management).
-- **[Moonrepo](https://moonrepo.dev/)**: The universal task orchestrator used to execute builds, tests, and environment provisioning.
-
-### Initializing the Environment
-When you clone the repository, ensure `proto` is installed on your system. 
 ```bash
-# Install proto if you haven't already
-curl -fsSL https://moonrepo.dev/install/proto.sh | bash
-
-# Install the exact tool versions specified in `.prototools`
-proto use
+proto install --yes
+proto status
 ```
 
-### Essential Moon Commands
-The `moon` runner coordinates everything. You generally do not invoke `uv` or `docker` directly for high-level tasks.
+Verify the full local workspace health and CI pipeline:
 
-- **`moon run kest-core-python:test`**: Run all isolated unit tests in the core Python library.
-- **`moon run kest-lab:up`**: Provision the secure Docker sandbox (SPIRE, OPA, Keycloak, etc.).
-- **`moon run kest-core-python:test-live`**: Run live integration tests against the `kest-lab` sandbox. (This runs `kest-lab:up` automatically).
-- **`moon run sync-docs`** & **`moon run serve-site`**: Synchronize markdown files and spin up the local Next.js documentation site.
-
-> **Requirement**: Every functional change to the core library MUST pass both the unit tests (`test`) and the live integration tests (`test-live`) prior to merging a pull request.
+```bash
+proto run moon -- ci
+```
 
 ---
 
-## 2. Organization of the Project
+## 2. Repository Structure
 
-The monorepo is partitioned functionally to strictly separate pure logic from presentation and integration layers:
-
-- **`libs/kest-core/python`**: The core framework. Contains pure Python logic, models, cryptography, and OpenTelemetry bindings. It contains absolutely NO framework-specific or presentation logic (e.g., no FastAPI/Flask code).
-- **`showcase/`**: End-to-end demonstrations. This includes `kest-lab` (our zero-trust Docker integration lab) and other deployment examples.
-- **`website/`**: The Next.js repository containing the official `eterna2.github.io/kest` documentation.
-- **`.agents/`**: Contains shared intelligence, workflows, and strict rules for AI agents (Gemini, Cursor) operating within the repository.
-- **`spec/`**: Home to the immutable Kest structural specifications (e.g., `SPEC-v0.3.0.md`) and the dynamic `learnings/` directory which documents known gotchas, spec deviations, and production risks.
-
----
-
-## 3. General Developer Guide & Architectural Principles
-
-Our architecture is built on a foundation of transparency, simplicity, and portability. Every contribution MUST adhere to the following principles:
-
-1. **Test-Driven Development (TDD)**
-   - Tests MUST be written *before* the domain logic.
-   - Unit tests must be co-located with the source code using the `_test.py` suffix.
-   - Mocking is ONLY permitted for asserting inputs passed to external boundaries (e.g., HTTP clients, file system). Do not mock internal domain logic.
-2. **KISS & Single Responsibility (SRP)**
-   - Favor simple, readable logic over clever abstractions. Each component must do exactly one thing.
-3. **Dependency Injection (DI)**
-   - Rely on injecting dependencies natively (e.g. `OPAPolicyEngine`, `OAuthCliProvider`) rather than hardcoding instantiations deep inside domain logic.
-4. **Decoupling**
-   - Separate domain logic completely from presentation and integration logic.
-5. **Absolute Python Imports**
-   - Use absolute imports (e.g., `from kest.core.context import ...`) instead of relative imports (`from .context import ...`) to maintain clarity when dealing with namespace packages.
-6. **Record Architecture Learnings**
-   - **Crucial**: Before beginning any task on `kest-core`, you must read the current `spec/learnings/<version>/LEARNINGS.md`. If you fix a non-trivial bug or deviate from the spec, you must append your findings to the `LEARNINGS.md` document, ensuring future developers (or AI agents) do not make the same mistake.
+| Path | Responsibility | Constraints |
+| :--- | :--- | :--- |
+| `crates/kest-kernel/` | Pure-data Rust Cedar 4.15 + Stage 1B invariants + crypto + Merkle DAG verifier | **Zero I/O, zero FFI, zero network.** Enforced by `kest-monorepo:check-kernel-no-io` & Semgrep. Coverage `>= 90%`. |
+| `crates/kest-py/` | PyO3 `abi3-py311` Python extension wrapper (`kest-kernel`) | Releases the GIL during heavy cryptographic/policy calls (`test_bindings.py`). |
+| `packages/kest/` | Top-level PyPI meta-package (`kest`, `[cli]`, `[all]`) re-exporting `kest_runtime` | Base install pulls `kest-runtime` only (no CLI/dev dependencies); verified by `test_kest_meta.py`. |
+| `packages/kest-runtime/` | Python runtime SDK, SQLite WAL store, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
+| `packages/kest-devtools/` | `kest` CLI, offline ledger audit tools, bundled skills (`skills/` -> `_bundled_skills`) | Skills must validate cleanly via `proto run moon -- run kest-devtools:validate-skills`. |
+| `examples/` | 5 focused `main.py` examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`) + 2 E2E suites (`research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
+| `tests/bdd/` | 30 Outside-In BDD scenarios across all user journeys (25 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
+| `website/` | Astro + Starlight (`kest.sh`) docs portal, API reference & blog | Cross-platform Bun build (`dist/` static export). |
+| `archived/v0.3/` | Historical Kest `v0.3.x` snapshot | **Strictly read-only — never modify files under `archived/`.** |
 
 ---
 
-## 4. Human & AI Collaboration
+## 3. Common Development Commands
 
-This repository is optimized for autonomous and AI-assisted development, natively integrating with the [Gemini CLI](https://geminicli.com) and the **Superpowers** workflow framework.
+```bash
+# Rust kernel tests, clippy, formatting, and latency SLO
+proto run moon -- run kest-kernel:test kest-kernel:lint kest-kernel:format kest-monorepo:check-kernel-no-io
+proto run cargo -- test -p kest-kernel --release --test latency_slo
 
-If you are using AI to assist in your contributions:
-1. Run `moon run setup-gemini-cli` to install standard multi-agent orchestration skills to your local `.agents` root. 
-2. Use `moon run gemini` to boot the assistant with active context.
-3. Enforce the use of the `@verify` workflow before submitting changes to ensure automated testing standards are strictly met.
+# PyO3 abi3 bindings & isolated wheel check
+proto run moon -- run kest-py:install kest-py:test kest-py:typecheck
+
+# Python SDK, coverage gate (>= 85%), and DevTools
+proto run moon -- run kest-runtime:test kest-runtime:lint kest-runtime:typecheck
+proto run uv -- run --with pytest-cov pytest packages/kest-runtime/tests --cov=kest_runtime --cov-fail-under=85
+proto run moon -- run kest-devtools:test kest-devtools:lint kest-devtools:validate-skills
+
+# Outside-In BDD suites (M1 + M2)
+proto run moon -- run kest-monorepo:bdd-m1 kest-monorepo:bdd-m2
+
+# Documentation website
+proto run moon -- run website:install website:typecheck website:build
+```
+
+---
+
+## 4. Non-Negotiable Architecture Rules
+
+1. **Pure-Data Kernel**: `crates/kest-kernel` must never depend on `pyo3`, `tokio`, `reqwest`, `rusqlite`, `sqlx`, `hyper`, or use `std::fs`/`std::net`/`std::process`/`std::env`. All I/O belongs in `packages/kest-runtime`.
+2. **Fail-Closed Enforcement**: Never swallow `KestDeniedError`, default missing manifests to permissive mode, or construct `ExecutionPermit` outside `packages/kest-runtime/src/kest_runtime/`.
+3. **Key Hygiene**: Use `kest dev-keygen` exclusively for ephemeral local development or tests generated at runtime. Never commit real private keys, API tokens, or credentials.
+4. **Outside-In TDD**: New capabilities start with user-journey acceptance criteria in `tests/bdd/` and end-to-end verification before claiming completion.
+5. **Immutable Archive**: Never edit, format, or delete files inside `archived/`.
+
+---
+
+## 5. Security & CI Expectations
+
+Every pull request runs:
+- Functional & coverage gates in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+- Security scanning in [`.github/workflows/security.yml`](.github/workflows/security.yml):
+  - **Semgrep SAST** (`p/python`, `p/rust`, `p/typescript`, `p/owasp-top-ten`, `p/secrets`, `p/github-actions`, and repo-specific invariants in `.semgrep/kest-security.yml`)
+  - **CodeQL** (`python`, `rust`, `javascript-typescript`, `actions`)
+  - **Supply Chain Audits** (`cargo-audit`, `cargo-deny` with `deny.toml`, `pip-audit`, `bun audit`)
+  - **Secrets & Workflows** (`gitleaks`, `actionlint`, `zizmor`)
+
+---
+
+## 6. Release & PyPI OIDC Trusted Publishing
+
+Each published PyPI distribution has its own dedicated GitHub Actions release workflow so PyPI Trusted Publisher / Pending Publisher rules map 1:1 to a distinct workflow filename. Every release workflow gates `attest` and `publish-pypi` behind `verify-docs-and-examples` and publishes via GitHub OIDC (`environment: pypi`, `id-token: write`).
+
+1. **GitHub Actions Environment:** Create deployment environment **`pypi`** (optionally require tag/reviewer protection).
+2. **PyPI Trusted Publishers (`Owner: eterna2`, `Repository: kest`, `Environment: pypi`):** Register the matching distinct workflow filename on each PyPI project:
+
+| PyPI Package | Workflow Filename | Trigger Tags |
+| :--- | :--- | :--- |
+| **`kest`** *(existing project)* | `release.yml` | `v*.*.*`, `kest-v*.*.*` |
+| **`kest-kernel`** *(pending publisher)* | `release-kest-kernel.yml` | `v*.*.*`, `kest-kernel-v*.*.*` |
+| **`kest-runtime`** *(pending publisher)* | `release-kest-runtime.yml` | `v*.*.*`, `kest-runtime-v*.*.*` |
+| **`kest-devtools`** *(pending publisher)* | `release-kest-devtools.yml` | `v*.*.*`, `kest-devtools-v*.*.*` |
+
+> **First release tip:** For the initial `v2.0.0` publish, tag packages in dependency order (`kest-kernel-v2.0.0` -> `kest-runtime-v2.0.0` -> `kest-devtools-v2.0.0` -> `kest-v2.0.0`) or publish cleanly once all 4 workflows complete, since `kest-runtime` depends on `kest-kernel` and `kest`/`kest-devtools` depend on `kest-runtime`.
+
+---
+
+## 7. Pull Request Checklist
+
+- [ ] No files touched under `archived/`
+- [ ] `proto run moon -- ci` passes cleanly
+- [ ] `pytest tests/bdd -v` passes all 30 scenarios with `0` skipped
+- [ ] `ruff check`, `ruff format --check`, `mypy`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings` pass
+- [ ] Rust kernel line coverage `>= 90%`; Python runtime coverage `>= 85%`
+- [ ] Any new CLI flag, adapter, policy rule, or skill is documented in `README.md`, `CHANGELOG.md`, and `website/src/content/`
+- [ ] Breaking or public changes update `examples/` & `website/src/content/` and pass `proto run moon -- run kest-monorepo:verify-release-docs-and-examples` before release
+- [ ] GitHub Action workflows (if modified) pin every `uses:` target to a full 40-character commit SHA

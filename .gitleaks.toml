@@ -1,0 +1,16 @@
+title = "Kest v2 Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore read-only v0.3 archive, lockfiles, and synthetic CANARY_* test values"
+regexes = [
+  '''CANARY_[A-Z0-9_]+''',
+]
+paths = [
+  '''^archived/''',
+  '''^uv\.lock$''',
+  '''^Cargo\.lock$''',
+  '''^website/bun\.lock$''',
+]

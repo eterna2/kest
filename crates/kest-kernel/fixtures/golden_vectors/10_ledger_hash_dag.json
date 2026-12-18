@@ -1,0 +1,14 @@
+{
+  "ledger_vectors": [
+    "linear_chain_verified",
+    "indeterminate_entries_counted_and_verified",
+    "handoff_in_dual_parent_witness_verified",
+    "one_byte_tamper_rejected",
+    "seq_gap_rejected",
+    "broken_parent_hash_rejected",
+    "signer_not_after_exceeded_rejected",
+    "issuer_id_mismatch_rejected",
+    "extra_unknown_claim_rejected",
+    "witness_tail_truncation_detected"
+  ]
+}

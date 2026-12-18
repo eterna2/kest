@@ -2,37 +2,54 @@
 
 ## Supported Versions
 
-Please upgrade to the latest versions for the most recent security patches. Currently, the active branch and the latest release tag are fully supported.
+Only the current Kest `v2.x` architecture is actively maintained and receives security patches. Legacy `v0.3.x` code under `archived/v0.3/` is historical and unsupported.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| >= 0.3.x| :white_check_mark: |
-| < 0.3.0 | :x:                |
+| Version | Supported |
+| :--- | :--- |
+| `2.0.x` | :white_check_mark: Active security support |
+| `< 2.0.0` (archived `v0.3.x`) | :x: Unsupported / end-of-life |
 
-## Common Platform Enumeration (CPE)
+**CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.0.0:*:*:*:*:*:*:*`
 
-If you are incorporating Kest into an SBOM (Software Bill of Materials) or configuring internal vulnerability scanners, use the following CPE v2.3 identifier structure:
-
-```text
-cpe:2.3:a:eterna2:kest:<VERSION>:*:*:*:*:*:*:*
-```
-
-Example for version `0.3.0`:
-```text
-cpe:2.3:a:eterna2:kest:0.3.0:*:*:*:*:*:*:*
-```
+---
 
 ## Reporting a Vulnerability
 
-Security issues should be reported **privately** so they can be addressed before public disclosure.
+**Please do not report security vulnerabilities through public GitHub issues, pull requests, or discussions.**
 
-1. **Do not** file a public GitHub issue for a security vulnerability.
-2. Use **[GitHub Private Vulnerability Reporting](https://github.com/eterna2/kest/security/advisories/new)** to disclose the issue confidentially. This is the preferred reporting path.
-3. Be sure to include:
-   - A description of the vulnerability and its potential impact.
-   - A proof-of-concept (POC) or detailed steps to reproduce.
-   - The version of Kest you tested against.
+Instead, report vulnerabilities privately via GitHub Security Advisories:
 
-We will acknowledge receipt and send regular updates until the issue is resolved.
+- **GitHub Private Reporting:** <https://github.com/eterna2/kest/security/advisories/new>
 
-> **Note**: Private vulnerability reporting must be enabled in the repository settings. If the link above is unavailable, please open a [GitHub Security Advisory](https://github.com/eterna2/kest/security/advisories) instead.
+When reporting an issue, please include:
+1. Affected crate, package, or component (`kest-kernel`, `kest-py`, `kest-runtime`, `kest-devtools`, adapter, or workflow).
+2. Minimal reproduction steps, payload/policy/manifest fixture (sanitized of real secrets), or proof-of-concept.
+3. Security impact (e.g., policy bypass, Stage 1B invariant evasion, manifest signature spoofing, ledger tampering, privilege escalation).
+
+### Response Targets
+- **Initial Acknowledgment:** Within 48 hours
+- **Triage & Severity Assessment:** Within 7 days
+- **Coordinated Fix & Advisory:** Prioritized by severity (Critical/High targeted within 7–14 days)
+
+---
+
+## Kest v2 Security Architecture Guarantees
+
+Kest is security infrastructure designed with defense-in-depth:
+
+1. **Fail-Closed Default**: Missing manifests, invalid signatures, expired or revoked keys, malformed policies, or corrupted SQLite ledger state halt execution via `KestDeniedError` rather than degrading to permissive behavior.
+2. **Non-Bypassable Stage 1B Invariants**: Even if a customer Cedar policy permits a tool call, the Rust kernel unconditionally enforces **Lethal Trifecta**, **Confused Deputy**, and **Chinese Wall** invariants across the full session DAG lineage.
+3. **Pure-Data Kernel Isolation**: Cryptographic signature verification (`EdDSA` / `ES256`), RFC 8785 canonicalization, Cedar evaluation, and Merkle proof checks run in `crates/kest-kernel` with zero filesystem, network, or subprocess syscalls.
+4. **Tamper-Evident Execution Ledger**: Decision records are persisted in SQLite WAL and hash-chained via parent event hashes (`kest verify`).
+5. **Key Hygiene**: `kest dev-keygen` is intended solely for local development and ephemeral test generation. Production deployments should store signing keys in HSM/KMS-backed keystores and distribute only public verification keys inside `TrustBundle` manifests.
+
+---
+
+## Continuous Security Verification
+
+This repository enforces automated security checks in GitHub Actions (`.github/workflows/security.yml`, `.github/workflows/scorecard.yml`, `.github/workflows/release*.yml`):
+
+- **SAST**: Semgrep (language + OWASP + secrets + Actions + custom `.semgrep/kest-security.yml` architectural invariant rules) and GitHub CodeQL (`python`, `rust`, `javascript-typescript`, `actions`).
+- **Dependency & License Auditing**: `cargo-audit` (RustSec), `cargo-deny` (`deny.toml`), `pip-audit` (strict locked export), and `bun audit` (`website/`).
+- **Secret Scanning**: Gitleaks across full commit history (`.gitleaks.toml`).
+- **Workflow & Supply-Chain Hardening**: Full 40-char commit SHA pinning on all GitHub Actions, `zizmor`, `actionlint`, OpenSSF Scorecard, OIDC PyPI Trusted Publishing, and SLSA build provenance attestations (`actions/attest-build-provenance`).

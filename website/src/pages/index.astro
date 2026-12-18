@@ -1,0 +1,431 @@
+---
+import { getCollection } from 'astro:content';
+import EditorialLayout from '../layouts/EditorialLayout.astro';
+import KestCliDemo from '../components/KestCliDemo.astro';
+import KestHowItWorks from '../components/KestHowItWorks.astro';
+
+const posts = (await getCollection('blog'))
+  .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
+  .slice(0, 3);
+
+const pythonSnippet = `from pathlib import Path
+from kest import (
+    CoalescedCommitCoordinator, KestDeniedError,
+    KestRuntime, SignerConfig, SqliteCoalescedStore,
+)
+
+store = SqliteCoalescedStore(Path("kest.db"), synchronous="FULL")
+await store.initialize()
+
+runtime = KestRuntime.from_bundle(
+    Path("trust_bundle.json").read_text(),
+    Path("manifest.jws").read_text(),
+    Path("policy.jws").read_text(),
+    agent_id="research-lead",
+    workload_signer=SignerConfig(kid="workload-dev-1", alg="EdDSA", private_pkcs8_pem=work_pem),
+    ledger_signer=SignerConfig(kid="ledger-dev-1", alg="EdDSA", private_pkcs8_pem=ledger_pem, issuer_id="kest-dev-local"),
+    coordinator=CoalescedCommitCoordinator(store),
+)
+
+session = runtime.new_session("sess-ma-diligence")
+async with runtime.guard(session, "read_client_a_memo", {"doc": "q3"}) as permit:
+    await permit.inspect_response(b'{"memo": "confidential"}')`;
+
+const cedarSnippet = `// Stage 2 (Cedar 4.15) — Declarative allow rule
+@id("org:allow-clean-egress")
+permit(
+  principal,
+  action == Kest::Action::"ToolCall",
+  resource
+) when {
+  resource.egress_class != "none" &&
+  !context.session.taints.contains("untrusted_input")
+};
+
+// Stage 1B (Rust Kernel) — Non-bypassable invariant even if approved
+// Untrusted input + sensitive data + external egress ->
+//   DenialCode::LETHAL_TRIFECTA_BLOCK
+//   (Approval JWS cannot override: APPROVAL_CANNOT_OVERRIDE_INVARIANT)`;
+
+const cliSnippet = `$ kest verify --ledger kest.db --trust-bundle trust_bundle.json --json
+{
+  "merkle_verified": true,
+  "verified_entries": 14,
+  "sessions_verified": 2,
+  "failures": []
+}
+
+$ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle trust_bundle.json --json
+{
+  "causal_summary": {
+    "denial_code": "LETHAL_TRIFECTA_BLOCK",
+    "first_untrusted_entry_id": "ent-a1b2c3d4e5f6..."
+  }
+}`;
+---
+<EditorialLayout
+  title="kest — In-Process Security & Audit SDK for Python AI Agents"
+  description="Kest is an in-process security and audit SDK for Python AI agents. Block prompt-injection data leaks, prevent unauthorized tool actions across subagents, and keep a tamper-evident audit trail—enforced in pure Rust with no external proxy or LLM judge."
+  currentPath="/"
+>
+  <!-- Band 1: Hero -->
+  <section class="band band-hero">
+    <div class="wrap">
+      <div class="split">
+        <div>
+          <p class="eyebrow">Open-Source Runtime Security for Python AI Agents</p>
+          <h1 class="display-title">
+            Give AI agents autonomy without <em>unbounded</em> risk
+          </h1>
+          <p class="lede">
+            Kest is an in-process security and audit SDK for Python AI agents. Drop it around your tools, APIs, and subagents to block prompt-injection data leaks, prevent unauthorized actions, and keep a tamper-evident record of every decision—enforced in pure Rust with zero external proxies or LLM judges.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="/guides/getting-started/">Quick Start</a>
+            <a class="btn btn-secondary" href="/reference/python-sdk/">API Reference</a>
+            <a class="btn btn-secondary" href="/blog/">Engineering Blog</a>
+          </div>
+          <div class="cmd-box">
+            <code>uv add "kest[cli]"</code>
+            <button type="button" class="copy-btn" data-copy-text='uv add "kest[cli]"'>Copy</button>
+          </div>
+          <p style="margin-top: 0.75rem; margin-bottom: 0.5rem; font-size: 0.9rem; color: var(--ink-muted);">
+            Official site: <a href="https://kest.sh">https://kest.sh</a> &middot;
+            PyPI packages: <a href="https://pypi.org/project/kest/"><code>kest</code></a>,
+            <a href="https://pypi.org/project/kest-kernel/"><code>kest-kernel</code></a>,
+            <a href="https://pypi.org/project/kest-runtime/"><code>kest-runtime</code></a>,
+            <a href="https://pypi.org/project/kest-devtools/"><code>kest-devtools</code></a> &middot;
+            Built with <a href="https://antigravity.google/">Google Antigravity</a>
+          </p>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.25rem;">
+            <a href="https://kest.sh"><img src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
+            <a href="https://pypi.org/project/kest/"><img src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
+            <a href="https://pypi.org/project/kest-kernel/"><img src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>
+            <a href="https://pypi.org/project/kest-runtime/"><img src="https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime" alt="PyPI - kest-runtime" /></a>
+            <a href="https://pypi.org/project/kest-devtools/"><img src="https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools" alt="PyPI - kest-devtools" /></a>
+            <a href="https://scorecard.dev/viewer/?uri=github.com/eterna2/kest"><img src="https://api.scorecard.dev/projects/github.com/eterna2/kest/badge" alt="OpenSSF Scorecard" /></a>
+            <a href="https://www.bestpractices.dev/projects/12453"><img src="https://www.bestpractices.dev/projects/12453/badge" alt="OpenSSF Best Practices" /></a>
+            <a href="https://antigravity.google/"><img src="https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white" alt="Coded with Google Antigravity" /></a>
+          </div>
+        </div>
+
+        <div class="proof-card" aria-label="Interactive Kest code and verification examples">
+          <div class="proof-tabs" role="tablist" aria-label="Kest integration layers">
+            <button type="button" class="proof-tab" role="tab" tabindex="0" aria-selected="true" aria-controls="panel-python" id="tab-python">
+              1. Guard (Python)
+            </button>
+            <button type="button" class="proof-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="panel-cedar" id="tab-cedar">
+              2. Policy &amp; Stage 1B
+            </button>
+            <button type="button" class="proof-tab" role="tab" tabindex="-1" aria-selected="false" aria-controls="panel-cli" id="tab-cli">
+              3. Offline Proof (CLI)
+            </button>
+          </div>
+
+          <pre class="proof-panel" id="panel-python" role="tabpanel" tabindex="0" aria-labelledby="tab-python"><code>{pythonSnippet}</code></pre>
+          <pre class="proof-panel" id="panel-cedar" role="tabpanel" tabindex="0" aria-labelledby="tab-cedar" hidden><code>{cedarSnippet}</code></pre>
+          <pre class="proof-panel" id="panel-cli" role="tabpanel" tabindex="0" aria-labelledby="tab-cli" hidden><code>{cliSnippet}</code></pre>
+
+          <div class="proof-footer">
+            <span>crate: kest-kernel (zero I/O, abi3-py311)</span>
+            <span>fail-closed: KestDeniedError</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 2: Threat Model -->
+  <section class="band band-subtle">
+    <div class="wrap">
+      <p class="eyebrow">01 · Threat Elimination</p>
+      <h2 class="section-title">Why prompt guardrails fail when <em>agents chain tools</em></h2>
+      <p class="lede">
+        System prompts are advisory text. Once untrusted content enters an LLM context window, Kest enforces deterministic security invariants outside the model loop before a socket opens or a secret leaks.
+      </p>
+
+      <div class="grid-3">
+        <article class="card">
+          <div><span class="pill pill-deny">LETHAL_TRIFECTA_BLOCK</span></div>
+          <h3>Lethal Trifecta</h3>
+          <p>
+            Automatically detects when a session combines <strong>untrusted external input</strong>, <strong>sensitive data/secrets</strong>, and <strong>external egress</strong>—halting exfiltration at the HTTPX, MCP, or tool boundary.
+          </p>
+          <a class="card-link" href="/guides/stage-1b-invariants/#3-lethal-trifecta-lethal_trifecta_block">Inspect Trifecta invariant →</a>
+        </article>
+
+        <article class="card">
+          <div><span class="pill pill-warn">CONFUSED_DEPUTY_BLOCK</span></div>
+          <h3>Confused Deputy &amp; Spoofing</h3>
+          <p>
+            Verifies every hop via <code>EdDSA</code> / <code>ES256</code> signed manifests, PoP headers (<code>Kest-PoP</code>), and monotonic child limits (<code>max_depth</code>, <code>MANIFEST_CEILING_EXCEEDED</code>).
+          </p>
+          <a class="card-link" href="/guides/manifests-and-trust-bundles/">Inspect Manifest crypto →</a>
+        </article>
+
+        <article class="card">
+          <div><span class="pill pill-zone">CHINESE_WALL_CONFLICT</span></div>
+          <h3>Chinese Wall &amp; Zone Locks</h3>
+          <p>
+            Locks mutually exclusive tenant or client zones across a session lineage—including two-phase response scanning (<code>POST_RESPONSE_ZONE_VIOLATION</code>)—stopping M&amp;A and multi-tenant cross-bleed.
+          </p>
+          <a class="card-link" href="/guides/writing-cedar-policies/">Inspect COI zones →</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 3: Architecture Pipeline -->
+  <section class="band">
+    <div class="wrap">
+      <p class="eyebrow">02 · Pure-Rust Kernel Isolation</p>
+      <h2 class="section-title">Three-stage kernel evaluation with <em>zero I/O in Rust</em></h2>
+      <p class="lede">
+        <code>crates/kest-kernel</code> never opens a file, socket, or environment variable. Python passes canonical JSON and receives cryptographic permits over PyO3 <code>abi3</code> with the GIL released.
+      </p>
+
+      <KestHowItWorks />
+
+      <div style="margin-top: 1.5rem;">
+        <a class="btn btn-secondary" href="/architecture/overview/">Explore Architecture Deep Dive</a>
+        <a class="btn btn-secondary" href="/reference/rust-kernel-ffi/" style="margin-left: 0.5rem;">Rust Kernel FFI Spec</a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 4: Framework Adapters -->
+  <section class="band band-subtle">
+    <div class="wrap">
+      <p class="eyebrow">03 · Boundary Adapters</p>
+      <h2 class="section-title">Drop straight into your <em>Python agent stack</em></h2>
+      <p class="lede">
+        Keep your orchestration and web stack. Wrap every HTTP hop, LangGraph dispatch, ASGI endpoint, and MCP server call with fail-closed permits.
+      </p>
+
+      <div class="grid-4">
+        <article class="card">
+          <h3>FastAPI / ASGI</h3>
+          <p><code>KestMiddleware</code> binds <code>Kest-Lineage</code> &amp; <code>Kest-PoP</code> headers and translates denials cleanly.</p>
+          <a class="card-link" href="/reference/adapters/#fastapi--asgi-kestmiddleware">FastAPI API →</a>
+        </article>
+        <article class="card">
+          <h3>HTTPX Transport</h3>
+          <p><code>create_kest_async_client</code> pins resolved public IPs and blocks SSRF 302 redirects and metadata egress.</p>
+          <a class="card-link" href="/reference/adapters/#httpx-ssrf-guarded-egress-kestasynctransport">HTTPX API →</a>
+        </article>
+        <article class="card">
+          <h3>LangGraph</h3>
+          <p><code>KestToolNode</code> &amp; <code>Lineage.merge</code> propagate taints and COI locks across parallel branches.</p>
+          <a class="card-link" href="/reference/adapters/#langgraph-kesttoolnode--lineagemerge">LangGraph API →</a>
+        </article>
+        <article class="card">
+          <h3>MCP v2</h3>
+          <p><code>wrap_fastmcp_server</code> &amp; <code>KestMcpClient</code> enforce header-body parity and cryptographic proofs.</p>
+          <a class="card-link" href="/reference/adapters/#mcp-v2-wrap_fastmcp_server--kestmcpclient">MCP v2 API →</a>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 5: Offline Forensics & Agent Skills -->
+  <section class="band">
+    <div class="wrap">
+      <div class="split">
+        <div>
+          <p class="eyebrow">04 · Offline Audit &amp; Portable Skills</p>
+          <h2 class="section-title">Verify ledgers offline &amp; ship <em>reusable skills</em></h2>
+          <p class="lede">
+            Inspect tampered ledgers with <code>kest verify</code>, reconstruct causal timelines with <code>kest explain</code>, detect unwrapped tools with <code>kest audit static</code>, and install the 3 bundled customer skills into Antigravity, Claude, Cursor, or Codex.
+          </p>
+          <div class="btn-row">
+            <a class="btn btn-primary" href="/reference/cli/">CLI Reference</a>
+            <a class="btn btn-secondary" href="/guides/agent-skills/">Agent Skills Guide</a>
+          </div>
+        </div>
+
+        <KestCliDemo defaultTab="audit" title="kest-cli — audit, verify & skills" />
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 6: Engineering Blog -->
+  <section class="band band-subtle">
+    <div class="wrap">
+      <div style="display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 1rem; margin-bottom: 1.75rem;">
+        <div>
+          <p class="eyebrow" style="margin-bottom: 0.4rem;">05 · Engineering Blog</p>
+          <h2 class="section-title" style="margin-bottom: 0;">Deep dives from the <em>kernel &amp; security team</em></h2>
+        </div>
+        <a class="btn btn-secondary" href="/blog/">All Articles &amp; RSS →</a>
+      </div>
+
+      <div class="grid-3">
+        {posts.map((post) => (
+          <article class="card card-cream">
+            <div class="blog-meta">
+              <time datetime={post.data.pubDate.toISOString()}>
+                {post.data.pubDate.toLocaleDateString('en-US', { year: 'numeric', month: 'short', day: 'numeric' })}
+              </time>
+              <span>·</span>
+              <span>{post.data.readingTime}</span>
+            </div>
+            <h3>
+              <a href={`/blog/${post.id}/`} style="color: var(--ink); text-decoration: none;">
+                {post.data.title}
+              </a>
+            </h3>
+            <p>{post.data.description}</p>
+            <a class="card-link" href={`/blog/${post.id}/`}>Read article →</a>
+          </article>
+        ))}
+      </div>
+    </div>
+  </section>
+
+  <!-- Band 7: Proof Strip -->
+  <section class="band">
+    <div class="wrap">
+      <div class="stat-row">
+        <div class="stat-card">
+          <p class="stat-value">0 syscalls</p>
+          <p class="stat-label">Zero network/filesystem I/O in <code>crates/kest-kernel</code></p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-value">30 codes</p>
+          <p class="stat-label">Closed deterministic <code>DenialCode</code> taxonomy</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-value">32 specs</p>
+          <p class="stat-label">Outside-In BDD scenarios verified end-to-end</p>
+        </div>
+        <div class="stat-card">
+          <p class="stat-value">RFC 8785</p>
+          <p class="stat-label">Canonical JSON Merkle DAG + EdDSA/ES256 JWS</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 2rem; padding: 1.5rem;">
+        <p class="eyebrow" style="margin-bottom: 0.35rem;">Verification, Supply-Chain Security &amp; Provenance</p>
+        <h2 class="section-title" style="font-size: 1.35rem; margin-bottom: 0.65rem;">Audited CI/CD, Coverage Gates, Packages &amp; Agent Provenance</h2>
+        <p style="margin-top: 0; margin-bottom: 0.9rem; color: var(--ink-muted);">
+          Published at <strong><a href="https://kest.sh">https://kest.sh</a></strong> and distributed as four version-pinned PyPI packages
+          (<code>kest</code>, <code>kest-kernel</code>, <code>kest-runtime</code>, <code>kest-devtools</code>) for Python <code>3.11&ndash;3.15</code>.
+          Every release tag triggers pre-release CI and security scans: <strong>32 Outside-In BDD scenarios</strong>,
+          <strong>&ge; 90% Rust kernel line coverage</strong>, <strong>&ge; 85% Python runtime line coverage</strong>,
+          <strong>OpenSSF Scorecard</strong> &amp; <strong>OpenSSF Best Practices (#12453)</strong>, <strong>Semgrep SAST</strong>,
+          <strong>CodeQL</strong> (Rust, Python, JS/TS, GitHub Actions), <strong>cargo-audit</strong>, <strong>cargo-deny</strong>,
+          <strong>pip-audit</strong>, <strong>bun audit</strong>, <strong>Gitleaks</strong>, <strong>actionlint</strong>,
+          <strong>zizmor</strong>, and <strong>SLSA Build Provenance + PyPI OIDC Trusted Publishing</strong>.
+          Engineered and verified with <strong><a href="https://antigravity.google/">Google Antigravity</a></strong>.
+        </p>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1rem;">
+          <a href="https://kest.sh"><img loading="lazy" src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
+          <a href="https://pypi.org/project/kest/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
+          <a href="https://pypi.org/project/kest-kernel/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>
+          <a href="https://pypi.org/project/kest-runtime/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime" alt="PyPI - kest-runtime" /></a>
+          <a href="https://pypi.org/project/kest-devtools/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools" alt="PyPI - kest-devtools" /></a>
+          <a href="https://github.com/eterna2/kest/actions/workflows/ci.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow status" /></a>
+          <a href="https://github.com/eterna2/kest/actions/workflows/security.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/security.yml/badge.svg?branch=main" alt="Security workflow status" /></a>
+          <a href="https://github.com/eterna2/kest/tree/main/tests/bdd"><img loading="lazy" src="https://img.shields.io/badge/BDD%20Tests-32%20scenarios-16A34A" alt="BDD Tests - 32 scenarios" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--kernel%20cov-%E2%89%A590%25%20CI%20gate-16A34A" alt="kest-kernel coverage >= 90% CI gate" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--runtime%20cov-%E2%89%A585%25%20CI%20gate-16A34A" alt="kest-runtime coverage >= 85% CI gate" /></a>
+          <a href="https://scorecard.dev/viewer/?uri=github.com/eterna2/kest"><img loading="lazy" src="https://api.scorecard.dev/projects/github.com/eterna2/kest/badge" alt="OpenSSF Scorecard" /></a>
+          <a href="https://www.bestpractices.dev/projects/12453"><img loading="lazy" src="https://www.bestpractices.dev/projects/12453/badge" alt="OpenSSF Best Practices" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/SAST-Semgrep-2DD4BF?logo=semgrep&logoColor=white" alt="SAST - Semgrep" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/SAST-CodeQL-2563EB?logo=github&logoColor=white" alt="SAST - CodeQL" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Supply%20Chain-cargo--audit%20%7C%20cargo--deny%20%7C%20pip--audit%20%7C%20bun%20audit-0EA5E9" alt="Supply Chain Audits" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Secrets-Gitleaks-F59E0B" alt="Secret Scanning - Gitleaks" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Workflows-actionlint%20%7C%20zizmor-7C3AED" alt="GitHub Actions Lint" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/release.yml"><img loading="lazy" src="https://img.shields.io/badge/Release-SLSA%20%2B%20PyPI%20OIDC-059669" alt="Release SLSA + PyPI OIDC" /></a>
+          <a href="https://antigravity.google/"><img loading="lazy" src="https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white" alt="Coded with Google Antigravity" /></a>
+        </div>
+        <div class="grid-3" style="gap: 1rem;">
+          <div>
+            <strong>Packages &amp; Website</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>Website: <a href="https://kest.sh">kest.sh</a> (Astro + GitHub Pages)</li>
+              <li><code>kest</code>, <code>kest-kernel</code>, <code>kest-runtime</code>, <code>kest-devtools</code></li>
+              <li>Python 3.11&ndash;3.15 &middot; Rust pure-data kernel</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Tests &amp; Coverage Gates</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>32 Outside-In BDD specs (<code>M1</code> + <code>M2</code>)</li>
+              <li>&ge; 90% Rust kernel line coverage (<code>cargo-llvm-cov</code>)</li>
+              <li>&ge; 85% Python runtime coverage + &lt; 1 ms p99 SLO</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Security &amp; OpenSSF Posture</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>OpenSSF Scorecard &amp; Best Practices (#12453)</li>
+              <li>Semgrep, CodeQL, Gitleaks, actionlint, zizmor</li>
+              <li>cargo-audit, cargo-deny, pip-audit, bun audit, SLSA + PyPI OIDC</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1.25rem;">
+        <div>
+          <h2 class="section-title" style="margin-bottom: 0.3rem;">Ready to harden your agents?</h2>
+          <p style="margin: 0; color: var(--ink-muted);">Generate a local TrustBundle and run your first guarded tool call in under 15 minutes.</p>
+        </div>
+        <div class="btn-row" style="margin-bottom: 0;">
+          <a class="btn btn-primary" href="/guides/getting-started/">Start Integration Guide</a>
+          <a class="btn btn-secondary" href="/examples/overview/">Browse 7 Runnable Examples</a>
+        </div>
+      </div>
+    </div>
+  </section>
+</EditorialLayout>
+
+<script>
+  // Copy buttons
+  document.querySelectorAll<HTMLButtonElement>('[data-copy-text]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const text = btn.dataset.copyText;
+      if (!text) return;
+      try {
+        await navigator.clipboard.writeText(text);
+        const orig = btn.textContent;
+        btn.textContent = 'Copied';
+        setTimeout(() => {
+          btn.textContent = orig;
+        }, 1500);
+      } catch {}
+    });
+  });
+
+  // Hero proof card accessible tabs (roving tabindex + ArrowLeft/ArrowRight/Home/End)
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.proof-tab'));
+  function activateTab(target: HTMLButtonElement, focusTab = false) {
+    tabs.forEach((t) => {
+      const active = t === target;
+      t.setAttribute('aria-selected', String(active));
+      t.tabIndex = active ? 0 : -1;
+      const panelId = t.getAttribute('aria-controls');
+      if (panelId) {
+        const panel = document.getElementById(panelId);
+        if (panel) panel.hidden = !active;
+      }
+    });
+    if (focusTab) target.focus();
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener('click', () => activateTab(tab));
+    tab.addEventListener('keydown', (e) => {
+      let nextIdx: number | null = null;
+      if (e.key === 'ArrowRight') nextIdx = (index + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (index - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tabs.length - 1;
+      if (nextIdx !== null) {
+        e.preventDefault();
+        activateTab(tabs[nextIdx], true);
+      }
+    });
+  });
+</script>

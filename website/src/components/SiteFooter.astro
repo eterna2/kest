@@ -1,0 +1,56 @@
+---
+import KestLogo from './KestLogo.astro';
+---
+<footer class="site-footer">
+  <div class="wrap">
+    <div class="footer-grid">
+      <div class="footer-col">
+        <a class="site-brand" href="/" style="margin-bottom: 0.75rem; display: inline-flex;">
+          <KestLogo size={24} />
+          <span class="brand-name">kest</span>
+          <span class="brand-version">v2.0.0</span>
+        </a>
+        <p style="margin: 0.5rem 0 0; font-size: 0.9rem; color: var(--ink-muted); max-width: 24rem;">
+          In-process runtime security and tamper-evident audit SDK for Python AI agents—enforced in pure Rust with zero external proxies.
+        </p>
+      </div>
+
+      <div class="footer-col">
+        <h4>Guides &amp; Docs</h4>
+        <ul>
+          <li><a href="/guides/getting-started/">Getting Started</a></li>
+          <li><a href="/guides/stage-1b-invariants/">Stage 1B Invariants</a></li>
+          <li><a href="/guides/framework-adapters/">Framework Adapters</a></li>
+          <li><a href="/guides/agent-skills/">Agent Skills</a></li>
+          <li><a href="/examples/overview/">Runnable Examples</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>API Reference</h4>
+        <ul>
+          <li><a href="/reference/python-sdk/">Python SDK</a></li>
+          <li><a href="/reference/rust-kernel-ffi/">Rust Kernel FFI</a></li>
+          <li><a href="/reference/denial-codes/">Denial Codes (30)</a></li>
+          <li><a href="/reference/cli/">kest CLI</a></li>
+        </ul>
+      </div>
+
+      <div class="footer-col">
+        <h4>Engineering &amp; Trust</h4>
+        <ul>
+          <li><a href="/blog/">Engineering Blog</a></li>
+          <li><a href="/blog/rss.xml">RSS Feed</a></li>
+          <li><a href="/architecture/specification/">Architecture Spec</a></li>
+          <li><a href="/architecture/changelog/">Changelog</a></li>
+          <li><a href="https://github.com/eterna2/kest/security/advisories" target="_blank" rel="noopener noreferrer">Security Policy</a></li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="footer-bottom">
+      <span>© {new Date().getFullYear()} Kest (kest.sh) — Apache-2.0 License</span>
+      <span>Zero-I/O Rust Kernel · Cedar 4.15 · SQLite WAL Merkle DAG</span>
+    </div>
+  </div>
+</footer>

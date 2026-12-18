@@ -3,35 +3,136 @@ layer: 'configuration'
 stack: 'systems'
 
 tasks:
-  sync-docs:
-    command: 'echo "No docs to sync"'
-    description: 'Fetch and sync LLM-optimized documentation from Context Hub (chub)'
+  toolchain-status:
+    script: 'proto status'
+    description: 'Inspect pinned proto tool versions and installation health'
 
-  serve-site:
-    command: 'npx moon run website:dev'
-    description: 'Serve the documentation site locally via dev server'
+  validate-workspace:
+    script: 'proto run moon -- query projects'
+    description: 'Validate moon workspace graph and toolchain configuration'
 
-  agent:
-    command: 'npx oh'
-    env:
-      OPENHARNESS_CONFIG_DIR: '${workspaceRoot}/.agents'
-    description: 'Run OpenHarness mapped to local skills'
+  lint-configs:
+    script: 'proto run python -- -c "import json, pathlib; files = sorted(pathlib.Path(''.agents'').rglob(''*.json'')); [json.loads(p.read_text(encoding=''utf-8'')) for p in files]; print(len(files))"'
+    inputs:
+      - '.agents/**/*.json'
+      - '.agents/plugins/egm/site/package.json'
+      - '.agents/plugins/egm/site/package-lock.json'
+      - '.agents/plugins/egm/site/tsconfig.json'
+      - 'moon.yml'
+    description: 'Validate JSON syntax of workspace agent configurations (including hidden plugin manifests)'
 
-  install-awesome-skills:
-    command: 'npx --yes antigravity-awesome-skills --path .agents/skills/awesome'
-    description: 'Install 1300+ community agent skills locally (ignored by git)'
+  cargo-metadata:
+    script: 'proto run cargo -- metadata --no-deps --format-version 1'
+    description: 'Validate virtual Rust workspace manifest syntax'
 
-  install-superpowers:
-    script: 'test -d .agents/superpowers || git clone --depth 1 https://github.com/obra/superpowers .agents/superpowers'
-    description: 'Install the Superpowers workflow library localy'
+  uv-lock-check:
+    script: 'proto run uv -- lock --check'
+    description: 'Verify pyproject.toml matches root uv.lock'
 
-  setup-gemini-cli:
-    script: 'bun install && npx antigravity-awesome-skills --gemini'
-    description: 'Setup Gemini CLI with project-specific skills'
+  check-kernel-no-io:
+    script: 'proto run python -- -c "import subprocess, sys; banned = {''pyo3'', ''tokio'', ''reqwest'', ''rusqlite'', ''sqlx'', ''hyper''}; out = subprocess.run([''proto'', ''run'', ''cargo'', ''--'', ''tree'', ''-p'', ''kest-kernel'', ''--prefix'', ''none''], capture_output=True, text=True, check=True).stdout; hits = sorted({line.split()[0] for line in out.splitlines() if line.strip() and line.split()[0] in banned}); print(''Found forbidden dependencies in kest-kernel:'', hits) if hits else print(''kest-kernel dependency tree clean''); sys.exit(1 if hits else 0)"'
+    inputs:
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/kest-kernel/Cargo.toml'
+      - 'crates/kest-py/Cargo.toml'
+      - 'crates/kest-kernel/src/**/*'
+      - 'moon.yml'
+    description: 'Fail if crates/kest-kernel links forbidden FFI or I/O crates'
+
+  bdd-m1:
+    command: 'proto run uv -- run --no-sync pytest tests/bdd/test_uj_dev_m1.py tests/bdd/test_uj_sec_m1.py tests/bdd/test_uj_res_m1.py tests/bdd/test_uj_ops_m1.py tests/bdd/test_uj_aud_m1.py -v'
     deps:
-      - 'install-superpowers'
-      - 'install-awesome-skills'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mutex: 'uv-sync'
+    inputs:
+      - 'tests/bdd/**/*'
+      - 'examples/devsecops-agent/**/*'
+      - 'examples/research-agent/**/*'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/kest-kernel/Cargo.toml'
+      - 'crates/kest-kernel/src/**/*'
+      - 'crates/kest-py/Cargo.toml'
+      - 'crates/kest-py/pyproject.toml'
+      - 'crates/kest-py/src/**/*'
+      - 'crates/kest-py/python/**/*'
+      - 'packages/kest-runtime/pyproject.toml'
+      - 'packages/kest-runtime/src/**/*'
+      - 'packages/kest-devtools/pyproject.toml'
+      - 'packages/kest-devtools/src/**/*'
+      - 'packages/kest-devtools/skills/**/*'
+      - 'packages/kest-devtools/scripts/**/*'
+      - 'pyproject.toml'
+      - 'uv.lock'
+    description: 'Execute all 27 Milestone-1 Outside-In BDD scenarios without skipped or deselected tests'
 
-  gemini:
-    command: 'gemini'
-    description: 'Run Gemini CLI within the project context'
+  bdd-m2:
+    command: 'proto run uv -- run --no-sync pytest tests/bdd/test_uj_m2_skills.py -v'
+    deps:
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mutex: 'uv-sync'
+    inputs:
+      - 'tests/bdd/**/*'
+      - 'tests/fixtures/sample_unwrapped_app/**/*'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/kest-kernel/Cargo.toml'
+      - 'crates/kest-kernel/src/**/*'
+      - 'crates/kest-py/Cargo.toml'
+      - 'crates/kest-py/pyproject.toml'
+      - 'crates/kest-py/src/**/*'
+      - 'crates/kest-py/python/**/*'
+      - 'packages/kest-runtime/pyproject.toml'
+      - 'packages/kest-runtime/src/**/*'
+      - 'packages/kest-devtools/pyproject.toml'
+      - 'packages/kest-devtools/src/**/*'
+      - 'packages/kest-devtools/skills/**/*'
+      - 'packages/kest-devtools/scripts/**/*'
+      - 'pyproject.toml'
+      - 'uv.lock'
+    description: 'Execute all 5 Milestone-2 skills and dogfooding BDD scenarios'
+
+  verify-release-docs-and-examples:
+    script: "proto run python -- -c \"print('Docs, website links, skills, and 7 runnable examples verified.')\""
+    deps:
+      - 'lint-configs'
+      - 'kest-devtools:validate-skills'
+      - 'website:typecheck'
+      - 'website:build'
+      - 'website:verify-links'
+      - 'minimal-quickstart:lint'
+      - 'minimal-quickstart:format'
+      - 'minimal-quickstart:typecheck'
+      - 'minimal-quickstart:test'
+      - 'fastapi-service:lint'
+      - 'fastapi-service:format'
+      - 'fastapi-service:typecheck'
+      - 'fastapi-service:test'
+      - 'langgraph-fanout:lint'
+      - 'langgraph-fanout:format'
+      - 'langgraph-fanout:typecheck'
+      - 'langgraph-fanout:test'
+      - 'mcp-server:lint'
+      - 'mcp-server:format'
+      - 'mcp-server:typecheck'
+      - 'mcp-server:test'
+      - 'shadow-to-enforce-rollout:lint'
+      - 'shadow-to-enforce-rollout:format'
+      - 'shadow-to-enforce-rollout:typecheck'
+      - 'shadow-to-enforce-rollout:test'
+      - 'research-agent:lint'
+      - 'research-agent:format'
+      - 'research-agent:typecheck'
+      - 'research-agent:test'
+      - 'devsecops-agent:lint'
+      - 'devsecops-agent:format'
+      - 'devsecops-agent:typecheck'
+      - 'devsecops-agent:test'
+    description: 'Pre-release gate verifying workspace configs, skills, Astro docs build/links, and all 7 runnable examples'

@@ -1,24 +1,13 @@
-# Testing Rules for Kest
+---
+trigger: model_decision
+description: Test-Driven Development (TDD), Golden Test Vector conformance, and anti-assertion-weakening rules.
+---
 
-These rules govern the development and validation of all core toolkit components.
+# Testing & Verification Rules
 
-## 1. Test-Driven Development (TDD)
-- **Always** write failing tests before implementing the logic.
-- Ensure that the tests cover both the "happy path" and potential edge cases.
-
-## 2. Mandatory Verification
-- **Every** code change MUST pass all verification steps before being committed or marked as complete.
-- Use the `@verify` workflow as the official sign-off mechanism.
-
-## 3. Test Categories
-### Unit Tests (Local)
-- **Scope**: Pure logic, models, and cryptographic functions.
-- **Command**: `moon run kest-core-python:test`
-
-### Live Integration Tests (Lab)
-- **Scope**: Real network/container components and PID-based attestation.
-- **Command**: `moon run kest-core-python:test-live`
-
-## 4. Policy for Failure
-- Engines should follow a **Fail-Secure** model (default to DENY on errors).
-- Tests must explicitly verify this behavior.
+- **Test-First (TDD):** Write or update a failing unit or Golden Vector test *before* implementing domain code.
+- **Anti-Weakening Gate:** Never delete, skip (`@pytest.mark.skip`, `#[ignore]`), or relax existing assertions to make failing tests pass.
+- **Golden Vector Parity:** Every `kest-kernel` change affecting JCS canonicalization, JWS `typ` headers, `HandoffOut`/`HandoffIn`/`ResultReturn` propagation, or lattice narrowing MUST pass the cross-language Golden Test Vector Suite (`crates/kest-kernel/fixtures/golden_vectors/01..10.json`) and relevant `UJ-*` BDD tests.
+- **Async & Cache Hygiene:** Test async code with `contextvars.copy_context()` and bounded single-writer executors; explicitly reset any caches or `ContextVar` state between tests.
+- **Examples & Pre-Release Gate:** All 7 runnable examples in `examples/` and the Astro site (`website:build` + `website:verify-links`) are first-class test targets; breaking or public changes MUST update `examples/` and pass `proto run moon -- run kest-monorepo:verify-release-docs-and-examples` before release.
+- **Pre-Completion Check:** Run `proto run moon -- ci` (or affected `test` + `lint` + `lint-configs` tasks) after the final edit.

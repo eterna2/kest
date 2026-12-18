@@ -1,0 +1,114 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'library'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages --reinstall-package kest-kernel'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'Cargo.toml'
+      - '/Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - 'src/**/*'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - 'python/**/*'
+      - '/uv.lock'
+      - '/Cargo.lock'
+
+  test:
+    command: 'proto run uv -- run --no-sync pytest'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - 'src/**/*'
+      - 'Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check python tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check python tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy python/kest_kernel tests --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  stubtest:
+    command: 'proto run uv -- run --no-sync stubtest kest_kernel._kest_kernel --ignore-disjoint-bases --mypy-config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'src/**/*'
+      - 'Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+
+  rust-test:
+    command: 'proto run uv -- run --no-sync python scripts/run_rust_test.py'
+    deps:
+      - 'install'
+    options:
+      mutex: 'uv-sync'
+    inputs:
+      - 'Cargo.toml'
+      - 'src/**/*'
+      - 'scripts/run_rust_test.py'
+      - '/Cargo.toml'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - '/Cargo.lock'

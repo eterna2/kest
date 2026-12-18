@@ -1,0 +1,91 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'library'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages'
+    deps:
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/packages/kest-runtime/pyproject.toml'
+      - '/packages/kest-devtools/pyproject.toml'
+
+  test:
+    command: 'proto run uv -- run --no-sync pytest'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/packages/kest-runtime/pyproject.toml'
+      - '/packages/kest-runtime/src/**/*'
+      - '/crates/kest-py/pyproject.toml'
+      - '/crates/kest-py/python/**/*'
+      - '/crates/kest-py/src/**/*'
+      - '/crates/kest-kernel/src/**/*'
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check src tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check src tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy src tests --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/packages/kest-runtime/src/**/*'
+      - '/crates/kest-py/python/**/*'

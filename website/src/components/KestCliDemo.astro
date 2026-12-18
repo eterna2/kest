@@ -1,0 +1,590 @@
+---
+interface Props {
+  defaultTab?: 'keygen' | 'verify' | 'audit' | 'policy';
+  title?: string;
+}
+
+const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = Astro.props;
+---
+<div
+  class="kest-term not-content"
+  data-kest-term
+  data-default-tab={defaultTab}
+  data-paused="false"
+>
+  <div class="kest-term-top">
+    <div class="kest-term-id">
+      <span class="kest-dots" aria-hidden="true">
+        <i class="dot-r"></i><i class="dot-y"></i><i class="dot-g"></i>
+      </span>
+      <span class="kest-term-title">{title}</span>
+    </div>
+    <div class="kest-term-actions">
+      <button type="button" class="kest-btn" data-term-replay title="Replay current command">Replay</button>
+      <button type="button" class="kest-btn" data-term-play>Pause</button>
+      <button type="button" class="kest-btn" data-term-copy>Copy</button>
+    </div>
+  </div>
+
+  <div class="kest-term-tabs" role="tablist" aria-label="kest CLI scenarios">
+    <button type="button" class="kest-tab" role="tab" data-term-tab="keygen" aria-selected="false" tabindex="-1">dev-keygen</button>
+    <button type="button" class="kest-tab" role="tab" data-term-tab="verify" aria-selected="false" tabindex="-1">verify &amp; explain</button>
+    <button type="button" class="kest-tab" role="tab" data-term-tab="audit" aria-selected="false" tabindex="-1">audit</button>
+    <button type="button" class="kest-tab" role="tab" data-term-tab="policy" aria-selected="false" tabindex="-1">policy &amp; skills</button>
+  </div>
+
+  <div class="kest-term-body">
+    <pre class="kest-term-pre"><code data-term-stage></code></pre>
+  </div>
+
+  <div class="kest-term-foot">
+    <span>package: <code>pip install "kest[cli]"</code></span>
+    <span data-term-status>ready · exit 0</span>
+  </div>
+</div>
+
+<style>
+  .kest-term {
+    background: var(--surface-dark, #181715);
+    color: var(--on-dark, #faf9f5);
+    border: 1px solid var(--dark-border, #33312d);
+    border-radius: 12px;
+    box-shadow: 0 18px 40px -16px rgba(20, 20, 19, 0.32);
+    overflow: hidden;
+    margin-block: 1.25rem;
+    text-align: left;
+  }
+
+  .kest-term-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.55rem 0.9rem;
+    background: var(--surface-dark-soft, #22201d);
+    border-bottom: 1px solid var(--dark-border, #33312d);
+  }
+
+  .kest-term-id {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    min-width: 0;
+  }
+
+  .kest-dots {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.34rem;
+    flex-shrink: 0;
+  }
+
+  .kest-dots i {
+    display: block;
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+  }
+  .dot-r { background: #e06c75; }
+  .dot-y { background: #e5c07b; }
+  .dot-g { background: #7cd192; }
+
+  .kest-term-title {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.74rem;
+    color: var(--on-dark-muted, #b6b1a7);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .kest-term-actions {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.35rem;
+  }
+
+  .kest-btn {
+    background: #181715;
+    color: #ece7dc;
+    border: 1px solid #3a3732;
+    border-radius: 5px;
+    padding: 0.22rem 0.55rem;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .kest-btn:hover {
+    border-color: #d98a6c;
+    color: #ffffff;
+  }
+
+  .kest-term-tabs {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+    padding: 0.45rem 0.85rem;
+    background: #1c1b18;
+    border-bottom: 1px solid var(--dark-border, #33312d);
+    overflow-x: auto;
+  }
+
+  .kest-tab {
+    background: transparent;
+    color: #b6b1a7;
+    border: 1px solid transparent;
+    border-radius: 5px;
+    padding: 0.26rem 0.62rem;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.73rem;
+    white-space: nowrap;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .kest-tab:hover {
+    color: #faf9f5;
+  }
+
+  .kest-tab[aria-selected='true'] {
+    background: #2b2824;
+    color: #faf9f5;
+    border-color: #46423b;
+  }
+
+  .kest-term-body {
+    padding: 1rem 1.15rem;
+    min-height: 295px;
+    overflow-x: auto;
+    background: #141311;
+  }
+
+  .kest-term-pre,
+  .kest-term-pre code {
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: #ece7dc;
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.77rem;
+    line-height: 1.56;
+    display: block;
+    white-space: pre;
+  }
+
+  :global(.kt-line) {
+    display: block;
+    min-height: 1.2em;
+  }
+
+  :global(.kt-prompt) { color: #d98a6c; font-weight: 700; }
+  :global(.kt-cmd) { color: #faf9f5; font-weight: 600; }
+  :global(.kt-comment) { color: #8c877e; }
+  :global(.kt-ok) { color: #7cd192; }
+  :global(.kt-warn) { color: #e8a55a; }
+  :global(.kt-deny) { color: #f28b82; font-weight: 600; }
+  :global(.kt-key) { color: #d98a6c; }
+  :global(.kt-muted) { color: #b6b1a7; }
+
+  :global(.kt-out-line) {
+    display: block;
+    transition: opacity 0.22s ease, transform 0.22s ease;
+  }
+
+  :global(.kt-out-line.is-hidden) {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+
+  :global(.kt-cursor) {
+    display: inline-block;
+    width: 7px;
+    height: 1.05em;
+    vertical-align: -2px;
+    background: #d98a6c;
+    margin-left: 2px;
+  }
+
+  @keyframes kest-caret {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.25; }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .kest-term:not([data-paused='true']) :global(.kt-cursor) {
+      animation: kest-caret 1.1s ease-in-out infinite;
+    }
+  }
+
+  .kest-term-foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+    padding: 0.5rem 1rem;
+    background: var(--surface-dark-soft, #22201d);
+    border-top: 1px solid var(--dark-border, #33312d);
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem;
+    color: var(--on-dark-muted, #b6b1a7);
+  }
+
+  .kest-term-foot code {
+    background: #141311;
+    color: #faf9f5;
+    padding: 0.1rem 0.35rem;
+    border-radius: 4px;
+    font-size: 0.72rem;
+  }
+</style>
+
+<script>
+  type TabId = 'keygen' | 'verify' | 'audit' | 'policy';
+
+  interface OutLine {
+    cls: string;
+    text: string;
+  }
+
+  interface ScenarioBlock {
+    comment: string;
+    cmd: string;
+    outputs: OutLine[];
+  }
+
+  interface Scenario {
+    id: TabId;
+    status: string;
+    copyText: string;
+    blocks: ScenarioBlock[];
+  }
+
+  const SCENARIOS: Record<TabId, Scenario> = {
+    keygen: {
+      id: 'keygen',
+      status: 'dev-keygen + manifest verify · exit 0',
+      copyText:
+        'kest dev-keygen --out ./kest-dev --bundle-id dev-local --sign-dir ./templates/research\n' +
+        'kest manifest verify --manifest ./kest-dev/manifest.jws --policy ./kest-dev/policy.jws --trust-bundle ./kest-dev/trust_bundle.json --agent research-lead --json',
+      blocks: [
+        {
+          comment: '# Generate EdDSA keys, TrustBundle, and signed JWS bundles',
+          cmd: 'kest dev-keygen --out ./kest-dev --bundle-id dev-local --sign-dir ./templates/research',
+          outputs: [
+            { cls: 'kt-key', text: '{ "bundle_id": "dev-local", "alg": "EdDSA", "trust_bundle": "./kest-dev/trust_bundle.json",' },
+            { cls: 'kt-muted', text: '  "keys": { "workload": "./kest-dev/workload_priv.pem", "manifest_signer": "...", "policy_signer": "...", "approval_signer": "...", "ledger_verifier": "..." },' },
+            { cls: 'kt-ok', text: '  "signed_bundles": { "manifest_jws": "./kest-dev/manifest.jws", "policy_jws": "./kest-dev/policy.jws" } }' },
+          ],
+        },
+        {
+          comment: '# Validate offline against TrustBundle before runtime startup',
+          cmd: 'kest manifest verify --manifest ./kest-dev/manifest.jws --policy ./kest-dev/policy.jws --trust-bundle ./kest-dev/trust_bundle.json --agent research-lead --json',
+          outputs: [
+            { cls: 'kt-key', text: '{ "valid": true, "bundle_epoch": 1, "revocation_epoch": 1,' },
+            { cls: 'kt-ok', text: '  "agents": { "research-lead": { "enforcement_mode": "enforce", "shadow_expires_at": null } }, "error_code": null }' },
+          ],
+        },
+      ],
+    },
+    verify: {
+      id: 'verify',
+      status: 'merkle_verified=true · LETHAL_TRIFECTA_BLOCK trace · exit 0',
+      copyText:
+        'kest verify --ledger primary.db --witness-ledger downstream-mcp.db --trust-bundle trust_bundle.json --json\n' +
+        'kest explain --ledger primary.db --session-id sess-ma-diligence --trust-bundle trust_bundle.json --json',
+      blocks: [
+        {
+          comment: '# Verify RFC 8785 Merkle DAG & cross-service witness against tail truncation',
+          cmd: 'kest verify --ledger primary.db --witness-ledger downstream-mcp.db --trust-bundle trust_bundle.json --json',
+          outputs: [
+            { cls: 'kt-key', text: '{ "merkle_verified": true, "verified_entries": 14, "indeterminate_entries": 0, "sessions_verified": 2,' },
+            { cls: 'kt-ok', text: '  "witness_checks": [{"peer_ledger": "downstream-mcp.db", "session_id": "sess-ma-diligence", "witnessed_entry_id": "ent-03", "verified": true, "reason": null}], "failures": [] }' },
+          ],
+        },
+        {
+          comment: '# Reconstruct payload-free causal summary (zero customer PII exposed)',
+          cmd: 'kest explain --ledger primary.db --session-id sess-ma-diligence --trust-bundle trust_bundle.json --json',
+          outputs: [
+            { cls: 'kt-key', text: '{ "session_id": "sess-ma-diligence", "causal_summary": {' },
+            { cls: 'kt-warn', text: '    "first_untrusted_entry_id": "ent-a1b2c3d4e5f6...", "locked_coi_groups": { "clients": "Client_A" },' },
+            { cls: 'kt-deny', text: '    "denied_entry_id": "ent-9f8e7d6c...", "denial_code": "LETHAL_TRIFECTA_BLOCK" } }' },
+          ],
+        },
+      ],
+    },
+    audit: {
+      id: 'audit',
+      status: '0 unwrapped tools · runtime tripwire clean · exit 0',
+      copyText:
+        'kest audit static --target ./my-agent --manifest manifest.jws --policy policy.jws --trust-bundle trust_bundle.json --json\n' +
+        'kest audit runtime tests/ -v',
+      blocks: [
+        {
+          comment: '# Scan Python AST for unwrapped tools, wildcards & raw socket egress',
+          cmd: 'kest audit static --target ./my-agent --manifest manifest.jws --policy policy.jws --trust-bundle trust_bundle.json --json',
+          outputs: [
+            { cls: 'kt-key', text: '{ "unwrapped_tools": 0, "unclassified_tools": 0, "wildcard_findings": [],' },
+            { cls: 'kt-ok', text: '  "fail_open_excepts": [], "unguarded_permits": [], "missing_max_depth": [], "findings": [] }' },
+          ],
+        },
+        {
+          comment: '# Run tests with mandatory kest_devtools.audit.runtime_tripwire plugin',
+          cmd: 'kest audit runtime tests/ -v',
+          outputs: [
+            { cls: 'kt-muted', text: '================ test session starts ================' },
+            { cls: 'kt-ok', text: 'tests/test_agent_e2e.py::test_guarded_tools PASSED · 12 passed in 0.84s' },
+          ],
+        },
+      ],
+    },
+    policy: {
+      id: 'policy',
+      status: 'policy diff golden pass · 3 skills installed · exit 0',
+      copyText:
+        'kest policy check --base ./prod-bundle --candidate ./pr-bundle --fixtures tests/golden.json --trust-bundle trust_bundle.json --json\n' +
+        'kest skills install --harness antigravity --dest .',
+      blocks: [
+        {
+          comment: '# Diff production vs PR bundles and replay golden security assertions in CI',
+          cmd: 'kest policy check --base ./prod-bundle --candidate ./pr-bundle --fixtures tests/golden.json --trust-bundle trust_bundle.json --json',
+          outputs: [
+            { cls: 'kt-key', text: '{ "base_bundle_epoch": 3, "candidate_bundle_epoch": 4, "widened_cedar_rules": [],' },
+            { cls: 'kt-ok', text: '  "fixture_results": [{"fixture_id": "trifecta-exfil", "expected_decision": "Deny", "actual_decision": "Deny", "denial_code": "LETHAL_TRIFECTA_BLOCK", "regressed": false}] }' },
+          ],
+        },
+        {
+          comment: '# Install portable agent skills into your coding harness',
+          cmd: 'kest skills install --harness antigravity --dest .',
+          outputs: [
+            { cls: 'kt-ok', text: '{ "harness": "antigravity", "dest_dir": ".agents/skills", "installed_skills": ["kest-app-integrate", "kest-ledger-analyze", "kest-policy-draft"], "checksum_file": ".agents/skills/skills-checksums.sha256", "files_hashed": 6 }' },
+          ],
+        },
+      ],
+    },
+  };
+
+  const TAB_ORDER: TabId[] = ['keygen', 'verify', 'audit', 'policy'];
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  function makeSpan(cls: string, text: string): HTMLSpanElement {
+    const el = document.createElement('span');
+    el.className = cls;
+    el.textContent = text;
+    return el;
+  }
+
+  document.querySelectorAll<HTMLElement>('[data-kest-term]').forEach((root) => {
+    const tabs = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-term-tab]'));
+    const stage = root.querySelector<HTMLElement>('[data-term-stage]');
+    const statusEl = root.querySelector<HTMLElement>('[data-term-status]');
+    const replayBtn = root.querySelector<HTMLButtonElement>('[data-term-replay]');
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-term-play]');
+    const copyBtn = root.querySelector<HTMLButtonElement>('[data-term-copy]');
+
+    const rawDefault = (root.dataset.defaultTab || 'audit') as TabId;
+    let currentTab: TabId = TAB_ORDER.includes(rawDefault) ? rawDefault : 'audit';
+    let paused = prefersReduced;
+    let runCounter = 0;
+    let autoTimer: number | null = null;
+    const timeouts: number[] = [];
+
+    function clearTimers() {
+      while (timeouts.length > 0) {
+        const id = timeouts.pop();
+        if (id !== undefined) window.clearTimeout(id);
+      }
+      if (autoTimer !== null) {
+        window.clearTimeout(autoTimer);
+        autoTimer = null;
+      }
+    }
+
+    function syncPauseUi() {
+      root.dataset.paused = paused ? 'true' : 'false';
+      if (playBtn) {
+        playBtn.textContent = paused ? 'Play' : 'Pause';
+      }
+    }
+
+    function syncTabs(focusActive = false) {
+      tabs.forEach((t) => {
+        const active = t.dataset.termTab === currentTab;
+        t.setAttribute('aria-selected', String(active));
+        t.tabIndex = active ? 0 : -1;
+        if (active && focusActive) t.focus();
+      });
+    }
+
+    function renderStatic(scenario: Scenario) {
+      if (!stage) return;
+      stage.replaceChildren();
+      scenario.blocks.forEach((block, idx) => {
+        if (idx > 0) {
+          stage.appendChild(makeSpan('kt-line', ' '));
+        }
+        stage.appendChild(makeSpan('kt-line kt-comment', block.comment));
+        const cmdLine = makeSpan('kt-line', '');
+        cmdLine.appendChild(makeSpan('kt-prompt', '$ '));
+        cmdLine.appendChild(makeSpan('kt-cmd', block.cmd));
+        stage.appendChild(cmdLine);
+        block.outputs.forEach((out) => {
+          stage.appendChild(makeSpan(`kt-out-line ${out.cls}`, out.text));
+        });
+      });
+      if (statusEl) statusEl.textContent = scenario.status;
+    }
+
+    function playScenario(tabId: TabId, allowAutoAdvance: boolean) {
+      clearTimers();
+      runCounter += 1;
+      const runId = runCounter;
+      currentTab = tabId;
+      const scenario = SCENARIOS[tabId];
+      syncTabs();
+
+      if (paused || prefersReduced || !stage) {
+        renderStatic(scenario);
+        return;
+      }
+
+      stage.replaceChildren();
+      if (statusEl) statusEl.textContent = `running ${tabId}...`;
+
+      let delay = 0;
+
+      scenario.blocks.forEach((block, bIdx) => {
+        if (bIdx > 0) {
+          const spacer = makeSpan('kt-line', ' ');
+          stage.appendChild(spacer);
+          delay += 180;
+        }
+
+        const cLine = makeSpan('kt-line kt-comment', '');
+        stage.appendChild(cLine);
+        timeouts.push(
+          window.setTimeout(() => {
+            if (runId !== runCounter) return;
+            cLine.textContent = block.comment;
+          }, delay)
+        );
+        delay += 120;
+
+        const cmdLine = makeSpan('kt-line', '');
+        const promptEl = makeSpan('kt-prompt', '$ ');
+        const cmdTextEl = makeSpan('kt-cmd', '');
+        const cursorEl = makeSpan('kt-cursor', '');
+        cmdLine.appendChild(promptEl);
+        cmdLine.appendChild(cmdTextEl);
+        cmdLine.appendChild(cursorEl);
+        stage.appendChild(cmdLine);
+
+        const step = block.cmd.length > 70 ? 14 : 20;
+        for (let i = 1; i <= block.cmd.length; i += 1) {
+          const chDelay = delay + i * step;
+          timeouts.push(
+            window.setTimeout(() => {
+              if (runId !== runCounter) return;
+              cmdTextEl.textContent = block.cmd.slice(0, i);
+            }, chDelay)
+          );
+        }
+        delay += block.cmd.length * step + 140;
+
+        timeouts.push(
+          window.setTimeout(() => {
+            if (runId !== runCounter) return;
+            cursorEl.remove();
+          }, delay)
+        );
+
+        block.outputs.forEach((out) => {
+          const outEl = makeSpan(`kt-out-line is-hidden ${out.cls}`, out.text);
+          stage.appendChild(outEl);
+          delay += 130;
+          timeouts.push(
+            window.setTimeout(() => {
+              if (runId !== runCounter) return;
+              outEl.classList.remove('is-hidden');
+            }, delay)
+          );
+        });
+        delay += 220;
+      });
+
+      timeouts.push(
+        window.setTimeout(() => {
+          if (runId !== runCounter) return;
+          if (statusEl) statusEl.textContent = scenario.status;
+          if (allowAutoAdvance && !paused) {
+            const nextIdx = (TAB_ORDER.indexOf(currentTab) + 1) % TAB_ORDER.length;
+            autoTimer = window.setTimeout(() => {
+              if (runId !== runCounter || paused) return;
+              playScenario(TAB_ORDER[nextIdx], true);
+            }, 3400);
+          }
+        }, delay)
+      );
+    }
+
+    tabs.forEach((tab, index) => {
+      tab.addEventListener('click', () => {
+        const nextId = (tab.dataset.termTab || 'audit') as TabId;
+        paused = true;
+        syncPauseUi();
+        playScenario(nextId, false);
+      });
+
+      tab.addEventListener('keydown', (e) => {
+        let nextIdx: number | null = null;
+        if (e.key === 'ArrowRight') nextIdx = (index + 1) % tabs.length;
+        else if (e.key === 'ArrowLeft') nextIdx = (index - 1 + tabs.length) % tabs.length;
+        else if (e.key === 'Home') nextIdx = 0;
+        else if (e.key === 'End') nextIdx = tabs.length - 1;
+        if (nextIdx !== null) {
+          e.preventDefault();
+          const nextTab = tabs[nextIdx].dataset.termTab as TabId;
+          paused = true;
+          syncPauseUi();
+          playScenario(nextTab, false);
+          syncTabs(true);
+        }
+      });
+    });
+
+    replayBtn?.addEventListener('click', () => {
+      paused = false;
+      syncPauseUi();
+      playScenario(currentTab, false);
+    });
+
+    playBtn?.addEventListener('click', () => {
+      paused = !paused;
+      syncPauseUi();
+      if (paused) {
+        clearTimers();
+        renderStatic(SCENARIOS[currentTab]);
+      } else {
+        playScenario(currentTab, true);
+      }
+    });
+
+    copyBtn?.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(SCENARIOS[currentTab].copyText);
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = 'Copied';
+        window.setTimeout(() => {
+          copyBtn.textContent = orig;
+        }, 1500);
+      } catch {}
+    });
+
+    syncPauseUi();
+    playScenario(currentTab, true);
+  });
+</script>

@@ -1,0 +1,109 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'tool'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages'
+    deps:
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/packages/kest-runtime/pyproject.toml'
+      - '/crates/kest-py/pyproject.toml'
+
+  test:
+    command: 'proto run uv -- run --no-sync pytest'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'skills/**/*'
+      - 'scripts/**/*'
+      - '/tests/fixtures/sample_unwrapped_app/**/*'
+      - '/packages/kest-runtime/pyproject.toml'
+      - '/packages/kest-runtime/src/**/*'
+      - '/crates/kest-py/Cargo.toml'
+      - '/crates/kest-py/pyproject.toml'
+      - '/crates/kest-py/src/**/*'
+      - '/crates/kest-py/python/**/*'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check src tests scripts'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'scripts/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check src tests scripts'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'scripts/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy src tests scripts --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+      - 'scripts/**/*'
+      - '/packages/kest-runtime/src/**/*'
+      - '/crates/kest-py/python/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  validate-skills:
+    command: 'proto run uv -- run --no-sync python scripts/validate_skills.py'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'src/**/*'
+      - 'skills/**/*'
+      - 'scripts/validate_skills.py'

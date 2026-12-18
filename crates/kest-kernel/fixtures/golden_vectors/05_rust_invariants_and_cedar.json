@@ -1,0 +1,16 @@
+{
+  "invariant_priority_order": [
+    "SESSION_LOCKED",
+    "MANIFEST_CEILING_EXCEEDED",
+    "CHINESE_WALL_CONFLICT",
+    "SUBAGENT_UNCHARTERED",
+    "MAX_DEPTH_EXCEEDED",
+    "CONFUSED_DEPUTY_BLOCK",
+    "LETHAL_TRIFECTA_BLOCK"
+  ],
+  "permissive_org_cedar_policy": "permit(principal, action, resource);",
+  "audit_prefix": "kest:invariant:",
+  "cedar_schema_mismatch_error": "POLICY_SIGNATURE_INVALID",
+  "cedar_default_deny": "CEDAR_DEFAULT_DENY",
+  "handoff_out_requires_cedar_permit": true
+}

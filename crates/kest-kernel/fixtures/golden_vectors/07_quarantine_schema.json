@@ -1,0 +1,152 @@
+{
+  "valid_schemas": [
+    {
+      "id": "valid_summary_object",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["sender_domain", "urgency", "item_count", "score", "verified", "tags"],
+        "properties": {
+          "sender_domain": { "type": "string", "pattern": "^[a-z0-9.-]{1,60}$" },
+          "urgency": { "type": "string", "enum": ["low", "normal", "high"] },
+          "item_count": { "type": "integer", "minimum": 0, "maximum": 100 },
+          "score": { "type": "number", "minimum": 0.0, "maximum": 1.0 },
+          "verified": { "type": "boolean" },
+          "tags": {
+            "type": "array",
+            "maxItems": 4,
+            "items": { "type": "string", "enum": ["billing", "legal", "ops"] }
+          }
+        }
+      },
+      "valid_payload": {
+        "sender_domain": "example.com",
+        "urgency": "high",
+        "item_count": 3,
+        "score": 0.75,
+        "verified": true,
+        "tags": ["legal"]
+      },
+      "invalid_payloads": [
+        {
+          "sender_domain": "EXAMPLE.COM",
+          "urgency": "high",
+          "item_count": 3,
+          "score": 0.75,
+          "verified": true,
+          "tags": ["legal"]
+        },
+        {
+          "sender_domain": "example.com",
+          "urgency": "critical",
+          "item_count": 3,
+          "score": 0.75,
+          "verified": true,
+          "tags": ["legal"]
+        },
+        {
+          "sender_domain": "example.com",
+          "urgency": "high",
+          "item_count": 101,
+          "score": 0.75,
+          "verified": true,
+          "tags": ["legal"]
+        },
+        {
+          "sender_domain": "example.com",
+          "urgency": "high",
+          "item_count": 3,
+          "score": 0.75,
+          "verified": true,
+          "tags": ["legal"],
+          "extra": "blocked"
+        }
+      ]
+    }
+  ],
+  "unsafe_schemas": [
+    {
+      "id": "unconstrained_string",
+      "schema": { "type": "string" }
+    },
+    {
+      "id": "ref_forbidden",
+      "schema": { "$ref": "#/$defs/foo" }
+    },
+    {
+      "id": "one_of_forbidden",
+      "schema": { "oneOf": [{ "type": "boolean" }] }
+    },
+    {
+      "id": "any_of_forbidden",
+      "schema": { "anyOf": [{ "type": "boolean" }] }
+    },
+    {
+      "id": "all_of_forbidden",
+      "schema": { "allOf": [{ "type": "boolean" }] }
+    },
+    {
+      "id": "open_object_forbidden",
+      "schema": {
+        "type": "object",
+        "additionalProperties": true,
+        "properties": { "flag": { "type": "boolean" } }
+      }
+    },
+    {
+      "id": "trivial_wildcard_pattern",
+      "schema": { "type": "string", "pattern": "^.*$" }
+    },
+    {
+      "id": "unanchored_pattern",
+      "schema": { "type": "string", "pattern": "[a-z]+" }
+    },
+    {
+      "id": "pattern_too_long",
+      "schema": {
+        "type": "string",
+        "pattern": "^[a-z]{1,64}[0-9]{1,64}[a-z]{1,64}[0-9]{1,64}[a-z]{1,64}[0-9]{1,64}$"
+      }
+    },
+    {
+      "id": "int_missing_max",
+      "schema": { "type": "integer", "minimum": 0 }
+    },
+    {
+      "id": "array_max_items_gt_32",
+      "schema": { "type": "array", "maxItems": 33, "items": { "type": "boolean" } }
+    },
+    {
+      "id": "depth_gt_4",
+      "schema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "a": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "b": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "c": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "d": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": { "x": { "type": "boolean" } }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

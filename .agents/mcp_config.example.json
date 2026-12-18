@@ -1,0 +1,18 @@
+{
+  "mcpServers": {
+    "proto": {
+      "command": "proto",
+      "args": ["mcp"]
+    },
+    "moon": {
+      "command": "proto",
+      "args": ["run", "moon", "--", "mcp"]
+    },
+    "github": {
+      "url": "https://api.githubcopilot.com/mcp/"
+    },
+    "context7": {
+      "url": "https://mcp.context7.com/mcp"
+    }
+  }
+}

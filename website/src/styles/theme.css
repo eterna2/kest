@@ -1,0 +1,101 @@
+/* Shared Kest v2 tokens for Starlight documentation pages (matching opendv.nogoo9.xyz warm editorial + obsidian surfaces) */
+
+:root {
+  color-scheme: light dark;
+  --sl-font: 'DM Sans', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --sl-font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --sl-color-accent-low: #f6e7e0;
+  --sl-color-accent: #cc785c;
+  --sl-color-accent-high: #7c3822;
+}
+
+:root[data-theme='light'] {
+  --sl-color-white: #141413;
+  --sl-color-gray-1: #252523;
+  --sl-color-gray-2: #3d3d3a;
+  --sl-color-gray-3: #57554f;
+  --sl-color-gray-4: #8e8b82;
+  --sl-color-gray-5: #d5cdc2;
+  --sl-color-gray-6: #efe9de;
+  --sl-color-gray-7: #f5f0e8;
+  --sl-color-black: #faf9f5;
+
+  --sl-color-bg: #faf9f5;
+  --sl-color-bg-nav: rgba(250, 249, 245, 0.94);
+  --sl-color-bg-sidebar: #f5f0e8;
+  --sl-color-bg-inline-code: #efe9de;
+  --sl-color-hairline-light: #e6dfd8;
+  --sl-color-hairline: #e6dfd8;
+  --sl-color-hairline-shade: #d5cdc2;
+  --sl-color-text-accent: #a9583e;
+  --sl-color-accent-low: #f7e6de;
+  --sl-color-accent: #cc785c;
+  --sl-color-accent-high: #6f311c;
+}
+
+:root[data-theme='dark'] {
+  --sl-color-white: #f4f1ea;
+  --sl-color-gray-1: #ded9ce;
+  --sl-color-gray-2: #b9b3a7;
+  --sl-color-gray-3: #9e998f;
+  --sl-color-gray-4: #5f5b53;
+  --sl-color-gray-5: #2e2c28;
+  --sl-color-gray-6: #1f1e1b;
+  --sl-color-gray-7: #181715;
+  --sl-color-black: #141311;
+
+  --sl-color-bg: #141311;
+  --sl-color-bg-nav: rgba(20, 19, 17, 0.92);
+  --sl-color-bg-sidebar: #1b1a17;
+  --sl-color-bg-inline-code: #22201d;
+  --sl-color-hairline-light: #2e2c28;
+  --sl-color-hairline: #2e2c28;
+  --sl-color-hairline-shade: #3d3a34;
+  --sl-color-text-accent: #e6a085;
+  --sl-color-accent-low: #3a231b;
+  --sl-color-accent: #d98a6c;
+  --sl-color-accent-high: #f5cfc0;
+}
+
+.sl-markdown-content h1,
+.sl-markdown-content h2,
+.content-panel h1 {
+  font-family: 'Instrument Serif', Georgia, 'Times New Roman', serif;
+  font-weight: 400;
+  letter-spacing: -0.015em;
+}
+
+.sl-markdown-content h1 {
+  font-size: clamp(2.1rem, 4vw, 2.85rem);
+  line-height: 1.1;
+}
+
+.sl-markdown-content h2 {
+  font-size: clamp(1.55rem, 2.6vw, 2rem);
+  line-height: 1.18;
+}
+
+.sl-markdown-content table {
+  display: block;
+  overflow-x: auto;
+  border-collapse: collapse;
+}
+
+.sl-markdown-content code:not(pre code) {
+  border-radius: 4px;
+  font-size: 0.875em;
+}
+
+.site-title {
+  font-family: 'Instrument Serif', Georgia, serif;
+  font-size: 1.45rem;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  gap: 0.55rem;
+}
+
+.site-title img {
+  height: 1.65rem;
+  width: auto;
+}

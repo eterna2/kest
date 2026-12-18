@@ -1,16 +1,13 @@
-# Documentation & Changelog Standards
+---
+trigger: model_decision
+description: Documentation synchronization, EGM spec hygiene, and plain-English standards.
+---
 
-Maintaining accurate, up-to-date documentation is critical in this multi-project monorepo. Agents MUST adhere to the following rules when altering code or features:
+# Documentation & Spec Hygiene
 
-## 1. Synchronization Requirement
-- **Always Update**: Every time there is a code update, feature addition, or architectural change, you MUST update the corresponding `README.md` and `CHANGELOG.md` in the exact project directory where the change occurred.
-- **Prune Old Data**: Outdated information, guides, or deprecated features MUST be completely removed from the documentation. Do not leave stale instructions or API notes behind.
-
-## 2. Project-Level Isolation
-- Each sub-project (e.g., `libs/kest-core/python`, `showcase/kest-lab`) operates independently and MUST have its own dedicated `README.md` and `CHANGELOG.md`.
-- All granular technical details, parameter definitions, and deep-dive architecture specifics must be organically documented in the **sub-project's** `README.md`.
-
-## 3. Root Level Constraints
-- The **Root Repository** `README.md` serves as the high-level entry point. It should contain the most important instructions, installation basics, and core feature overviews. 
-- The Root `README.md` MUST explicitly link and point to the sub-project `README.md` files for deeper, granular details.
-- The Root `CHANGELOG.md` should NOT duplicate granular bullet points from the sub-projects. Instead, the root documentation must reference and point users directly to the actual `CHANGELOG.md` living inside the individual projects (e.g. `libs/kest-core/python/CHANGELOG.md`).
+- **EGM Artifact Discipline:** Treat [`docs/designs/kest-v2-architecture.md`](../../docs/designs/kest-v2-architecture.md) as the sole normative architecture and implementation baseline (superseding `concepts_brief.md` on package layout, CLI placement, and wheel targets), paired with [`docs/designs/kest-v2-user-journeys.md`](../../docs/designs/kest-v2-user-journeys.md) for the 30 `UJ-*` scenarios and [`docs/redesign/KEST-V2-REQUIREMENTS.md`](../../docs/redesign/KEST-V2-REQUIREMENTS.md) as historical redesign context.
+- **Single Normative Source:** Avoid duplicating normative protocol/state tables across multiple prose sections; cross-reference sections in `docs/designs/kest-v2-architecture.md` and scenario IDs (`UJ-*`).
+- **Plain-English Standard:** Write specifications and docs in direct, concrete language without promotional fluff (`seamless`, `robust`, `blazingly fast`).
+- **Breaking-Change Example & Doc Sync:** Any breaking or public API, CLI, schema, or skill change MUST update matching examples in `examples/` and documentation in `website/src/content/` and `README.md` in the same change—never merge or tag a release with stale examples.
+- **Pre-Release Validation Gate:** Verify every doc, website build/link, skill, and runnable example before release with `proto run moon -- run kest-monorepo:verify-release-docs-and-examples`.
+- **Verify Links & Paths:** Ensure every referenced file path, CLI flag, and symbol name exists in the workspace.

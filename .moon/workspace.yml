@@ -1,11 +1,13 @@
 $schema: 'https://moonrepo.dev/schemas/workspace.json'
 
 projects:
-  kest-monorepo: '.'
-  kest-core-python: 'libs/kest-core/python'
-  kest-lab: 'showcase/kest-lab'
-  website: 'website'
-  kest-core-rs: 'libs/kest-core/rust'
+  sources:
+    kest-monorepo: '.'
+    website: 'website'
+  globs:
+    - 'crates/*'
+    - 'packages/*'
+    - 'examples/*'
 
 vcs:
   client: 'git'
@@ -17,6 +19,6 @@ pipeline:
   cacheLifetime: '7 days'
   autoCleanCache: true
 
-defaultProject: 'website'
+defaultProject: 'kest-monorepo'
 
 telemetry: true

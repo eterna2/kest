@@ -1,0 +1,34 @@
+$schema: 'https://moonrepo.dev/schemas/tasks.json'
+
+inheritedBy:
+  languages: ['rust']
+
+tasks:
+  check:
+    command: 'proto run cargo -- check --all-targets'
+    inputs:
+      - 'Cargo.toml'
+      - '/Cargo.lock'
+      - 'src/**/*'
+
+  test:
+    command: 'proto run cargo -- test'
+    inputs:
+      - 'Cargo.toml'
+      - '/Cargo.lock'
+      - 'src/**/*'
+      - 'tests/**/*'
+
+  lint:
+    command: 'proto run cargo -- clippy --all-targets -- -D warnings'
+    inputs:
+      - 'Cargo.toml'
+      - '/Cargo.lock'
+      - 'src/**/*'
+      - 'tests/**/*'
+
+  format:
+    command: 'proto run cargo -- fmt --check'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'

@@ -1,0 +1,34 @@
+$schema: 'https://moonrepo.dev/schemas/tasks.json'
+
+inheritedBy:
+  languages: ['typescript']
+
+tasks:
+  install:
+    command: 'bun install --frozen-lockfile'
+    inputs:
+      - 'package.json'
+      - 'bun.lock'
+
+  test:
+    command: 'bun test'
+    deps:
+      - 'install'
+    inputs:
+      - 'src/**/*'
+      - 'tests/**/*'
+
+  lint:
+    command: 'bun run lint'
+    deps:
+      - 'install'
+    inputs:
+      - 'src/**/*'
+
+  build:
+    command: 'bun run build'
+    deps:
+      - 'install'
+    inputs:
+      - 'src/**/*'
+      - 'tsconfig.json'

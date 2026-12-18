@@ -1,0 +1,98 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'application'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages'
+    deps:
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+
+  test:
+    command: 'proto run uv -- run --no-sync python run_e2e.py'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'app.py'
+      - 'emulators.py'
+      - 'run_e2e.py'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - '/crates/kest-py/Cargo.toml'
+      - '/crates/kest-py/pyproject.toml'
+      - '/crates/kest-py/src/**/*'
+      - '/crates/kest-py/python/**/*'
+      - '/packages/kest-devtools/pyproject.toml'
+      - '/packages/kest-devtools/src/**/*'
+      - '/packages/kest-runtime/pyproject.toml'
+      - '/packages/kest-runtime/src/**/*'
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check app.py emulators.py run_e2e.py'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'app.py'
+      - 'emulators.py'
+      - 'run_e2e.py'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check app.py emulators.py run_e2e.py'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'app.py'
+      - 'emulators.py'
+      - 'run_e2e.py'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy app.py emulators.py run_e2e.py --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'app.py'
+      - 'emulators.py'
+      - 'run_e2e.py'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/crates/kest-py/python/**/*'
+      - '/packages/kest-devtools/src/**/*'
+      - '/packages/kest-runtime/src/**/*'

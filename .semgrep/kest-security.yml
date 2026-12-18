@@ -1,0 +1,213 @@
+rules:
+  - id: kest-kernel-no-std-io
+    languages: [rust]
+    severity: ERROR
+    message: >-
+      crates/kest-kernel must remain a pure-data kernel with zero filesystem,
+      network, process, stdin/stdout, or environment I/O. Move side effects to kest-runtime.
+    paths:
+      include:
+        - crates/kest-kernel/src/**
+    pattern-either:
+      - pattern-regex: '\bstd::(fs|net|process|env|os)\b'
+      - pattern-regex: '\buse\s+std::\{[^;]*\b(fs|net|process|env|os)\b'
+      - pattern-regex: '\bstd::io::(stdin|stdout|stderr)\b'
+      - pattern-regex: '\buse\s+std::(?:io::)?\{[^;]*\b(stdin|stdout|stderr)\b'
+      - pattern-regex: '\b(option_env|env)!\s*[\(\[\{]'
+
+  - id: kest-no-fail-open-denied-error
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Never swallow KestDeniedError fail-open (pass / return None / True / False / {}).
+      Propagate KestDeniedError or translate to HTTP 403 / CAPABILITY_UNAVAILABLE.
+    paths:
+      exclude:
+        - tests/**
+        - "**/tests/**"
+    pattern-either:
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              pass
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              pass
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              return None
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              return None
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              return True
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              return True
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              return False
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              return False
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              return {}
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              return {}
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError:
+              ...
+              return
+      - pattern: |
+          try:
+              ...
+          except KestDeniedError as $ERR:
+              ...
+              return
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              pass
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...) as $ERR:
+              ...
+              pass
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              return None
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...) as $ERR:
+              ...
+              return None
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              return False
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...) as $ERR:
+              ...
+              return False
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              return True
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...) as $ERR:
+              ...
+              return True
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              return {}
+      - pattern: |
+          try:
+              ...
+          except (..., KestDeniedError, ...):
+              ...
+              return
+      - pattern: |
+          with contextlib.suppress(..., KestDeniedError, ...):
+              ...
+      - pattern: |
+          with suppress(..., KestDeniedError, ...):
+              ...
+
+  - id: kest-no-bypass-permit-constructor
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Do not instantiate ExecutionPermit directly outside kest_runtime internals;
+      always acquire permits through KestRuntime.guard().
+    paths:
+      exclude:
+        - packages/kest-runtime/src/kest_runtime/**
+        - tests/**
+        - "**/tests/**"
+    pattern-either:
+      - pattern: ExecutionPermit(...)
+      - pattern: kest_runtime.permit.ExecutionPermit(...)
+      - pattern: kest_runtime.ExecutionPermit(...)
+      - pattern: ExecutionPermit.__new__(...)
+      - pattern: kest_runtime.permit.ExecutionPermit.__new__(...)
+      - pattern: kest_runtime.ExecutionPermit.__new__(...)
+      - pattern: object.__new__(ExecutionPermit, ...)
+      - pattern: object.__new__(kest_runtime.permit.ExecutionPermit, ...)
+      - pattern: object.__new__(kest_runtime.ExecutionPermit, ...)
+
+  - id: kest-no-subprocess-shell-true
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid subprocess calls with shell=True; pass explicit argument lists to
+      prevent command injection.
+    pattern: subprocess.$FN(..., shell=True, ...)
+
+  - id: kest-no-yaml-unsafe-load
+    languages: [python]
+    severity: ERROR
+    message: >-
+      Avoid yaml.load() / yaml.load_all() without SafeLoader or CSafeLoader; use yaml.safe_load().
+    pattern-either:
+      - patterns:
+          - pattern: yaml.load(...)
+          - pattern-not: yaml.load(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load(..., Loader=yaml.CSafeLoader, ...)
+      - patterns:
+          - pattern: yaml.load_all(...)
+          - pattern-not: yaml.load_all(..., Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load_all(..., Loader=yaml.CSafeLoader, ...)
+      - pattern: yaml.unsafe_load(...)
+      - pattern: yaml.unsafe_load_all(...)

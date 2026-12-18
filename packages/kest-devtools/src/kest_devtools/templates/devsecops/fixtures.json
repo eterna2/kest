@@ -1,0 +1,110 @@
+[
+  {
+    "fixture_id": "secops-allow-internal-logs",
+    "session_snapshot": {
+      "local_agent_id": "secops-triage",
+      "session_id": "fixture-ops-1",
+      "scope_id": "root",
+      "tip_hash": "genesis",
+      "state_version": 0,
+      "pinned_manifest_digest": "__MANIFEST_DIGEST__",
+      "pinned_policy_digest": "__POLICY_DIGEST__",
+      "pinned_bundle_epoch": 1,
+      "is_locked": false,
+      "scope_taints": {},
+      "scope_parents": { "root": null },
+      "scope_limits": {
+        "root": {
+          "agent_id": "secops-triage",
+          "remaining_depth": 1,
+          "effective_limits": {
+            "manifest_digest": "__MANIFEST_DIGEST__",
+            "lineage_chain": ["secops-triage"],
+            "narrowed_bounds": null,
+            "require_quarantined_return": false,
+            "enforcement_mode": "enforce",
+            "allow_ephemeral_children": false,
+            "remaining_depth": 1
+          }
+        }
+      },
+      "coi_locks": {},
+      "observed_zones": [],
+      "quarantined_returns": 0,
+      "quarantined_return_bytes": 0
+    },
+    "event": {
+      "kind": "ToolCall",
+      "entry_id": "fx-ops-allow-1",
+      "scope_id": "root",
+      "tool_id": "read_logs",
+      "args_json": { "service": "payments" },
+      "target_aud": "local",
+      "normalized_request_sha256": null
+    },
+    "raw_proofs": {
+      "pop_jws": null,
+      "approval_jws": null,
+      "max_bundle_epoch": 1,
+      "max_revocation_epoch": 1,
+      "pop_jti_consumed": false,
+      "approval_jti_consumed": false
+    },
+    "expected_decision": "Allow"
+  },
+  {
+    "fixture_id": "secops-deny-confused-deputy-iam",
+    "session_snapshot": {
+      "local_agent_id": "secops-triage",
+      "session_id": "fixture-ops-2",
+      "scope_id": "root",
+      "tip_hash": "genesis",
+      "state_version": 1,
+      "pinned_manifest_digest": "__MANIFEST_DIGEST__",
+      "pinned_policy_digest": "__POLICY_DIGEST__",
+      "pinned_bundle_epoch": 1,
+      "is_locked": false,
+      "scope_taints": {
+        "root": { "untrusted_input": 1 }
+      },
+      "scope_parents": { "root": null },
+      "scope_limits": {
+        "root": {
+          "agent_id": "secops-triage",
+          "remaining_depth": 1,
+          "effective_limits": {
+            "manifest_digest": "__MANIFEST_DIGEST__",
+            "lineage_chain": ["secops-triage"],
+            "narrowed_bounds": null,
+            "require_quarantined_return": false,
+            "enforcement_mode": "enforce",
+            "allow_ephemeral_children": false,
+            "remaining_depth": 1
+          }
+        }
+      },
+      "coi_locks": {},
+      "observed_zones": [],
+      "quarantined_returns": 0,
+      "quarantined_return_bytes": 0
+    },
+    "event": {
+      "kind": "ToolCall",
+      "entry_id": "fx-ops-deny-deputy",
+      "scope_id": "root",
+      "tool_id": "grant_iam_role",
+      "args_json": { "role": "admin" },
+      "target_aud": "local",
+      "normalized_request_sha256": null
+    },
+    "raw_proofs": {
+      "pop_jws": null,
+      "approval_jws": null,
+      "max_bundle_epoch": 1,
+      "max_revocation_epoch": 1,
+      "pop_jti_consumed": false,
+      "approval_jti_consumed": false
+    },
+    "expected_decision": "Deny"
+  }
+]

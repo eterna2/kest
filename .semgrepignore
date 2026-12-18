@@ -1,0 +1,16 @@
+# Generated build/test artifacts and vendored configs
+target/
+.venv/
+dist/
+.moon/cache/
+website/node_modules/
+website/dist/
+website/.astro/
+.agents/plugins/
+*.lock
+uv.lock
+Cargo.lock
+website/bun.lock
+
+# Historical read-only v0.3 archive
+archived/

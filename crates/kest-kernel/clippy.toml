@@ -1,0 +1,11 @@
+disallowed-types = [
+  { path = "std::fs::File", reason = "kest-kernel is pure-data with zero filesystem I/O" },
+  { path = "std::net::TcpStream", reason = "kest-kernel is pure-data with zero network I/O" },
+  { path = "std::net::UdpSocket", reason = "kest-kernel is pure-data with zero network I/O" },
+  { path = "std::process::Command", reason = "kest-kernel is pure-data with zero subprocess execution" },
+]
+disallowed-methods = [
+  { path = "std::fs::read", reason = "kest-kernel is pure-data with zero filesystem I/O" },
+  { path = "std::fs::write", reason = "kest-kernel is pure-data with zero filesystem I/O" },
+  { path = "std::time::SystemTime::now", reason = "timestamps must be injected explicitly via now_utc" },
+]

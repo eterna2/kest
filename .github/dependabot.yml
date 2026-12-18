@@ -1,55 +1,67 @@
 version: 2
+
 updates:
-  # GitHub Actions — pin and keep action SHAs up to date
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7
+    groups:
+      rust-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7
+    groups:
+      python-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  - package-ecosystem: "bun"
+    directory: "/website"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7
+    groups:
+      website-dependencies:
+        patterns:
+          - "*"
+        update-types:
+          - "minor"
+          - "patch"
+
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "github-actions"
+      interval: "weekly"
+      day: "monday"
+      time: "04:00"
+      timezone: "UTC"
+    cooldown:
+      default-days: 7
     groups:
-      github-actions-dependencies:
-        patterns:
-          - "*"
-    # Security updates are handled separately and trigger faster via GitHub's
-    # automatic security update PRs (not governed by this schedule).
-
-  # Rust / Cargo (kest-core native Rust extension)
-  - package-ecosystem: "cargo"
-    directory: "/libs/kest-core/python"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "rust"
-    groups:
-      cargo-dependencies:
-        patterns:
-          - "*"
-
-  # Python (pip/uv ecosystem)
-  - package-ecosystem: "pip"
-    directory: "/libs/kest-core/python"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "python"
-    groups:
-      pip-dependencies:
-        patterns:
-          - "*"
-
-  # Node / Bun (website)
-  - package-ecosystem: "npm"
-    directory: "/website"
-    schedule:
-      interval: "monthly"
-    labels:
-      - "dependencies"
-      - "frontend"
-    groups:
-      npm-dependencies:
+      github-actions:
         patterns:
           - "*"

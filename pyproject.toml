@@ -1,0 +1,42 @@
+[project]
+name = "kest-monorepo"
+version = "2.0.0"
+description = "Kest v2 Enterprise Contextual Policy & Lineage Engine monorepo workspace"
+requires-python = ">=3.11,<3.16"
+dependencies = []
+
+[dependency-groups]
+dev = [
+  "pytest>=8.4",
+  "pytest-asyncio>=1.0",
+  "pytest-bdd>=8.1",
+  "pytest-cov>=6.0",
+  "opentelemetry-sdk>=1.32",
+  "ruff>=0.15",
+  "mypy>=1.19",
+  "maturin>=1.14,<2.0",
+  "hypothesis>=6.130",
+]
+
+[tool.uv.workspace]
+members = [
+  "crates/kest-py",
+  "packages/kest",
+  "packages/kest-runtime",
+  "packages/kest-devtools",
+  "examples/research-agent",
+  "examples/devsecops-agent",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.mypy]
+python_version = "3.11"
+strict = true

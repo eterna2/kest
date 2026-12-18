@@ -1,133 +1,68 @@
-name: Deploy Site to GitHub Pages
-
-# Publishes the production website on every push to main (or manual trigger).
-# Three destinations on the gh-pages branch are updated:
-#
-#   stable/          — always the latest docs from main  (mutable)
-#   v<X.Y.Z>/        — version snapshot tied to kest-core (immutable-ish)
-#   index.html       — root splash page listing all versions & previews
-#
-# PR previews live under preview/<branch-slug>/ and are managed by preview-site.yml.
-#
-# Final URL structure:
-#   https://<org>.github.io/kest/              ← splash page
-#   https://<org>.github.io/kest/stable/       ← latest
-#   https://<org>.github.io/kest/v0.3.0/       ← specific version
+name: Deploy to GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches:
+      - main
     paths:
-      - "website/**"
-      - "libs/kest-core/python/pyproject.toml"
-      - ".github/workflows/deploy-site.yml"
-      - ".github/scripts/gen-pages-index.sh"
+      - 'website/**'
+      - 'examples/**'
+      - 'docs/designs/kest-v2-architecture.md'
+      - 'docs/designs/kest-v2-user-journeys.md'
+      - 'CHANGELOG.md'
+      - '.github/workflows/deploy-site.yml'
   workflow_dispatch:
 
-permissions:
-  contents: read
+permissions: {}
 
-# Serialize production deploys — never run two at the same time.
 concurrency:
-  group: "deploy-production"
+  group: pages
   cancel-in-progress: false
 
 jobs:
-  build-and-deploy:
+  build:
+    name: Build Astro Site (kest.sh)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
-      contents: write   # push to gh-pages branch
-
+      contents: read
     steps:
-      - name: Checkout source
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-
-      # ----------------------------------------------------------------
-      # Read the kest-core version for the versioned subfolder.
-      # ----------------------------------------------------------------
-      - name: Read kest-core version
-        id: version
-        run: |
-          VERSION=$(grep '^version' libs/kest-core/python/pyproject.toml \
-            | head -1 | sed 's/version = "\(.*\)"/\1/')
-          echo "version=v${VERSION}" >> "$GITHUB_OUTPUT"
-          echo "Kest-core version: v${VERSION}"
-
-      - name: Setup Bun
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          bun-version: latest
+          persist-credentials: false
 
-      - name: Install website dependencies
+      - name: Setup Bun from .prototools
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Typecheck, build, and verify internal links before Pages upload
         working-directory: website
-        run: bun install
-
-      # ----------------------------------------------------------------
-      # Build 1: stable/
-      # ----------------------------------------------------------------
-      - name: Build — stable
-        working-directory: website
-        env:
-          NEXT_PUBLIC_BASE_PATH: /kest/stable
-        run: bun run build
-
-      - name: Deploy — stable/
-        uses: peaceiris/actions-gh-pages@4f9cc6602d3f66b9c108549d475ec49e8ef4d45e  # v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./website/out
-          destination_dir: stable
-          keep_files: true
-          commit_message: "deploy(stable): ${{ github.sha }}"
-
-      # ----------------------------------------------------------------
-      # Build 2: v<X.Y.Z>/   (version snapshot)
-      # ----------------------------------------------------------------
-      - name: Build — ${{ steps.version.outputs.version }}
-        working-directory: website
-        env:
-          NEXT_PUBLIC_BASE_PATH: /kest/${{ steps.version.outputs.version }}
-        run: bun run build
-
-      - name: Deploy — ${{ steps.version.outputs.version }}/
-        uses: peaceiris/actions-gh-pages@4f9cc6602d3f66b9c108549d475ec49e8ef4d45e  # v4
-        with:
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          publish_dir: ./website/out
-          destination_dir: ${{ steps.version.outputs.version }}
-          keep_files: true
-          commit_message: "deploy(${{ steps.version.outputs.version }}): ${{ github.sha }}"
-
-      # ----------------------------------------------------------------
-      # Regenerate root splash page (index.html)
-      # Checks out gh-pages, scans folders, writes index.html, pushes.
-      # ----------------------------------------------------------------
-      - name: Checkout gh-pages for index update
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-        with:
-          ref: gh-pages
-          path: gh-pages-branch
-
-      - name: Regenerate root index.html
-        env:
-          OWNER: ${{ github.repository_owner }}
-          REPO: ${{ github.event.repository.name }}
         run: |
-          cp .github/scripts/gen-pages-index.sh gh-pages-branch/gen-pages-index.sh
-          chmod +x gh-pages-branch/gen-pages-index.sh
-          cd gh-pages-branch
-          bash gen-pages-index.sh "$OWNER" "$REPO"
-          rm gen-pages-index.sh
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run build
+          bun run verify:links
 
-      - name: Commit & push updated index.html
-        run: |
-          cd gh-pages-branch
-          git config user.name  "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add index.html
-          if git diff --cached --quiet; then
-            echo "index.html unchanged — nothing to commit."
-          else
-            git commit -m "deploy(index): regenerate splash page [${{ steps.version.outputs.version }}]"
-            git push
-          fi
+      - name: Build and upload Astro site for GitHub Pages
+        uses: withastro/action@a8b97df764791eb61fbf3338ef713b0e61ae05c5 # v6.1.4
+        with:
+          path: website
+          package-manager: bun@1.4.5
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1

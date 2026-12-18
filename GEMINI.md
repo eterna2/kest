@@ -1,33 +1,18 @@
-# Gemini Context for Kest
-
-This file provides the project-specific configuration for the Gemini CLI (`geminicli.com`) operating in the Kest monorepo.
-
-> [!IMPORTANT]
-> **Source of Truth**: You MUST strictly adhere to the foundational engineering, architectural, and toolchain instructions defined in [AGENTS.md](./AGENTS.md). That document governs all autonomous logic, TDD enforcement, and monorepo boundaries.
-
-## ♊ Gemini-Specific Setup & Workflows
-
-1. **Provision Skills**: Run `moon run setup-gemini-cli` to install all necessary local skills and Superpowers into your `.agents` environment. This command exposes over 1,300+ capabilities to your operating context.
-2. **Standard Boot**: Use `moon run gemini` to start a session within the project context securely.
-3. **Skill Loading**: All Superpowers and Awesome Skills are automatically injected at runtime via the inclusions at the bottom of this file.
-
-## 🚀 Key Orchestration Reminders
-To interact effectively within the monorepo bounds dictated by `AGENTS.md`, rely heavily on these specific tasks:
-- `moon run sync-docs` & `moon run serve-site`: Modifying documentation securely mapping the Next.js and python documentation sets.
-- `moon run kest-core-python:test-live`: Mandatory integration testing inside the Docker zero-trust lab. Use the `@verify` workflow skill to orchestrate validations safely.
-- Use `@brainstorming` to map out structural modifications before attempting changes on `libs/kest-core/`.
-- Use the `@chub` skill prior to implementing new multi-agent components from external modules.
-
 ---
-@.agents/superpowers/GEMINI.md
+description: Google Antigravity and Gemini CLI workspace adapter referencing AGENTS.md, model tiering, EGM v0.2.0, and .agents customizations.
 ---
-@.agents/skills/architecture/SKILL.md
----
-@.agents/skills/principles/SKILL.md
----
-@.agents/skills/chub/SKILL.md
----
-@.agents/skills/enhance-skill/SKILL.md
----
-@.agents/skills/awesome/docs/users/gemini-cli-skills.md
 
+# GEMINI.md — Antigravity & Gemini CLI Instructions
+
+Inherit and enforce all workspace rules in @[AGENTS.md](./AGENTS.md).
+
+## Antigravity-Specific Conventions
+
+- **Customizations Root:** `.agents/` contains modular rules (`.agents/rules/`), progressive skills (`.agents/skills/`), custom subagents (`.agents/agents/critic-auditor.md`), deterministic lifecycle hooks (`.agents/hooks.json` + `.agents/scripts/`), and the bundled EGM v0.2.0 plugin (`.agents/plugins/egm/`).
+- **EGM Commands:** Use `/egm:egm-brainstorm`, `/egm:egm-draft`, `/egm:egm-review`, `/egm:egm-resolve`, `/egm:egm-lite`, and `/egm:egm-drift-report`. Goldfish reviewers MUST be invoked as fresh-context subagents (`invoke_subagent`).
+- **Model Tiering (Actor-Critic):**
+  - **Carbon (`pro`)**: Hostile architectural & security reviews (`critic-auditor`, `egm-design`, `egm-zoom-out`).
+  - **Neon (`inherit`)**: Architecture synthesis, requirements refinement, harness integration design.
+  - **Hydrogen (`flash`)**: Fast targeted research, feasibility/consistency audits, mechanical file checks.
+- **Hook Discipline:** `.agents/hooks.json` enforces deterministic guards against modifying `archived/` or leaking secrets, and gates `Stop` completion checks via cross-platform Node scripts under `.agents/scripts/`.
+- **Docs & Examples Parity:** Any breaking or public change MUST update `examples/`, `website/src/content/`, and `README.md`, and pass `proto run moon -- run kest-monorepo:verify-release-docs-and-examples` prior to release.
