@@ -2,6 +2,35 @@
 
 **Pure-Rust Runtime Security & Cryptographic Lineage for AI Agents**
 
+[![Website - kest.sh](https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white)](https://kest.sh)
+[![PyPI - kest](https://img.shields.io/pypi/v/kest?label=kest)](https://pypi.org/project/kest/)
+[![PyPI - kest-kernel](https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel)](https://pypi.org/project/kest-kernel/)
+[![PyPI - kest-runtime](https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime)](https://pypi.org/project/kest-runtime/)
+[![PyPI - kest-devtools](https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools)](https://pypi.org/project/kest-devtools/)
+[![Python Versions](https://img.shields.io/badge/Python-3.11%20%7C%203.12%20%7C%203.13%20%7C%203.14%20%7C%203.15-3776AB?logo=python&logoColor=white)](https://pypi.org/project/kest/)
+[![License](https://img.shields.io/badge/License-PolyForm%20Shield%201.0.0-4B5563)](LICENSE)
+
+[![CI](https://github.com/eterna2/kest/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/eterna2/kest/actions/workflows/ci.yml)
+[![Security](https://github.com/eterna2/kest/actions/workflows/security.yml/badge.svg?branch=main)](https://github.com/eterna2/kest/actions/workflows/security.yml)
+[![BDD Tests](https://img.shields.io/badge/BDD%20Tests-32%20scenarios-16A34A)](tests/bdd/)
+[![kest-kernel coverage](https://img.shields.io/badge/kest--kernel%20cov-%E2%89%A590%25%20CI%20gate-16A34A)](.github/workflows/ci.yml)
+[![kest-runtime coverage](https://img.shields.io/badge/kest--runtime%20cov-%E2%89%A585%25%20CI%20gate-16A34A)](.github/workflows/ci.yml)
+
+[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eterna2/kest/badge)](https://scorecard.dev/viewer/?uri=github.com/eterna2/kest)
+[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12453/badge)](https://www.bestpractices.dev/projects/12453)
+[![Semgrep SAST](https://img.shields.io/badge/SAST-Semgrep-2DD4BF?logo=semgrep&logoColor=white)](.github/workflows/security.yml)
+[![CodeQL](https://img.shields.io/badge/SAST-CodeQL-2563EB?logo=github&logoColor=white)](.github/workflows/security.yml)
+[![Supply Chain](https://img.shields.io/badge/Supply%20Chain-cargo--audit%20%7C%20cargo--deny%20%7C%20pip--audit%20%7C%20bun%20audit-0EA5E9)](.github/workflows/security.yml)
+[![Gitleaks](https://img.shields.io/badge/Secrets-Gitleaks-F59E0B)](.github/workflows/security.yml)
+[![Actions Lint](https://img.shields.io/badge/Workflows-actionlint%20%7C%20zizmor-7C3AED)](.github/workflows/security.yml)
+[![Release Provenance](https://img.shields.io/badge/Release-SLSA%20%2B%20PyPI%20OIDC-059669)](.github/workflows/release.yml)
+[![Coded with Google Antigravity](https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white)](https://antigravity.google/)
+
+- **Official Website, Docs, Examples & Engineering Blog:** [https://kest.sh](https://kest.sh)
+- **PyPI Packages (`v2.0.0`, Python 3.11–3.15):** [`kest`](https://pypi.org/project/kest/) · [`kest-kernel`](https://pypi.org/project/kest-kernel/) · [`kest-runtime`](https://pypi.org/project/kest-runtime/) · [`kest-devtools`](https://pypi.org/project/kest-devtools/)
+- **Verification & Pre-Release CI/CD Gates:** `32` end-to-end BDD scenarios (`tests/bdd/`), `>= 90%` Rust kernel line coverage gate, `>= 85%` Python runtime coverage gate, OpenSSF Scorecard & Best Practices (`#12453`), `Semgrep`, `CodeQL`, `cargo-audit`, `cargo-deny`, `pip-audit`, `bun audit`, `Gitleaks`, `actionlint`, `zizmor`, and SLSA Build Provenance + PyPI OIDC Trusted Publishing.
+- **Coding Agent:** Built and audited with [Google Antigravity](https://antigravity.google/).
+
 Kest (`v2.0.0`) is an embedded, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. It combines **Stage 1A cryptographic/protocol verification**, **Stage 1B non-bypassable architectural invariants** (Session Lock, Manifest Ceilings, Chinese Wall, Confused Deputy, Lethal Trifecta, subagent quarantine), **Stage 2 Cedar 4.15 policy evaluation**, **cryptographically signed Agent Manifests** (`EdDSA` / `ES256`), and **hash-chained Merkle DAG execution ledgers** backed by SQLite WAL.
 
 > Legacy `v0.3.x` code, docs, and assets remain preserved read-only under [`archived/v0.3/`](archived/v0.3/).

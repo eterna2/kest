@@ -89,6 +89,24 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
             <code>uv add "kest[cli]"</code>
             <button type="button" class="copy-btn" data-copy-text='uv add "kest[cli]"'>Copy</button>
           </div>
+          <p style="margin-top: 0.75rem; margin-bottom: 0.5rem; font-size: 0.9rem; color: var(--ink-muted);">
+            Official site: <a href="https://kest.sh">https://kest.sh</a> &middot;
+            PyPI packages: <a href="https://pypi.org/project/kest/"><code>kest</code></a>,
+            <a href="https://pypi.org/project/kest-kernel/"><code>kest-kernel</code></a>,
+            <a href="https://pypi.org/project/kest-runtime/"><code>kest-runtime</code></a>,
+            <a href="https://pypi.org/project/kest-devtools/"><code>kest-devtools</code></a> &middot;
+            Built with <a href="https://antigravity.google/">Google Antigravity</a>
+          </p>
+          <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.25rem;">
+            <a href="https://kest.sh"><img src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
+            <a href="https://pypi.org/project/kest/"><img src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
+            <a href="https://pypi.org/project/kest-kernel/"><img src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>
+            <a href="https://pypi.org/project/kest-runtime/"><img src="https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime" alt="PyPI - kest-runtime" /></a>
+            <a href="https://pypi.org/project/kest-devtools/"><img src="https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools" alt="PyPI - kest-devtools" /></a>
+            <a href="https://scorecard.dev/viewer/?uri=github.com/eterna2/kest"><img src="https://api.scorecard.dev/projects/github.com/eterna2/kest/badge" alt="OpenSSF Scorecard" /></a>
+            <a href="https://www.bestpractices.dev/projects/12453"><img src="https://www.bestpractices.dev/projects/12453/badge" alt="OpenSSF Best Practices" /></a>
+            <a href="https://antigravity.google/"><img src="https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white" alt="Coded with Google Antigravity" /></a>
+          </div>
         </div>
 
         <div class="proof-card" aria-label="Interactive Kest code and verification examples">
@@ -277,12 +295,75 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <p class="stat-label">Closed deterministic <code>DenialCode</code> taxonomy</p>
         </div>
         <div class="stat-card">
-          <p class="stat-value">30 specs</p>
+          <p class="stat-value">32 specs</p>
           <p class="stat-label">Outside-In BDD scenarios verified end-to-end</p>
         </div>
         <div class="stat-card">
           <p class="stat-value">RFC 8785</p>
           <p class="stat-label">Canonical JSON Merkle DAG + EdDSA/ES256 JWS</p>
+        </div>
+      </div>
+
+      <div class="card" style="margin-bottom: 2rem; padding: 1.5rem;">
+        <p class="eyebrow" style="margin-bottom: 0.35rem;">Verification, Supply-Chain Security &amp; Provenance</p>
+        <h2 class="section-title" style="font-size: 1.35rem; margin-bottom: 0.65rem;">Audited CI/CD, Coverage Gates, Packages &amp; Agent Provenance</h2>
+        <p style="margin-top: 0; margin-bottom: 0.9rem; color: var(--ink-muted);">
+          Published at <strong><a href="https://kest.sh">https://kest.sh</a></strong> and distributed as four version-pinned PyPI packages
+          (<code>kest</code>, <code>kest-kernel</code>, <code>kest-runtime</code>, <code>kest-devtools</code>) for Python <code>3.11&ndash;3.15</code>.
+          Every release tag triggers pre-release CI and security scans: <strong>32 Outside-In BDD scenarios</strong>,
+          <strong>&ge; 90% Rust kernel line coverage</strong>, <strong>&ge; 85% Python runtime line coverage</strong>,
+          <strong>OpenSSF Scorecard</strong> &amp; <strong>OpenSSF Best Practices (#12453)</strong>, <strong>Semgrep SAST</strong>,
+          <strong>CodeQL</strong> (Rust, Python, JS/TS, GitHub Actions), <strong>cargo-audit</strong>, <strong>cargo-deny</strong>,
+          <strong>pip-audit</strong>, <strong>bun audit</strong>, <strong>Gitleaks</strong>, <strong>actionlint</strong>,
+          <strong>zizmor</strong>, and <strong>SLSA Build Provenance + PyPI OIDC Trusted Publishing</strong>.
+          Engineered and verified with <strong><a href="https://antigravity.google/">Google Antigravity</a></strong>.
+        </p>
+        <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1rem;">
+          <a href="https://kest.sh"><img loading="lazy" src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
+          <a href="https://pypi.org/project/kest/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
+          <a href="https://pypi.org/project/kest-kernel/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>
+          <a href="https://pypi.org/project/kest-runtime/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime" alt="PyPI - kest-runtime" /></a>
+          <a href="https://pypi.org/project/kest-devtools/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools" alt="PyPI - kest-devtools" /></a>
+          <a href="https://github.com/eterna2/kest/actions/workflows/ci.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow status" /></a>
+          <a href="https://github.com/eterna2/kest/actions/workflows/security.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/security.yml/badge.svg?branch=main" alt="Security workflow status" /></a>
+          <a href="https://github.com/eterna2/kest/tree/main/tests/bdd"><img loading="lazy" src="https://img.shields.io/badge/BDD%20Tests-32%20scenarios-16A34A" alt="BDD Tests - 32 scenarios" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--kernel%20cov-%E2%89%A590%25%20CI%20gate-16A34A" alt="kest-kernel coverage >= 90% CI gate" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--runtime%20cov-%E2%89%A585%25%20CI%20gate-16A34A" alt="kest-runtime coverage >= 85% CI gate" /></a>
+          <a href="https://scorecard.dev/viewer/?uri=github.com/eterna2/kest"><img loading="lazy" src="https://api.scorecard.dev/projects/github.com/eterna2/kest/badge" alt="OpenSSF Scorecard" /></a>
+          <a href="https://www.bestpractices.dev/projects/12453"><img loading="lazy" src="https://www.bestpractices.dev/projects/12453/badge" alt="OpenSSF Best Practices" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/SAST-Semgrep-2DD4BF?logo=semgrep&logoColor=white" alt="SAST - Semgrep" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/SAST-CodeQL-2563EB?logo=github&logoColor=white" alt="SAST - CodeQL" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Supply%20Chain-cargo--audit%20%7C%20cargo--deny%20%7C%20pip--audit%20%7C%20bun%20audit-0EA5E9" alt="Supply Chain Audits" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Secrets-Gitleaks-F59E0B" alt="Secret Scanning - Gitleaks" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/security.yml"><img loading="lazy" src="https://img.shields.io/badge/Workflows-actionlint%20%7C%20zizmor-7C3AED" alt="GitHub Actions Lint" /></a>
+          <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/release.yml"><img loading="lazy" src="https://img.shields.io/badge/Release-SLSA%20%2B%20PyPI%20OIDC-059669" alt="Release SLSA + PyPI OIDC" /></a>
+          <a href="https://antigravity.google/"><img loading="lazy" src="https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white" alt="Coded with Google Antigravity" /></a>
+        </div>
+        <div class="grid-3" style="gap: 1rem;">
+          <div>
+            <strong>Packages &amp; Website</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>Website: <a href="https://kest.sh">kest.sh</a> (Astro + GitHub Pages)</li>
+              <li><code>kest</code>, <code>kest-kernel</code>, <code>kest-runtime</code>, <code>kest-devtools</code></li>
+              <li>Python 3.11&ndash;3.15 &middot; Rust pure-data kernel</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Tests &amp; Coverage Gates</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>32 Outside-In BDD specs (<code>M1</code> + <code>M2</code>)</li>
+              <li>&ge; 90% Rust kernel line coverage (<code>cargo-llvm-cov</code>)</li>
+              <li>&ge; 85% Python runtime coverage + &lt; 1 ms p99 SLO</li>
+            </ul>
+          </div>
+          <div>
+            <strong>Security &amp; OpenSSF Posture</strong>
+            <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
+              <li>OpenSSF Scorecard &amp; Best Practices (#12453)</li>
+              <li>Semgrep, CodeQL, Gitleaks, actionlint, zizmor</li>
+              <li>cargo-audit, cargo-deny, pip-audit, bun audit, SLSA + PyPI OIDC</li>
+            </ul>
+          </div>
         </div>
       </div>
 
