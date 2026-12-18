@@ -74,10 +74,8 @@ def test_gil_released_4_thread_throughput_and_p99_slo() -> None:
 
     # 2. Post-barrier throughput pass without per-call timing overhead
     throughput_calls = 5_000
-    best_speedup = 0.0
-    last_1t = 0.0
-    last_4t = 0.0
-    for _attempt in range(3):
+
+    def _measure_throughput_trial() -> tuple[float, float]:
         t_start_1 = time.perf_counter_ns()
         for _ in range(throughput_calls):
             if bundle.evaluate(fx.now_utc, fx.snapshot_json, event_json, "{}").decision != "Allow":
@@ -113,8 +111,15 @@ def test_gil_released_4_thread_throughput_and_p99_slo() -> None:
 
         assert not tp_errors
         dt_4 = max(t_ends) - min(t_starts)
-        last_1t = throughput_calls / (dt_1 / 1e9)
-        last_4t = (num_threads * throughput_calls) / (dt_4 / 1e9)
+        rate_1t = throughput_calls / (dt_1 / 1e9)
+        rate_4t = (num_threads * throughput_calls) / (dt_4 / 1e9)
+        return rate_1t, rate_4t
+
+    best_speedup = 0.0
+    last_1t = 0.0
+    last_4t = 0.0
+    for _attempt in range(3):
+        last_1t, last_4t = _measure_throughput_trial()
         best_speedup = max(best_speedup, last_4t / last_1t)
         if best_speedup >= 2.0:
             break

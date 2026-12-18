@@ -10,6 +10,6 @@ name = "_kest_kernel"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-kest-kernel = { path = "../kest-kernel" }
+kest-kernel = { path = "../kest-kernel", version = "=2.0.0" }
 pyo3.workspace = true
 serde_json.workspace = true
