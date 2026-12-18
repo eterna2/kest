@@ -3,7 +3,8 @@ all-features = true
 
 [advisories]
 yanked = "deny"
-ignore = []
+# chrono is pulled only as an uncompiled optional/dev dependency of transitive serde_with (empty in cargo tree --target all --all-features -i chrono)
+ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
 allow = [

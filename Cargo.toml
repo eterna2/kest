@@ -10,9 +10,8 @@ license = "Apache-2.0"
 
 [workspace.dependencies]
 cedar-policy = "4.15.0"
-ed25519-dalek = { version = "2", features = ["pkcs8", "rand_core"] }
-p256 = { version = "0.13", features = ["ecdsa", "jwk", "pkcs8"] }
-rand_core = { version = "0.6", features = ["getrandom"] }
+ed25519-dalek = { version = "3.0", features = ["digest", "pkcs8", "pem", "rand_core"] }
+p256 = { version = "0.14", features = ["ecdsa", "pem", "pkcs8", "getrandom"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_json_canonicalizer = "0.3"

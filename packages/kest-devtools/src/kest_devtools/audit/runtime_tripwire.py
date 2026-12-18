@@ -261,8 +261,10 @@ def _install_async_and_httpcore_guards() -> None:
     except ImportError:
         windows_events = None  # type: ignore[assignment]
     if windows_events is not None:
-        _wrap_sync_method(windows_events.IocpProactor, "sendto", "asyncio.IocpProactor.sendto")
-        _wrap_sync_method(windows_events.IocpProactor, "connect", "asyncio.IocpProactor.connect")
+        iocp_cls = getattr(windows_events, "IocpProactor", None)
+        if iocp_cls is not None:
+            _wrap_sync_method(iocp_cls, "sendto", "asyncio.IocpProactor.sendto")
+            _wrap_sync_method(iocp_cls, "connect", "asyncio.IocpProactor.connect")
 
     for loop_cls in loop_classes:
         _wrap_loop_method(loop_cls, "sock_connect", "asyncio.sock_connect")

@@ -11,8 +11,8 @@ use p256::ecdsa::signature::Verifier as EcdsaVerifier;
 use p256::ecdsa::{
     Signature as P256Signature, SigningKey as P256SigningKey, VerifyingKey as P256VerifyingKey,
 };
+use p256::elliptic_curve::Generate as _;
 use p256::pkcs8::{DecodePrivateKey as _, EncodePrivateKey as _, LineEnding};
-use rand_core::OsRng;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::json;
@@ -40,7 +40,9 @@ struct JwsHeader {
 pub fn generate_keypair(alg: JwsAlg) -> Result<(String, String), KernelError> {
     match alg {
         JwsAlg::EdDSA => {
-            let signing_key = EdSigningKey::generate(&mut OsRng);
+            let signing_key = EdSigningKey::try_generate().map_err(|e| {
+                KernelError::new(DenialCode::ManifestSignatureInvalid, e.to_string())
+            })?;
             let pem = signing_key.to_pkcs8_pem(LineEnding::LF).map_err(|e| {
                 KernelError::new(DenialCode::ManifestSignatureInvalid, e.to_string())
             })?;
@@ -53,11 +55,13 @@ pub fn generate_keypair(alg: JwsAlg) -> Result<(String, String), KernelError> {
             Ok((pem.to_string(), jwk.to_string()))
         }
         JwsAlg::ES256 => {
-            let signing_key = P256SigningKey::random(&mut OsRng);
+            let signing_key = P256SigningKey::try_generate().map_err(|e| {
+                KernelError::new(DenialCode::ManifestSignatureInvalid, e.to_string())
+            })?;
             let pem = signing_key.to_pkcs8_pem(LineEnding::LF).map_err(|e| {
                 KernelError::new(DenialCode::ManifestSignatureInvalid, e.to_string())
             })?;
-            let point = signing_key.verifying_key().to_encoded_point(false);
+            let point = signing_key.verifying_key().to_sec1_point(false);
             let x_bytes = point.x().ok_or_else(|| {
                 KernelError::new(DenialCode::ManifestSignatureInvalid, "missing ES256 x")
             })?;

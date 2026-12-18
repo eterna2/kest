@@ -39,6 +39,7 @@ bindings = "pyo3"
 profile = "release"
 
 [tool.uv]
+exclude-newer = "7 days"
 cache-keys = [
   { file = "Cargo.toml" },
   { file = "src/**/*.rs" },

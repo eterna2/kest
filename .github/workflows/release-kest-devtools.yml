@@ -24,6 +24,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup proto
@@ -58,6 +59,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Setup proto and pinned toolchain
@@ -69,10 +71,25 @@ jobs:
       - name: Verify docs, website links, skills, and all 7 runnable examples
         run: proto run moon -- run kest-monorepo:verify-release-docs-and-examples
 
+  ci-checks:
+    name: Pre-Release CI Checks
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
+  security-scans:
+    name: Pre-Release Security Scans
+    uses: ./.github/workflows/security.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      security-events: write
+      actions: read
+
   attest:
     name: SLSA Build Provenance Attestation
     if: startsWith(github.ref, 'refs/tags/')
-    needs: [build-kest-devtools, verify-docs-and-examples]
+    needs: [build-kest-devtools, verify-docs-and-examples, ci-checks, security-scans]
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
