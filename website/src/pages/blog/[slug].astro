@@ -1,0 +1,192 @@
+---
+import { getCollection, render } from 'astro:content';
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+import KestCliDemo from '../../components/KestCliDemo.astro';
+
+export async function getStaticPaths() {
+  const posts = await getCollection('blog');
+  return posts.map((post) => ({
+    params: { slug: post.id },
+    props: { post },
+  }));
+}
+
+const { post } = Astro.props;
+const { Content } = await render(post);
+
+const allPosts = (await getCollection('blog')).sort(
+  (a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf()
+);
+const relatedPosts = allPosts.filter((p) => p.id !== post.id).slice(0, 2);
+---
+<EditorialLayout
+  title={`${post.data.title} — Kest Engineering Blog`}
+  description={post.data.description}
+  currentPath={`/blog/${post.id}`}
+>
+  <article class="band">
+    <div class="wrap prose">
+      <div class="blog-meta" style="margin-bottom: 1rem;">
+        <a href="/blog/" style="text-decoration: none;">← Engineering Blog</a>
+        <span>·</span>
+        <time datetime={post.data.pubDate.toISOString()}>
+          {post.data.pubDate.toLocaleDateString('en-US', {
+            year: 'numeric',
+            month: 'long',
+            day: 'numeric',
+          })}
+        </time>
+        <span>·</span>
+        <span>{post.data.readingTime}</span>
+        <span>·</span>
+        <span>{post.data.author}</span>
+      </div>
+
+      <h1 class="display-title" style="font-size: clamp(2.2rem, 4.5vw, 3.2rem);">
+        {post.data.title}
+      </h1>
+      <p class="lede" style="margin-bottom: 1rem;">{post.data.description}</p>
+
+      {post.data.tags.length > 0 && (
+        <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1.5rem;">
+          {post.data.tags.map((tag) => (
+            <span class="pill pill-zone">{tag}</span>
+          ))}
+        </div>
+      )}
+
+      <hr style="border: 0; border-top: 1px solid var(--border); margin: 1.5rem 0 2rem;" />
+
+      <Content />
+
+      {post.data.cliDemoTab && (
+        <section style="margin-top: 2rem;">
+          <h2>Interactive CLI Walkthrough</h2>
+          <KestCliDemo defaultTab={post.data.cliDemoTab} title={`kest-cli — ${post.data.cliDemoTab} walkthrough`} />
+        </section>
+      )}
+
+      {relatedPosts.length > 0 && (
+        <section class="blog-next" aria-label="Continue reading">
+          <p class="blog-next-heading">Continue Reading</p>
+          <div class="blog-next-grid">
+            {relatedPosts.map((other) => (
+              <article class="card">
+                <div class="blog-meta">
+                  <time datetime={other.data.pubDate.toISOString()}>
+                    {other.data.pubDate.toLocaleDateString('en-US', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </time>
+                  <span>·</span>
+                  <span>{other.data.readingTime}</span>
+                </div>
+                <h3 style="font-size: 1.2rem;">
+                  <a href={`/blog/${other.id}/`} style="color: var(--ink); text-decoration: none;">
+                    {other.data.title}
+                  </a>
+                </h3>
+                <a class="card-link" href={`/blog/${other.id}/`}>Read article →</a>
+              </article>
+            ))}
+          </div>
+        </section>
+      )}
+    </div>
+  </article>
+</EditorialLayout>
+
+<script>
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  document.querySelectorAll<HTMLElement>('[data-bbg-diagram]').forEach((diagram) => {
+    const totalSteps = Math.max(1, Number(diagram.dataset.steps || '4'));
+    const stepButtons = Array.from(diagram.querySelectorAll<HTMLButtonElement>('[data-step-btn]'));
+    const playBtn = diagram.querySelector<HTMLButtonElement>('[data-play-btn]');
+    const captionEl = diagram.querySelector<HTMLElement>('[data-step-caption]');
+    const stepBadgeEl = diagram.querySelector<HTMLElement>('[data-step-badge]');
+    const groups = Array.from(diagram.querySelectorAll<SVGElement>('[data-step-group]'));
+
+    let activeStep = 1;
+    let paused = prefersReduced;
+    let timerId: number | null = null;
+
+    function syncPauseUi() {
+      diagram.dataset.paused = paused ? 'true' : 'false';
+      if (playBtn) {
+        playBtn.textContent = paused ? 'Play' : 'Pause';
+      }
+    }
+
+    function applyStep(step: number) {
+      activeStep = ((step - 1 + totalSteps) % totalSteps) + 1;
+      const stepStr = String(activeStep);
+      diagram.dataset.activeStep = stepStr;
+
+      stepButtons.forEach((btn) => {
+        const isCurrent = btn.dataset.stepBtn === stepStr;
+        if (isCurrent) {
+          btn.setAttribute('aria-current', 'step');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
+      });
+
+      groups.forEach((group) => {
+        const tokens = (group.getAttribute('data-step-group') || '').split(/\s+/).filter(Boolean);
+        const active = tokens.includes(stepStr) || tokens.includes('all');
+        group.classList.toggle('is-active', active);
+      });
+
+      if (stepBadgeEl) {
+        stepBadgeEl.textContent = `STEP ${activeStep}/${totalSteps}`;
+      }
+      const nextCaption = diagram.getAttribute(`data-caption-${stepStr}`);
+      if (captionEl && nextCaption) {
+        captionEl.textContent = nextCaption;
+      }
+    }
+
+    function stopTimer() {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    }
+
+    function startTimer() {
+      stopTimer();
+      if (!paused) {
+        timerId = window.setInterval(() => {
+          applyStep(activeStep + 1);
+        }, 3600);
+      }
+    }
+
+    stepButtons.forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const n = Number(btn.dataset.stepBtn || '1');
+        paused = true;
+        stopTimer();
+        syncPauseUi();
+        applyStep(n);
+      });
+    });
+
+    playBtn?.addEventListener('click', () => {
+      paused = !paused;
+      syncPauseUi();
+      if (paused) {
+        stopTimer();
+      } else {
+        startTimer();
+      }
+    });
+
+    syncPauseUi();
+    applyStep(1);
+    startTimer();
+  });
+</script>

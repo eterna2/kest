@@ -1,0 +1,17 @@
+[project]
+name = "kest-example-research-agent"
+version = "2.0.0"
+description = "Offline E2E Enterprise Research Agent example secured by Kest v2"
+requires-python = ">=3.11,<3.16"
+dependencies = [
+  "deepagents>=0.7",
+  "kest-devtools",
+  "kest-runtime[all]",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+kest-devtools = { workspace = true }
+kest-runtime = { workspace = true }

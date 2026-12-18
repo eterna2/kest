@@ -1,0 +1,98 @@
+{
+  "http_equivalence_pairs": [
+    {
+      "id": "http_normalize_scheme_host_default_https_port",
+      "a": { "method": "post", "origin": "HTTPS://API.Example.COM:443", "path_query": "/v1/tools?", "body": "{\"q\":\"x\"}" },
+      "b": { "method": "POST", "origin": "https://api.example.com", "path_query": "/v1/tools", "body": "{\"q\":\"x\"}" },
+      "equal": true
+    },
+    {
+      "id": "http_normalize_default_http_port_preserve_custom_port",
+      "a": { "method": "get", "origin": "http://svc.internal:80", "path_query": "/items?a=1", "body": "" },
+      "b": { "method": "GET", "origin": "http://svc.internal", "path_query": "/items?a=1", "body": "" },
+      "equal": true
+    },
+    {
+      "id": "http_non_default_port_differs",
+      "a": { "method": "GET", "origin": "https://svc.internal:8443", "path_query": "/items", "body": "" },
+      "b": { "method": "GET", "origin": "https://svc.internal", "path_query": "/items", "body": "" },
+      "equal": false
+    }
+  ],
+  "mcp_equivalence_pairs": [
+    {
+      "id": "mcp_strip_kest_meta_and_remove_empty_meta",
+      "a": {
+        "method": "tools/call",
+        "target": "crm_search",
+        "params": {
+          "name": "crm_search",
+          "arguments": { "account_id": "client_a_001" },
+          "_meta": {
+            "Kest-Lineage": "header.payload.sig",
+            "Kest-PoP": "pop.payload.sig"
+          }
+        }
+      },
+      "b": {
+        "method": "tools/call",
+        "target": "crm_search",
+        "params": {
+          "name": "crm_search",
+          "arguments": { "account_id": "client_a_001" }
+        }
+      },
+      "equal": true
+    },
+    {
+      "id": "mcp_preserve_non_kest_meta",
+      "a": {
+        "method": "tools/call",
+        "target": "crm_search",
+        "params": {
+          "name": "crm_search",
+          "arguments": { "account_id": "client_a_001" },
+          "_meta": {
+            "Kest-Lineage": "hdr",
+            "progressToken": "pt-42"
+          }
+        }
+      },
+      "b": {
+        "method": "tools/call",
+        "target": "crm_search",
+        "params": {
+          "name": "crm_search",
+          "arguments": { "account_id": "client_a_001" },
+          "_meta": {
+            "progressToken": "pt-42"
+          }
+        }
+      },
+      "equal": true
+    },
+    {
+      "id": "mcp_resource_read_non_tool",
+      "a": {
+        "method": "resources/read",
+        "target": "file:///reports/q4.pdf",
+        "params": {
+          "uri": "file:///reports/q4.pdf",
+          "_meta": { "Kest-PoP": "abc" }
+        }
+      },
+      "b": {
+        "method": "resources/read",
+        "target": "file:///reports/q4.pdf",
+        "params": { "uri": "file:///reports/q4.pdf" }
+      },
+      "equal": true
+    }
+  ],
+  "pop_skew_cases": [
+    { "id": "iat_plus_60_pass", "now": 1700000000, "iat": 1700000060, "exp": 1700000300, "pass": true },
+    { "id": "iat_plus_61_fail", "now": 1700000000, "iat": 1700000061, "exp": 1700000300, "pass": false, "denial": "MANIFEST_POP_FAILED" },
+    { "id": "exp_minus_60_pass", "now": 1700000360, "iat": 1700000000, "exp": 1700000300, "pass": true },
+    { "id": "exp_minus_61_fail", "now": 1700000361, "iat": 1700000000, "exp": 1700000300, "pass": false, "denial": "MANIFEST_POP_FAILED" }
+  ]
+}

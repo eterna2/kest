@@ -1,0 +1,19 @@
+{
+  "shadow_vectors": {
+    "missing_shadow_expires_at_error": "MANIFEST_SIGNATURE_INVALID",
+    "active_shadow_emits_shadow_allow_and_tracks_observed_zones": true,
+    "expired_shadow_denial": "SHADOW_WINDOW_EXPIRED",
+    "enforce_with_conflicting_observed_zones_locks_session": "SESSION_LOCKED"
+  },
+  "epoch_vectors": {
+    "manifest_policy_epoch_mismatch": "BUNDLE_ROLLBACK_DETECTED",
+    "bundle_epoch_grace_window": 1,
+    "stale_bundle_epoch_error": "BUNDLE_ROLLBACK_DETECTED",
+    "strict_revocation_epoch_error": "BUNDLE_ROLLBACK_DETECTED"
+  },
+  "handoff_in_rollback_and_merge": {
+    "consumed_pop_jti_error": "TOKEN_ROLLBACK_DETECTED",
+    "omitted_committed_taint_error": "TOKEN_ROLLBACK_DETECTED",
+    "post_fork_sibling_taint_merges_cleanly": true
+  }
+}

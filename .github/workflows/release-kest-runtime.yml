@@ -1,0 +1,119 @@
+name: Release kest-runtime
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+      - 'kest-runtime-v*.*.*'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-kest-runtime:
+    name: Build kest-runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: false
+          cache: false
+
+      - name: Install uv and python
+        run: |
+          proto install uv --yes
+          proto install python --yes
+
+      - name: Build kest-runtime & verify wheel contents
+        run: |
+          proto run uv -- build --package kest-runtime --out-dir dist/kest-runtime
+          proto run python -- -c "import zipfile, glob; w = glob.glob('dist/kest-runtime/kest_runtime-*.whl')[0]; zf = zipfile.ZipFile(w); names = set(zf.namelist()); assert 'kest_runtime/__init__.py' in names, 'Missing kest_runtime/__init__.py'; meta = next(zf.read(n).decode() for n in names if n.endswith('/METADATA')); assert 'Requires-Dist: kest-kernel<3.0.0,>=2.0.0' in meta or 'Requires-Dist: kest-kernel>=2.0.0,<3.0.0' in meta, meta; print('Verified kest-runtime wheel')"
+
+      - name: Upload kest-runtime distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-runtime
+          path: dist/kest-runtime/*
+
+  verify-docs-and-examples:
+    name: Verify Docs, Website Links & Examples
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+          cache: false
+
+      - name: Verify docs, website links, skills, and all 7 runnable examples
+        run: proto run moon -- run kest-monorepo:verify-release-docs-and-examples
+
+  attest:
+    name: SLSA Build Provenance Attestation
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-kest-runtime, verify-docs-and-examples]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - name: Download kest-runtime distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-runtime
+          path: dist/kest-runtime
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/kest-runtime/*'
+
+      - name: Upload attested kest-runtime artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist-kest-runtime
+          path: dist/kest-runtime/*
+
+  publish-pypi:
+    name: Publish kest-runtime to PyPI (OIDC)
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: pypi
+    permissions:
+      id-token: write
+    steps:
+      - name: Download attested kest-runtime artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist-kest-runtime
+          path: dist/kest-runtime
+
+      - name: Publish kest-runtime via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          packages-dir: dist/kest-runtime

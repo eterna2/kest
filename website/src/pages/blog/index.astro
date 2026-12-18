@@ -1,0 +1,101 @@
+---
+import { getCollection } from 'astro:content';
+import EditorialLayout from '../../layouts/EditorialLayout.astro';
+
+const posts = (await getCollection('blog')).sort(
+  (a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf()
+);
+---
+<EditorialLayout
+  title="Engineering Blog — kest"
+  description="Architecture notes, formal threat models, and systems deep dives on building Kest v2."
+  currentPath="/blog"
+>
+  <section class="band band-subtle">
+    <div class="wrap">
+      <p class="eyebrow">Engineering Blog · kest.sh</p>
+      <h1 class="display-title">Systems notes from the <em>kernel</em></h1>
+      <p class="lede">
+        Deep dives into pure-data Rust policy evaluation, stopping the Lethal Trifecta without breaking developer ergonomics, and verifiable Merkle DAG forensics.
+      </p>
+      <div class="btn-row" style="margin-bottom: 0;">
+        <a class="btn btn-secondary" href="/blog/rss.xml">Subscribe via RSS</a>
+        <a class="btn btn-primary" href="/guides/getting-started/">Read Developer Guides</a>
+      </div>
+    </div>
+  </section>
+
+  <section class="band">
+    <div class="wrap">
+      {posts.length > 0 && (() => {
+        const [featured, ...rest] = posts;
+        return (
+          <>
+            <article class="card blog-featured">
+              <div class="blog-featured-top">
+                <div class="blog-meta">
+                  <time datetime={featured.data.pubDate.toISOString()}>
+                    {featured.data.pubDate.toLocaleDateString('en-US', {
+                      year: 'numeric',
+                      month: 'short',
+                      day: 'numeric',
+                    })}
+                  </time>
+                  <span>·</span>
+                  <span>{featured.data.readingTime}</span>
+                  <span>·</span>
+                  <span>{featured.data.author}</span>
+                </div>
+                <span class="pill pill-allow">Featured Walkthrough</span>
+              </div>
+              <h2>
+                <a href={`/blog/${featured.id}/`} style="color: var(--ink); text-decoration: none;">
+                  {featured.data.title}
+                </a>
+              </h2>
+              <p style="max-width: 68ch;">{featured.data.description}</p>
+              <div style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; margin-top: 0.35rem;">
+                <div style="display: flex; flex-wrap: wrap; gap: 0.4rem;">
+                  {featured.data.tags.map((tag) => (
+                    <span class="pill pill-zone">{tag}</span>
+                  ))}
+                </div>
+                <a class="card-link" href={`/blog/${featured.id}/`}>Read walkthrough →</a>
+              </div>
+            </article>
+
+            <div class="grid-2">
+              {rest.map((post) => (
+                <article class="card">
+                  <div class="blog-meta">
+                    <time datetime={post.data.pubDate.toISOString()}>
+                      {post.data.pubDate.toLocaleDateString('en-US', {
+                        year: 'numeric',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </time>
+                    <span>·</span>
+                    <span>{post.data.readingTime}</span>
+                  </div>
+                  <h2>
+                    <a href={`/blog/${post.id}/`} style="color: var(--ink); text-decoration: none;">
+                      {post.data.title}
+                    </a>
+                  </h2>
+                  <p>{post.data.description}</p>
+                  <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-top: 0.25rem;">
+                    {post.data.tags.map((tag) => (
+                      <span class="pill pill-zone">{tag}</span>
+                    ))}
+                  </div>
+                  <a class="card-link" href={`/blog/${post.id}/`}>Read article →</a>
+                </article>
+              ))}
+            </div>
+          </>
+        );
+      })()}
+    </div>
+  </section>
+</EditorialLayout>

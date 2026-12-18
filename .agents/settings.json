@@ -1,1 +1,6 @@
-{}
+{
+  "$schema": "https://antigravity.google/schemas/settings.json",
+  "project": "kest-v2",
+  "egmPluginPath": ".agents/plugins/egm",
+  "toolchain": "proto+moon"
+}

@@ -1,0 +1,36 @@
+# Kest — Pure-Rust Runtime Security & Cryptographic Lineage for AI Agents
+# https://kest.sh
+
+## Guides
+- Getting Started: https://kest.sh/guides/getting-started/
+- Signed Manifests & TrustBundles: https://kest.sh/guides/manifests-and-trust-bundles/
+- Writing Cedar 4.15 Policies: https://kest.sh/guides/writing-cedar-policies/
+- Stage 1B Security Invariants: https://kest.sh/guides/stage-1b-invariants/
+- Framework Adapters (FastAPI, HTTPX, LangGraph, MCP v2): https://kest.sh/guides/framework-adapters/
+- Subagents & Cross-Hop Lineage: https://kest.sh/guides/subagents-and-lineage/
+- Auditing & Offline Forensics: https://kest.sh/guides/auditing-and-forensics/
+- Bundled Agent Skills: https://kest.sh/guides/agent-skills/
+- End-to-End Examples: https://kest.sh/guides/examples/
+
+## Examples
+- Examples Overview: https://kest.sh/examples/overview/
+- Minimal Quickstart: https://kest.sh/examples/minimal-quickstart/
+- FastAPI Service & PoP Handoff: https://kest.sh/examples/fastapi-service/
+- LangGraph Parallel Fan-Out: https://kest.sh/examples/langgraph-fanout/
+- MCP v2 Server & Client Proofs: https://kest.sh/examples/mcp-server/
+- Shadow Mode, Epoch Rollout & Revocation: https://kest.sh/examples/shadow-to-enforce-rollout/
+- Enterprise Research Agent (E2E): https://kest.sh/examples/research-agent/
+- Enterprise DevSecOps Agent (E2E): https://kest.sh/examples/devsecops-agent/
+
+## API Reference
+- Python SDK (kest_runtime): https://kest.sh/reference/python-sdk/
+- Framework Adapters API: https://kest.sh/reference/adapters/
+- Rust Kernel FFI (kest_kernel): https://kest.sh/reference/rust-kernel-ffi/
+- Denial Codes (30 Variants): https://kest.sh/reference/denial-codes/
+- kest CLI Reference: https://kest.sh/reference/cli/
+
+## Architecture & Engineering Blog
+- Kernel Architecture Overview: https://kest.sh/architecture/overview/
+- Normative Specification (v2.0): https://kest.sh/architecture/specification/
+- Engineering Blog: https://kest.sh/blog/
+- RSS Feed: https://kest.sh/blog/rss.xml

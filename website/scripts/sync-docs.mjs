@@ -1,0 +1,274 @@
+import fs from 'node:fs';
+import path from 'node:path';
+
+const WEBSITE_ROOT = path.resolve(import.meta.dirname, '..');
+const REPO_ROOT = path.resolve(WEBSITE_ROOT, '..');
+const GITHUB_REPO = 'https://github.com/eterna2/kest';
+
+function normalizeLf(text) {
+  return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+}
+
+function chooseFence(code) {
+  let maxTicks = 2;
+  for (const m of code.matchAll(/`{3,}/g)) {
+    if (m[0].length > maxTicks) maxTicks = m[0].length;
+  }
+  return '`'.repeat(maxTicks + 1);
+}
+
+const INTERNAL_MAP = {
+  'docs/designs/kest-v2-architecture.md': '/architecture/specification/',
+  'docs/designs/kest-v2-user-journeys.md': '/architecture/user-journeys/',
+  'CHANGELOG.md': '/architecture/changelog/',
+  'examples/README.md': '/examples/overview/',
+  'examples/minimal-quickstart/main.py': '/examples/minimal-quickstart/',
+  'examples/fastapi-service/main.py': '/examples/fastapi-service/',
+  'examples/langgraph-fanout/main.py': '/examples/langgraph-fanout/',
+  'examples/mcp-server/main.py': '/examples/mcp-server/',
+  'examples/shadow-to-enforce-rollout/main.py': '/examples/shadow-to-enforce-rollout/',
+  'examples/research-agent/emulators.py': '/examples/research-agent/',
+  'examples/research-agent/app.py': '/examples/research-agent/',
+  'examples/research-agent/run_e2e.py': '/examples/research-agent/',
+  'examples/devsecops-agent/emulators.py': '/examples/devsecops-agent/',
+  'examples/devsecops-agent/app.py': '/examples/devsecops-agent/',
+  'examples/devsecops-agent/run_e2e.py': '/examples/devsecops-agent/',
+};
+
+function rewriteLineLinks(line, srcDirRelative) {
+  // Match standalone inline code spans left-to-right first so `[a](b)` stays verbatim,
+  // while `[`code`](target)` links outside standalone backticks still rewrite cleanly.
+  const tokenRegex =
+    /(`+)([^\r\n]*?)\1|(!?)\[((?:[^[\]`]|`[^`]*`)+)\]\(([^)\s]+)(\s+"[^"]*")?\)/g;
+
+  return line.replace(
+    tokenRegex,
+    (full, codeTicks, _codeBody, bang, label, target, titlePart = '') => {
+      if (codeTicks !== undefined) {
+        return full;
+      }
+      if (
+        target.startsWith('http://') ||
+        target.startsWith('https://') ||
+        target.startsWith('mailto:') ||
+        target.startsWith('tel:') ||
+        target.startsWith('#') ||
+        target.startsWith('/')
+      ) {
+        return full;
+      }
+
+      const hashIdx = target.indexOf('#');
+      const relPath = hashIdx === -1 ? target : target.slice(0, hashIdx);
+      const hash = hashIdx === -1 ? '' : target.slice(hashIdx + 1);
+      const baseDir = srcDirRelative.replace(/\\/g, '/');
+      const joined = path.posix.normalize(baseDir ? `${baseDir}/${relPath}` : relPath);
+      if (joined === '..' || joined.startsWith('../')) {
+        return full;
+      }
+      const hashSuffix = hash ? `#${hash}` : '';
+
+      if (!bang && INTERNAL_MAP[joined]) {
+        return `[${label}](${INTERNAL_MAP[joined]}${hashSuffix}${titlePart})`;
+      }
+      const kind = bang ? 'raw' : relPath.endsWith('/') ? 'tree' : 'blob';
+      return `${bang}[${label}](${GITHUB_REPO}/${kind}/main/${joined}${hashSuffix}${titlePart})`;
+    }
+  );
+}
+
+function rewriteRepoLinks(markdown, srcDirRelative) {
+  const lines = markdown.split('\n');
+  const out = [];
+  let inFence = false;
+  let fenceMarker = '';
+
+  for (const line of lines) {
+    const fenceMatch = line.match(/^\s*(`{3,}|~{3,})/);
+    if (fenceMatch) {
+      const marker = fenceMatch[1];
+      if (!inFence) {
+        inFence = true;
+        fenceMarker = marker[0].repeat(marker.length);
+      } else if (line.trim().startsWith(fenceMarker[0].repeat(fenceMarker.length))) {
+        inFence = false;
+        fenceMarker = '';
+      }
+      out.push(line);
+      continue;
+    }
+    out.push(inFence ? line : rewriteLineLinks(line, srcDirRelative));
+  }
+  return out.join('\n');
+}
+
+const SYNC_TARGETS = [
+  {
+    src: path.join(REPO_ROOT, 'docs', 'designs', 'kest-v2-architecture.md'),
+    dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'architecture', 'specification.md'),
+    title: 'Normative Architecture Specification (v2.0)',
+    description:
+      'Complete architectural specification for Kest v2: pure-Rust kernel, PyO3 abi3 bindings, Cedar 4.15, Stage 1B invariants, signed manifests, and SQLite WAL Merkle DAGs.',
+  },
+  {
+    src: path.join(REPO_ROOT, 'docs', 'designs', 'kest-v2-user-journeys.md'),
+    dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'architecture', 'user-journeys.md'),
+    title: 'Enterprise User Journeys & BDD Scenarios',
+    description:
+      'End-to-end enterprise personas and 32 Outside-In BDD acceptance scenarios across Milestone 1 and Milestone 2.',
+  },
+  {
+    src: path.join(REPO_ROOT, 'CHANGELOG.md'),
+    dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'architecture', 'changelog.md'),
+    title: 'Changelog',
+    description: 'Release history for Kest v2.0.0 synced from the repository root.',
+  },
+  {
+    src: path.join(REPO_ROOT, 'examples', 'README.md'),
+    dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'examples', 'overview.md'),
+    title: 'Examples Overview',
+    description: 'Catalog of all 7 runnable offline Kest v2 examples across adapters and threat scenarios.',
+  },
+];
+
+for (const target of SYNC_TARGETS) {
+  if (!fs.existsSync(target.src)) {
+    throw new Error(`Missing source document: ${target.src}`);
+  }
+  const srcRel = path.relative(REPO_ROOT, target.src).replace(/\\/g, '/');
+  const srcDirRel = path.posix.dirname(srcRel) === '.' ? '' : path.posix.dirname(srcRel);
+  const raw = normalizeLf(fs.readFileSync(target.src, 'utf8'));
+  const withoutFrontmatter = raw.replace(/^---\n[\s\S]*?\n---\n+/, '');
+  const withoutLeadingH1 = withoutFrontmatter.replace(/^#\s+.+\n+/, '');
+  const rewrittenBody = rewriteRepoLinks(withoutLeadingH1, srcDirRel);
+  const frontmatter = [
+    '---',
+    `title: ${JSON.stringify(target.title)}`,
+    `description: ${JSON.stringify(target.description)}`,
+    '---',
+    '',
+    `> Synced automatically from repository source (\`${srcRel}\`).`,
+    '',
+    '',
+  ].join('\n');
+
+  fs.mkdirSync(path.dirname(target.dest), { recursive: true });
+  fs.writeFileSync(target.dest, `${frontmatter}${rewrittenBody}`, 'utf8');
+  console.log(`Synced ${srcRel} -> ${path.relative(REPO_ROOT, target.dest)}`);
+}
+
+const EXAMPLE_PAGES = [
+  {
+    slug: 'minimal-quickstart',
+    title: 'Minimal Quickstart',
+    description:
+      'Bootstrap an offline KestRuntime with ephemeral dev keys, run an authorized tool call, fail closed on an unclassified tool, and verify the SQLite WAL Merkle ledger.',
+    runCmd: 'proto run uv -- run python examples/minimal-quickstart/main.py',
+    summary:
+      'Minimal standalone setup showing `run_dev_keygen`, `KestRuntime.from_bundle`, `SqliteCoalescedStore`, fail-closed `TOOL_UNCLASSIFIED` enforcement, and `verify_ledger_files`.',
+    files: ['examples/minimal-quickstart/main.py'],
+  },
+  {
+    slug: 'fastapi-service',
+    title: 'FastAPI Service & PoP Handoff',
+    description:
+      'Protect ASGI/FastAPI routes with KestMiddleware, verify Kest-Lineage and Kest-PoP headers, and return opaque HTTP 403 CAPABILITY_UNAVAILABLE JSON.',
+    runCmd: 'proto run uv -- run python examples/fastapi-service/main.py',
+    summary:
+      'Demonstrates service-to-service delegation into a FastAPI app wrapped with `KestMiddleware`, request binding via `get_current_session()`, and automatic HTTP 403 denial translation.',
+    files: ['examples/fastapi-service/main.py'],
+  },
+  {
+    slug: 'langgraph-fanout',
+    title: 'LangGraph Parallel Fan-Out',
+    description:
+      'Execute parallel tool branches via KestToolNode under copy_context() isolation and merge Send() branch lineage with Lineage.merge.',
+    runCmd: 'proto run uv -- run python examples/langgraph-fanout/main.py',
+    summary:
+      'Shows `KestToolNode` dispatching concurrent tool calls under isolated `ExecutionPermit` scopes and `Lineage.merge` deduplicating taints while locking conflicting Chinese Wall branches.',
+    files: ['examples/langgraph-fanout/main.py'],
+  },
+  {
+    slug: 'mcp-server',
+    title: 'MCP v2 Server & Client Proofs',
+    description:
+      'Wrap an MCPServer with wrap_fastmcp_server, bind active sessions, generate KestMcpClient PoP headers, and block header-body smuggling.',
+    runCmd: 'proto run uv -- run python examples/mcp-server/main.py',
+    summary:
+      'Shows fail-closed rejection on unbound MCP calls, bound `MCPServer.call_tool` execution, Streamable HTTP header signing via `KestMcpClient`, and `MCP_HEADER_BODY_MISMATCH` enforcement.',
+    files: ['examples/mcp-server/main.py'],
+  },
+  {
+    slug: 'shadow-to-enforce-rollout',
+    title: 'Shadow Mode, Epoch Rollout & Revocation',
+    description:
+      'Audit conflicts with ShadowAllow, fail closed on SHADOW_WINDOW_EXPIRED, upgrade live via reload_bundle, reject rollbacks, and revoke compromised keys.',
+    runCmd: 'proto run uv -- run python examples/shadow-to-enforce-rollout/main.py',
+    summary:
+      'Exercises the full bundle lifecycle on `BundleRing`: time-bounded `shadow` mode, fail-closed expiry (`SHADOW_WINDOW_EXPIRED`), zero-downtime `reload_bundle`, rollback rejection, and `revocation_epoch` grace-slot clearing.',
+    files: ['examples/shadow-to-enforce-rollout/main.py'],
+  },
+  {
+    slug: 'research-agent',
+    title: 'Enterprise Research Agent (E2E)',
+    description:
+      'Real deepagents create_deep_agent supervisor and quarantined CompiledSubAgent M&A research agent enforcing Chinese Walls, two-phase CRM response scanning, Lethal Trifecta blocking, and KestMiddleware handoffs.',
+    runCmd: 'proto run uv -- run python examples/research-agent/run_e2e.py',
+    summary:
+      'Runs `research-lead` (`deepagents.create_deep_agent`) and quarantined `filing-reader` (`CompiledSubAgent`) across all 5 M&A scenarios (`UJ-RES-09`) with MarketFeed/Email/Vault/CRM/HTTP emulators, MCP v2, and `KestMiddleware` `research-writer` audit.',
+    files: [
+      'examples/research-agent/emulators.py',
+      'examples/research-agent/app.py',
+      'examples/research-agent/run_e2e.py',
+    ],
+  },
+  {
+    slug: 'devsecops-agent',
+    title: 'Enterprise DevSecOps Agent (E2E)',
+    description:
+      'Real LangGraph StateGraph + MCPServer DevSecOps triage agent with PagerDuty, GitHub, CloudInfra, out-of-band Approval Portal, and IMDS emulators handing off to KestMiddleware.',
+    runCmd: 'proto run uv -- run python examples/devsecops-agent/run_e2e.py',
+    summary:
+      'Runs `secops-triage` as a compiled LangGraph `StateGraph` agent (`BaseChatModel` + `Lineage.merge`) wired to a real `wrap_fastmcp_server`-protected `MCPServer`, while emulating external dependencies across all 5 incident-response scenarios (`UJ-OPS-08`) and delegating into `secops-deployer` behind `KestMiddleware`.',
+    files: [
+      'examples/devsecops-agent/emulators.py',
+      'examples/devsecops-agent/app.py',
+      'examples/devsecops-agent/run_e2e.py',
+    ],
+  },
+];
+
+for (const ex of EXAMPLE_PAGES) {
+  const sections = [
+    '---',
+    `title: ${JSON.stringify(ex.title)}`,
+    `description: ${JSON.stringify(ex.description)}`,
+    '---',
+    '',
+    `> Live source synced automatically from \`examples/${ex.slug}/\`. Tested in CI on every commit and release.`,
+    '',
+    ex.summary,
+    '',
+    '## Run Locally',
+    '',
+    '```bash',
+    ex.runCmd,
+    '```',
+    '',
+  ];
+
+  for (const relFile of ex.files) {
+    const absFile = path.join(REPO_ROOT, relFile);
+    if (!fs.existsSync(absFile)) {
+      throw new Error(`Missing example source file: ${absFile}`);
+    }
+    const code = normalizeLf(fs.readFileSync(absFile, 'utf8')).trimEnd();
+    const fence = chooseFence(code);
+    sections.push(`## Source: \`${relFile}\``, '', `${fence}python`, code, fence, '');
+  }
+
+  const dest = path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'examples', `${ex.slug}.md`);
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(dest, `${sections.join('\n')}`, 'utf8');
+  console.log(`Synced example page -> ${path.relative(REPO_ROOT, dest)}`);
+}

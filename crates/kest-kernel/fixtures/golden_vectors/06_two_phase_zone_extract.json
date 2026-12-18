@@ -1,0 +1,85 @@
+{
+  "bundle_rejections": [
+    { "id": "zero_max_response_bytes", "max_response_bytes": 0, "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "invalid_precall_pointer_no_slash", "pointer": "account_id", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "invalid_precall_pointer_wildcard", "pointer": "/records/*/account_id", "expected_error": "MANIFEST_SIGNATURE_INVALID" },
+    { "id": "invalid_response_pointer_double_wildcard", "pointer": "/a/*/b/*", "expected_error": "MANIFEST_SIGNATURE_INVALID" }
+  ],
+  "effective_cap_precedence": {
+    "root_cap": 4096,
+    "zone_mode_cap": 2048,
+    "expected_effective_cap": 2048
+  },
+  "response_vectors": [
+    {
+      "id": "homogeneous_client_a_array_allow",
+      "mode": "enforce",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[{\"account_id\":\"client_a_001\"},{\"account_id\":\"client_a_001\"}]}",
+      "expected_decision": "Allow",
+      "lock_session": false
+    },
+    {
+      "id": "empty_array_prescoped_allow",
+      "mode": "enforce",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[]}",
+      "expected_decision": "Allow",
+      "lock_session": false
+    },
+    {
+      "id": "empty_array_unscoped_deny_and_lock",
+      "mode": "enforce",
+      "pre_scoped_zone": null,
+      "payload": "{\"records\":[]}",
+      "expected_decision": "Deny",
+      "denial_code": "UNTAGGED_MULTITENANT_RESPONSE",
+      "lock_session": true
+    },
+    {
+      "id": "missing_zone_item_fails_closed_even_in_shadow",
+      "mode": "shadow",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[{\"account_id\":\"client_a_001\"},{}]}",
+      "expected_decision": "Deny",
+      "denial_code": "UNTAGGED_MULTITENANT_RESPONSE",
+      "lock_session": true
+    },
+    {
+      "id": "null_zone_item_fails_closed",
+      "mode": "enforce",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[{\"account_id\":null}]}",
+      "expected_decision": "Deny",
+      "denial_code": "UNTAGGED_MULTITENANT_RESPONSE",
+      "lock_session": true
+    },
+    {
+      "id": "non_json_payload_fails_closed",
+      "mode": "enforce",
+      "pre_scoped_zone": "Client_A",
+      "payload": "not json",
+      "expected_decision": "Deny",
+      "denial_code": "UNTAGGED_MULTITENANT_RESPONSE",
+      "lock_session": true
+    },
+    {
+      "id": "heterogeneous_zones_enforce_lock",
+      "mode": "enforce",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[{\"account_id\":\"client_a_001\"},{\"account_id\":\"client_b_001\"}]}",
+      "expected_decision": "Deny",
+      "denial_code": "POST_RESPONSE_ZONE_VIOLATION",
+      "lock_session": true
+    },
+    {
+      "id": "heterogeneous_zones_shadow_observes_without_lock",
+      "mode": "shadow",
+      "pre_scoped_zone": "Client_A",
+      "payload": "{\"records\":[{\"account_id\":\"client_a_001\"},{\"account_id\":\"client_b_001\"}]}",
+      "expected_decision": "ShadowAllow",
+      "denial_code": "POST_RESPONSE_ZONE_VIOLATION",
+      "lock_session": false
+    }
+  ]
+}

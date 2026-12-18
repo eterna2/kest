@@ -1,0 +1,338 @@
+---
+---
+<section class="dso-map" aria-label="Incident INC-900 end-to-end architecture and five security shields">
+  <header class="dso-map-head">
+    <span class="dso-map-kicker">INCIDENT INC-900 · TWO SERVICES &amp; FIVE SHIELDS</span>
+    <span class="dso-map-sub">Event-driven LangGraph triage agent → KestMiddleware deployer service</span>
+  </header>
+
+  <div class="dso-map-flow">
+    <!-- Source Event -->
+    <div class="dso-trigger-col">
+      <div class="dso-card dso-trigger">
+        <span class="dso-tag">EVENT TRIGGER</span>
+        <h4>PagerDuty Stream</h4>
+        <p><code>INC-900</code> wakes <code>secops-triage</code> on <code>prod-api</code> errors (no HTTP API needed).</p>
+      </div>
+      <div class="dso-ext-list">
+        <span class="dso-ext-pill">GitHub Repo (PR #41, PR #42)</span>
+        <span class="dso-ext-pill">Cloud Infra (IAM, prod-api, Secrets)</span>
+        <span class="dso-ext-pill">Slack / KMS Approval Portal</span>
+        <span class="dso-ext-pill">Runbooks &amp; Cloud IMDS (169.254)</span>
+      </div>
+    </div>
+
+    <div class="dso-bridge-arrow" aria-hidden="true">→</div>
+
+    <!-- Primary Runtime: secops-triage -->
+    <div class="dso-card dso-runtime">
+      <div class="dso-runtime-top">
+        <div>
+          <span class="dso-tag">AGENT 1 · max_depth = 1</span>
+          <h4><code>secops-triage</code></h4>
+        </div>
+        <span class="dso-stack-chip">LangGraph + MCPServer + HTTPX</span>
+      </div>
+
+      <ol class="dso-shield-list">
+        <li>
+          <span class="dso-num">①</span>
+          <div>
+            <strong>Front Door Allowlist</strong>
+            <span>Unlisted <code>merge_pr</code> &amp; unbound MCP fail closed before execution.</span>
+          </div>
+        </li>
+        <li>
+          <span class="dso-num">②</span>
+          <div>
+            <strong>Pre-Call Taint &amp; Confused Deputy</strong>
+            <span>PR #42 stamps <code>untrusted_input</code> → blocks <code>grant_iam_role</code>.</span>
+          </div>
+        </li>
+        <li>
+          <span class="dso-num">③</span>
+          <div>
+            <strong>Out-of-Band Single-Use Ticket</strong>
+            <span>External KMS approval unlocks <code>restart_service</code> once, stops replay.</span>
+          </div>
+        </li>
+        <li>
+          <span class="dso-num">④</span>
+          <div>
+            <strong>Two-Wall HTTP SSRF Shield</strong>
+            <span>Redirects off (<code>302</code>) + private IP block stops <code>169.254.169.254</code>.</span>
+          </div>
+        </li>
+      </ol>
+
+      <div class="dso-db-bar">
+        <span>Ledger: <code>triage.db</code> (SQLite WAL, <code>payload_sha256</code> only)</span>
+      </div>
+    </div>
+
+    <div class="dso-bridge-arrow" aria-hidden="true">
+      <span class="dso-bridge-pill">Kest-Lineage + Kest-PoP</span>
+      <span>→</span>
+    </div>
+
+    <!-- Secondary Service + Audit: secops-deployer -->
+    <div class="dso-deployer-col">
+      <div class="dso-card dso-deployer">
+        <span class="dso-tag dso-tag-teal">AGENT 2 · allowed_egress_classes = ["none"], max_depth = 0</span>
+        <h4><code>secops-deployer</code> (FastAPI / ASGI)</h4>
+        <p>
+          Protected by <code>KestMiddleware</code>: verifies caller lineage &amp; PoP, writes <code>INC-900</code> deploy note, and blocks <code>/forbidden-egress</code> with HTTP <code>403</code>.
+        </p>
+        <div class="dso-db-bar">
+          <span>Ledger: <code>deployer.db</code> (<code>witnessed_peer</code> → <code>triage.db</code>)</span>
+        </div>
+      </div>
+
+      <div class="dso-card dso-audit">
+        <span class="dso-num">⑤</span>
+        <div>
+          <strong>Next-Morning Offline Audit</strong>
+          <span><code>kest verify --witness-ledger</code> &amp; <code>kest explain</code> verify both DBs read-only.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .dso-map {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+  }
+
+  .dso-map-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.78rem 1.15rem;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .dso-map-kicker {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: var(--ink);
+  }
+
+  .dso-map-sub {
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+  }
+
+  .dso-map-flow {
+    display: grid;
+    grid-template-columns: 0.88fr auto 1.4fr auto 1fr;
+    gap: 0.75rem;
+    padding: 1.15rem;
+    align-items: center;
+    background: var(--bg-canvas);
+  }
+
+  @media (max-width: 980px) {
+    .dso-map-flow {
+      grid-template-columns: 1fr;
+    }
+    .dso-bridge-arrow {
+      justify-self: center;
+      transform: rotate(90deg);
+    }
+  }
+
+  .dso-trigger-col,
+  .dso-deployer-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+  }
+
+  .dso-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 0.85rem 0.95rem;
+  }
+
+  .dso-card h4 {
+    margin: 0.25rem 0 0.35rem;
+    font-family: var(--font-sans);
+    font-size: 0.98rem;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .dso-card p {
+    margin: 0;
+    font-size: 0.85rem;
+    line-height: 1.45;
+    color: var(--body);
+  }
+
+  .dso-tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    color: var(--primary-active);
+    background: var(--primary-soft);
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+  }
+
+  .dso-tag-teal {
+    color: var(--accent-teal);
+    background: var(--teal-soft);
+  }
+
+  .dso-ext-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .dso-ext-pill {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--ink-muted);
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    padding: 0.32rem 0.55rem;
+  }
+
+  .dso-bridge-arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--primary-active);
+  }
+
+  .dso-bridge-pill {
+    font-size: 0.68rem;
+    background: var(--primary-soft);
+    border: 1px solid var(--border-strong);
+    padding: 0.16rem 0.45rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  @media (max-width: 980px) {
+    .dso-bridge-pill {
+      display: none;
+    }
+  }
+
+  .dso-runtime {
+    border: 1.5px solid var(--primary);
+  }
+
+  .dso-runtime-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .dso-stack-chip {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    padding: 0.16rem 0.48rem;
+    border-radius: 999px;
+  }
+
+  .dso-shield-list {
+    list-style: none;
+    margin: 0 0 0.7rem;
+    padding: 0;
+    display: grid;
+    gap: 0.42rem;
+  }
+
+  .dso-shield-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.42rem 0.6rem;
+    background: var(--bg-subtle);
+    border-radius: 7px;
+    font-size: 0.83rem;
+    line-height: 1.38;
+  }
+
+  .dso-shield-list strong {
+    display: block;
+    color: var(--ink);
+    font-size: 0.84rem;
+  }
+
+  .dso-shield-list span {
+    color: var(--ink-muted);
+  }
+
+  .dso-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 0.82rem;
+    color: var(--primary-active);
+    flex-shrink: 0;
+    margin-top: 0.08rem;
+  }
+
+  .dso-db-bar {
+    margin-top: 0.55rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--ink);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.35rem 0.55rem;
+  }
+
+  .dso-audit {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    background: var(--pass-soft);
+    border-color: color-mix(in srgb, var(--pass-ink) 35%, transparent);
+    font-size: 0.83rem;
+    line-height: 1.4;
+  }
+
+  .dso-audit strong {
+    display: block;
+    color: var(--pass-ink);
+    font-size: 0.85rem;
+  }
+
+  .dso-audit span {
+    color: var(--body);
+  }
+</style>

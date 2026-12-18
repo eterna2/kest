@@ -1,0 +1,195 @@
+# Copyright 2026 Google LLC
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     https://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+name: Check PR scope
+
+on:
+  # zizmor: ignore[dangerous-triggers] - Only inspects PR metadata/diff stats and posts advisory comment; never checks out or executes untrusted code.
+  pull_request_target:
+    branches: [main]
+    types: [opened, edited, synchronize, reopened, ready_for_review]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  scope-advisory:
+    name: "Evaluate PR Scope and Template"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write # Required to list files and manage PR comments/labels on fork PRs
+      issues: write # Required to post/update/delete advisory comments and manage labels
+    steps:
+      - name: "Analyze PR Scope and Track"
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const pr = context.payload.pull_request;
+            const body = pr.body || "";
+            const contributionType = body.split(/^## Contribution Type[ \t]*\r?$/m)[1]?.split(/^##[ \t]+/m)[0] || "";
+            const selectedTracks = [
+              ...Array.from(contributionType.matchAll(/^[ \t]*Track:[ \t]*(.*)$/gmi), match => match[1].trim()),
+              ...Array.from(contributionType.matchAll(/^[ \t]*(?:[-*][ \t]+)?\[[xX]\][ \t]*\*\*([^*\r\n]+)\*\*/gm), match => match[1].trim())
+            ];
+            const validTracks = [
+              "Bug Fix / Minor Patch",
+              "Feature / Architectural Change -- Stage 1: Design Doc PR",
+              "Feature / Architectural Change -- Stage 2: Implementation PR"
+            ];
+            const hasValidTrack = selectedTracks.length === 1 && validTracks.includes(selectedTracks[0]);
+            const isBugFix = hasValidTrack && selectedTracks[0] === validTracks[0];
+
+            // Fetch changed files (paginated, capped at 3 pages / 300 files)
+            let pageCount = 0;
+            const files = await github.paginate(
+              github.rest.pulls.listFiles,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                pull_number: pr.number,
+                per_page: 100
+              },
+              (response, done) => {
+                if (++pageCount >= 3) {
+                  done();
+                }
+                return response.data;
+              }
+            );
+
+            // Path filter: Exclude docs/**, README.md, TEST.md, lockfiles, tests/**, and test_* / *_test files.
+            // Core executable Markdown definitions in skills/** and agents/** remain included.
+            const testOrDocRegex = /(^|\/)docs\/|(^|\/)(README|TEST)\.md$|.*\.lock$|package-lock\.json$|(^|\/)(tests?|testdata)\/|((^|\/)test_[^/]+|_test|\.test|\.spec)\.[a-zA-Z0-9]+$/;
+
+            let nonTestChanges = 0;
+            let coreFilesCount = 0;
+
+            for (const file of files) {
+              const isTestOrDoc = testOrDocRegex.test(file.filename);
+              if (!isTestOrDoc) {
+                nonTestChanges += file.changes;
+                if (/^(skills|agents)\//.test(file.filename)) {
+                  coreFilesCount++;
+                }
+              }
+            }
+
+            const advisoryLabel = "design-needed";
+            const signature = "<!-- egm-scope-advisory -->";
+
+            const comments = await github.paginate(
+              github.rest.issues.listComments,
+              {
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                per_page: 100
+              }
+            );
+            const existingComment = comments.find(c => c.user?.login === "github-actions[bot]" && (c.body || "").includes(signature));
+
+            const shouldAdvise = isBugFix && (nonTestChanges > 100 || coreFilesCount >= 3 || files.length >= 300);
+
+            if (shouldAdvise) {
+              const scope = files.length >= 300
+                ? "This PR reaches the 300-file scan limit."
+                : `This PR changes ${nonTestChanges} counted lines and ${coreFilesCount} core files in skills/ or agents/.`;
+              const message = `${signature}\n### Scope check\n\nThank you for your contribution! ${scope} The minor-patch limit is 100 counted lines and fewer than 3 core files. Docs, tests, and lockfiles are excluded from these counts.\n\nAsk a maintainer whether this can proceed as a minor patch or needs the [design process](https://github.com/${context.repo.owner}/${context.repo.repo}/blob/main/CONTRIBUTING.md).\n\nThis notice does not block merging or grant approval.`;
+              if (!existingComment) {
+                await github.rest.issues.createComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  issue_number: pr.number,
+                  body: message
+                });
+              } else if (existingComment.body !== message) {
+                await github.rest.issues.updateComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existingComment.id,
+                  body: message
+                });
+              }
+              await github.rest.issues.addLabels({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                labels: [advisoryLabel]
+              }).catch(() => {});
+            } else {
+              if (existingComment) {
+                await github.rest.issues.deleteComment({
+                  owner: context.repo.owner,
+                  repo: context.repo.repo,
+                  comment_id: existingComment.id
+                });
+              }
+              // Bidirectional label cleanup if diff is trimmed or track is switched
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                name: advisoryLabel
+              }).catch(() => {});
+            }
+
+            const legacyLabel = "advisory: design-doc-suggested";
+            if (pr.labels?.some(label => label.name === legacyLabel)) {
+              await github.rest.issues.removeLabel({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: pr.number,
+                name: legacyLabel
+              }).catch(error => {
+                if (error.status !== 404) throw error;
+              });
+            }
+
+            // Template conformance: the description must be the filled-in
+            // .github/PULL_REQUEST_TEMPLATE.md. PRs created with `gh pr create --body`
+            // or the API skip the template, so this catches them. Bot PRs are exempt.
+            const requiredHeadings = [
+              "## Contribution Type",
+              "## Summary of Key Changes",
+              "## Human Accountability Affirmation",
+              "## Verification"
+            ];
+            const problems = requiredHeadings
+              .filter(heading => !body.includes(heading))
+              .map(heading => `Missing section: \`${heading}\``);
+            if (!hasValidTrack) {
+              problems.push("Select exactly one valid track under **Contribution Type**, using Track: or one legacy checked track");
+            }
+            const affirmation = body.split(/^## Human Accountability Affirmation[ \t]*\r?$/m)[1]?.split(/^##[ \t]+/m)[0] || "";
+            const hasAffirmation = /^[ \t]*(?:[-*][ \t]+)?\[[xX]\][ \t]+I am a human contributor\b/im.test(affirmation);
+            if (!hasAffirmation) {
+              problems.push("**Human Accountability Affirmation** is not checked");
+            }
+            const isBot = pr.user?.type === "Bot";
+            const affirmationLabel = "unaffirmed";
+            const issue = { ...context.repo, issue_number: pr.number };
+            if (!isBot && !hasAffirmation) {
+              await github.rest.issues.addLabels({ ...issue, labels: [affirmationLabel] });
+            } else {
+              await github.rest.issues.removeLabel({ ...issue, name: affirmationLabel }).catch(error => {
+                if (error.status !== 404) throw error;
+              });
+            }
+            if (problems.length > 0 && !isBot) {
+              core.setFailed("PR description does not match .github/PULL_REQUEST_TEMPLATE.md:\n" + problems.join("\n"));
+            }

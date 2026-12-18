@@ -1,0 +1,37 @@
+{
+  "name": "website-next",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev",
+    "build": "bash scripts/sync-spec.sh && next build",
+    "start": "next start",
+    "lint": "eslint"
+  },
+  "dependencies": {
+    "fuse.js": "^7.3.0",
+    "gray-matter": "^4.0.3",
+    "lucide-react": "1.8.0",
+    "mermaid": "^11.14.0",
+    "next": "16",
+    "next-mdx-remote": "^6.0.0",
+    "react": "19.2.5",
+    "react-dom": "19.2.5",
+    "react-rough-notation": "^1.0.8",
+    "rehype-pretty-code": "^0.14.3",
+    "rehype-slug": "^6.0.0",
+    "remark-gfm": "^4.0.1",
+    "shiki": "^4.0.2",
+    "unist-util-visit": "^5.1.0",
+    "uuid": "^14.0.0"
+  },
+  "devDependencies": {
+    "@types/node": "25.6.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "10.2.0",
+    "eslint-config-next": "16.2.3",
+    "postcss": "^8.5.10",
+    "typescript": "6.0.2"
+  }
+}

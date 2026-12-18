@@ -1,0 +1,94 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'library'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages --reinstall-package kest-kernel'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+      mutex: 'uv-sync'
+    inputs:
+      - 'Cargo.toml'
+      - '/Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - 'src/**/*'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - 'python/**/*'
+      - '/uv.lock'
+      - '/Cargo.lock'
+
+  test:
+    command: 'proto run uv -- run --no-sync pytest'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - 'src/**/*'
+      - 'Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check python tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - '/pyproject.toml'
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check python tests'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - '/pyproject.toml'
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy python/kest_kernel tests --config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'tests/**/*'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+
+  rust-test:
+    command: 'proto run uv -- run --no-sync python -c "import os, subprocess, sys; env = os.environ.copy(); env[''PYO3_PYTHON''] = sys.executable; env[''PATH''] = os.pathsep.join([os.path.dirname(sys.executable), sys.base_prefix, env.get(''PATH'', '''')]); raise SystemExit(subprocess.run([''proto'', ''run'', ''cargo'', ''--'', ''test'', ''--locked'', ''-p'', ''kest-py''], env=env).returncode)"'
+    deps:
+      - 'install'
+    options:
+      mutex: 'uv-sync'
+    inputs:
+      - 'Cargo.toml'
+      - 'src/**/*'
+      - '/Cargo.toml'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+      - '/Cargo.lock'

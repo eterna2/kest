@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kest"
+version = "2.0.0"
+description = "Kest v2 — Enterprise contextual policy, taint lineage, and cryptographic audit runtime for AI agents"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+authors = [{ name = "eterna2", email = "ceilingcat@kest.sh" }]
+license = { text = "Apache-2.0" }
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Security",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+]
+dependencies = [
+  "kest-runtime>=2.0.0,<3.0.0",
+]
+
+[project.optional-dependencies]
+fastapi = ["kest-runtime[fastapi]>=2.0.0,<3.0.0"]
+mcp = ["kest-runtime[mcp]>=2.0.0,<3.0.0"]
+langgraph = ["kest-runtime[langgraph]>=2.0.0,<3.0.0"]
+cli = ["kest-devtools>=2.0.0,<3.0.0"]
+devtools = ["kest-devtools>=2.0.0,<3.0.0"]
+all = [
+  "kest-runtime[all]>=2.0.0,<3.0.0",
+  "kest-devtools>=2.0.0,<3.0.0",
+]
+
+[project.urls]
+Homepage = "https://kest.sh"
+Documentation = "https://kest.sh/guides/getting-started/"
+Repository = "https://github.com/eterna2/kest"
+Changelog = "https://kest.sh/architecture/changelog/"
+Issues = "https://github.com/eterna2/kest/issues"
+
+[tool.uv.sources]
+kest-runtime = { workspace = true }
+kest-devtools = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kest"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]

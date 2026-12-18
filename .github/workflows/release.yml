@@ -1,54 +1,119 @@
-name: Release
+name: Release kest
 
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
+      - 'kest-v*.*.*'
   workflow_dispatch:
 
-permissions:
-  contents: read
-  id-token: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  build:
+  build-kest:
+    name: Build top-level kest
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
-
-      - name: Install proto
-        uses: moonrepo/setup-proto@f03c0e4aa1026f17d6e82d04cf1c30aab0a51a8a  # v1.1.1
-
-      - name: Install dependencies
-        run: proto install
-        working-directory: libs/kest-core/python
-
-      - name: Build sdist and wheel
-        run: uv build
-        working-directory: libs/kest-core/python
-
-      - name: Upload artifact
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          name: wheels
-          path: libs/kest-core/python/dist
+          persist-credentials: false
 
-  publish:
+      - name: Setup proto
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: false
+          cache: false
+
+      - name: Install uv and python
+        run: |
+          proto install uv --yes
+          proto install python --yes
+
+      - name: Build kest & verify wheel contents
+        run: |
+          proto run uv -- build --package kest --out-dir dist/kest
+          proto run python -- -c "import zipfile, glob; w = glob.glob('dist/kest/kest-*.whl')[0]; zf = zipfile.ZipFile(w); names = set(zf.namelist()); assert 'kest/__init__.py' in names and 'kest/py.typed' in names, 'Missing kest package files'; meta = next(zf.read(n).decode() for n in names if n.endswith('/METADATA')); assert 'Requires-Dist: kest-runtime<3.0.0,>=2.0.0' in meta or 'Requires-Dist: kest-runtime>=2.0.0,<3.0.0' in meta, meta; print('Verified kest meta-package wheel')"
+
+      - name: Upload kest distributions
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist-kest
+          path: dist/kest/*
+
+  verify-docs-and-examples:
+    name: Verify Docs, Website Links & Examples
     runs-on: ubuntu-latest
-    needs: [build]
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+          cache: false
+
+      - name: Verify docs, website links, skills, and all 7 runnable examples
+        run: proto run moon -- run kest-monorepo:verify-release-docs-and-examples
+
+  attest:
+    name: SLSA Build Provenance Attestation
     if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-kest, verify-docs-and-examples]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      id-token: write
+      attestations: write
+      contents: read
+    steps:
+      - name: Download kest distributions
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist-kest
+          path: dist/kest
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: 'dist/kest/*'
+
+      - name: Upload attested kest artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-dist-kest
+          path: dist/kest/*
+
+  publish-pypi:
+    name: Publish kest to PyPI (OIDC)
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [attest]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     environment: pypi
     permissions:
-      contents: read
       id-token: write
     steps:
-      - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c  # v8.0.1
+      - name: Download attested kest artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: wheels
-          path: dist
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@cef221092ed1bacb1cc03d23a2d87d1d172e277b  # release/v1
+          name: release-dist-kest
+          path: dist/kest
+
+      - name: Publish top-level kest via Trusted Publishing
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          packages-dir: dist
+          packages-dir: dist/kest

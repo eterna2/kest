@@ -3,28 +3,83 @@ language: "javascript"
 layer: "application"
 stack: "frontend"
 
-tags: ["nextjs", "website"]
+tags: ["astro", "starlight", "website"]
 
 tasks:
+  install:
+    command: "bun install --frozen-lockfile"
+    inputs:
+      - "package.json"
+      - "bun.lock"
+    description: "Install Astro website dependencies with frozen lockfile"
+
+  sync-docs:
+    command: "bun run sync:docs"
+    deps:
+      - "install"
+    inputs:
+      - "scripts/sync-docs.mjs"
+      - "/CHANGELOG.md"
+      - "/docs/designs/kest-v2-architecture.md"
+      - "/docs/designs/kest-v2-user-journeys.md"
+      - "/examples/**/*"
+    outputs:
+      - "src/content/docs/architecture/specification.md"
+      - "src/content/docs/architecture/user-journeys.md"
+      - "src/content/docs/architecture/changelog.md"
+      - "src/content/docs/examples"
+    description: "Sync architecture docs, changelog, and runnable examples into Starlight content"
+
+  typecheck:
+    command: "bun run astro:check"
+    deps:
+      - "install"
+      - "sync-docs"
+    options:
+      mutex: "website-astro"
+    inputs:
+      - "src/**/*"
+      - "astro.config.mjs"
+      - "tsconfig.json"
+      - "package.json"
+      - "scripts/sync-docs.mjs"
+      - "/CHANGELOG.md"
+      - "/docs/designs/kest-v2-architecture.md"
+      - "/docs/designs/kest-v2-user-journeys.md"
+      - "/examples/**/*"
+    description: "Run astro check & TypeScript validation"
+
   build:
-    command: "bun run build"
+    command: "bun run astro:build"
+    deps:
+      - "install"
+      - "sync-docs"
+    options:
+      mutex: "website-astro"
     inputs:
       - "src/**/*"
       - "public/**/*"
-      - "content/**/*"
-      - "next.config.ts"
+      - "astro.config.mjs"
       - "package.json"
-      - "scripts/**/*"
-      - "/$workspaceRoot/spec/SPEC-v0.3.0.md"
+      - "scripts/sync-docs.mjs"
+      - "/CHANGELOG.md"
+      - "/docs/designs/kest-v2-architecture.md"
+      - "/docs/designs/kest-v2-user-journeys.md"
+      - "/examples/**/*"
     outputs:
-      - "out"
+      - "dist"
+    description: "Build static Astro export into dist/ from synced docs and examples"
+
+  verify-links:
+    command: "bun run verify:links"
+    deps:
+      - "build"
+    inputs:
+      - "dist/**/*"
+      - "scripts/verify-dist-links.mjs"
+    description: "Verify all internal hrefs and fragment IDs resolve cleanly across dist/"
 
   dev:
     command: "bun run dev"
     preset: "server"
-
-  start:
-    command: "bunx serve@latest out"
-    preset: "server"
-    deps:
-      - build
+    description: "Start local Astro development server"

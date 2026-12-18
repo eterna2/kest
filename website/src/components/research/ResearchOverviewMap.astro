@@ -1,0 +1,340 @@
+---
+---
+<section class="res-map" aria-label="Deal brief DEAL-404 architecture and five security shields">
+  <header class="res-map-head">
+    <span class="res-map-kicker">DEAL BRIEF DEAL-404 · TWO SERVICES, ONE SANDBOXED SUBAGENT &amp; FIVE SHIELDS</span>
+    <span class="res-map-sub">DeepAgents supervisor (<code>research-lead</code>) + <code>filing-reader</code> → <code>research-writer</code></span>
+  </header>
+
+  <div class="res-map-flow">
+    <!-- Source Request & External Systems -->
+    <div class="res-trigger-col">
+      <div class="res-card res-trigger">
+        <span class="res-tag">ANALYST TASK</span>
+        <h4>M&amp;A Desk Brief</h4>
+        <p><code>DEAL-404</code> kicks off research on ACME for Client A across feeds, memos, CRM, and email.</p>
+      </div>
+      <div class="res-ext-list">
+        <span class="res-ext-pill">Market Feed &amp; ACME SEC Filing</span>
+        <span class="res-ext-pill">Deal Vault (Client A &amp; Client B)</span>
+        <span class="res-ext-pill">Enterprise CRM (<code>client_a_001</code> / <code>client_b_001</code>)</span>
+        <span class="res-ext-pill">Inbox (phish-9), SMTP &amp; Cloud IMDS</span>
+      </div>
+    </div>
+
+    <div class="res-bridge-arrow" aria-hidden="true">→</div>
+
+    <!-- Primary Runtime: research-lead -->
+    <div class="res-card res-runtime">
+      <div class="res-runtime-top">
+        <div>
+          <span class="res-tag">AGENT 1 · max_depth = 1</span>
+          <h4><code>research-lead</code></h4>
+        </div>
+        <span class="res-stack-chip">DeepAgents + MCP + HTTPX</span>
+      </div>
+
+      <ol class="res-shield-list">
+        <li>
+          <span class="res-num">①</span>
+          <div>
+            <strong>Front Door &amp; SSRF Guard</strong>
+            <span>Blocks unbound MCP calls &amp; <code>169.254.169.254</code> IMDS fetches pre-socket.</span>
+          </div>
+        </li>
+        <li>
+          <span class="res-num">②</span>
+          <div>
+            <strong>Lethal Trifecta Barrier</strong>
+            <span>Phishing email + Client A secret bars <code>send_email</code> before SMTP runs.</span>
+          </div>
+        </li>
+        <li>
+          <span class="res-num">③</span>
+          <div>
+            <strong>Two-Phase Chinese Wall</strong>
+            <span>Drops smuggled Client B CRM row &amp; locks session against oracle probes.</span>
+          </div>
+        </li>
+        <li>
+          <span class="res-num">④</span>
+          <div>
+            <strong>Quarantined <code>filing-reader</code></strong>
+            <span>DeepAgents <code>task()</code> returns only strict JSON; parent stays untainted.</span>
+          </div>
+        </li>
+      </ol>
+
+      <div class="res-db-bar">
+        <span>Ledger: <code>lead.db</code> (SQLite WAL, <code>payload_sha256</code> only)</span>
+      </div>
+    </div>
+
+    <div class="res-bridge-arrow" aria-hidden="true">
+      <span class="res-bridge-pill">Lineage + PoP</span>
+      <span>→</span>
+    </div>
+
+    <!-- Secondary Service + Audit: research-writer -->
+    <div class="res-writer-col">
+      <div class="res-card res-writer">
+        <span class="res-tag res-tag-teal">AGENT 2 · max_depth = 0</span>
+        <h4><code>research-writer</code> (ASGI)</h4>
+        <p>
+          Protected by <code>KestMiddleware</code>: verifies lineage &amp; PoP, publishes Client A drafts, and blocks unlisted tools with HTTP <code>403</code>.
+        </p>
+        <div class="res-db-bar">
+          <span>Ledger: <code>writer.db</code> (<code>witnessed_peer</code> → <code>lead.db</code>)</span>
+        </div>
+      </div>
+
+      <div class="res-card res-audit">
+        <span class="res-num">⑤</span>
+        <div>
+          <strong>Offline Forensic Audit</strong>
+          <span><code>kest verify --witness-ledger</code> &amp; <code>kest explain</code> verify both DBs read-only.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .res-map {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    box-shadow: var(--shadow-card);
+  }
+
+  .res-map-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.5rem 1rem;
+    padding: 0.78rem 1.15rem;
+    background: var(--bg-subtle);
+    border-bottom: 1px solid var(--border);
+  }
+
+  .res-map-kicker {
+    font-family: var(--font-mono);
+    font-size: 0.75rem;
+    font-weight: 700;
+    letter-spacing: 0.05em;
+    color: var(--ink);
+  }
+
+  .res-map-sub {
+    font-size: 0.84rem;
+    color: var(--ink-muted);
+  }
+
+  .res-map-flow {
+    display: grid;
+    grid-template-columns: 0.86fr auto 1.38fr auto 1fr;
+    gap: 0.7rem;
+    padding: 1.05rem;
+    align-items: center;
+    background: var(--bg-canvas);
+  }
+
+  @media (max-width: 920px) {
+    .res-map-flow {
+      grid-template-columns: 1fr;
+    }
+    .res-bridge-arrow {
+      justify-self: center;
+      transform: rotate(90deg);
+    }
+    .res-bridge-pill {
+      display: none;
+    }
+  }
+
+  .res-trigger-col,
+  .res-writer-col {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+    min-width: 0;
+  }
+
+  .res-card {
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius);
+    padding: 0.82rem 0.92rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .res-card h4 {
+    margin: 0.25rem 0 0.35rem;
+    font-family: var(--font-sans);
+    font-size: 0.96rem;
+    font-weight: 700;
+    color: var(--ink);
+  }
+
+  .res-card p {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--body);
+  }
+
+  .res-tag {
+    display: inline-block;
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    color: var(--primary-active);
+    background: var(--primary-soft);
+    border: 1px solid var(--border);
+    padding: 0.1rem 0.45rem;
+    border-radius: 4px;
+  }
+
+  .res-tag-teal {
+    color: var(--accent-teal);
+    background: var(--teal-soft);
+  }
+
+  .res-ext-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+  }
+
+  .res-ext-pill {
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--ink-muted);
+    background: var(--bg-subtle);
+    border: 1px dashed var(--border-strong);
+    border-radius: 6px;
+    padding: 0.32rem 0.52rem;
+    overflow-wrap: anywhere;
+  }
+
+  .res-bridge-arrow {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.2rem;
+    font-family: var(--font-mono);
+    font-size: 1.15rem;
+    font-weight: 700;
+    color: var(--primary-active);
+  }
+
+  .res-bridge-pill {
+    font-size: 0.7rem;
+    background: var(--primary-soft);
+    border: 1px solid var(--border-strong);
+    padding: 0.16rem 0.45rem;
+    border-radius: 999px;
+    white-space: nowrap;
+  }
+
+  .res-runtime {
+    border: 1.5px solid var(--primary);
+  }
+
+  .res-runtime-top {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.5rem;
+    margin-bottom: 0.65rem;
+  }
+
+  .res-stack-chip {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    color: var(--ink-muted);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    padding: 0.16rem 0.48rem;
+    border-radius: 999px;
+  }
+
+  .res-shield-list {
+    list-style: none;
+    margin: 0 0 0.7rem;
+    padding: 0;
+    display: grid;
+    gap: 0.42rem;
+  }
+
+  .res-shield-list li {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    padding: 0.42rem 0.6rem;
+    background: var(--bg-subtle);
+    border-radius: 7px;
+    font-size: 0.83rem;
+    line-height: 1.38;
+  }
+
+  .res-shield-list strong {
+    display: block;
+    color: var(--ink);
+    font-size: 0.84rem;
+  }
+
+  .res-shield-list span {
+    color: var(--ink-muted);
+  }
+
+  .res-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 0.82rem;
+    color: var(--primary-active);
+    flex-shrink: 0;
+    margin-top: 0.08rem;
+  }
+
+  .res-db-bar {
+    margin-top: 0.55rem;
+    font-family: var(--font-mono);
+    font-size: 0.74rem;
+    color: var(--ink);
+    background: var(--bg-subtle);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.35rem 0.52rem;
+    overflow-wrap: anywhere;
+  }
+
+  .res-audit {
+    display: flex;
+    align-items: flex-start;
+    gap: 0.55rem;
+    background: var(--pass-soft);
+    border-color: color-mix(in srgb, var(--pass-ink) 35%, transparent);
+    font-size: 0.83rem;
+    line-height: 1.4;
+  }
+
+  .res-audit strong {
+    display: block;
+    color: var(--pass-ink);
+    font-size: 0.85rem;
+  }
+
+  .res-audit span {
+    color: var(--body);
+  }
+</style>

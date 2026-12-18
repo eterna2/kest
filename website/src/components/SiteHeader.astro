@@ -1,0 +1,162 @@
+---
+import KestLogo from './KestLogo.astro';
+
+interface Props {
+  currentPath?: string;
+}
+
+const { currentPath = '/' } = Astro.props;
+
+const navLinks = [
+  { href: '/', label: 'Overview', active: currentPath === '/' },
+  { href: '/guides/getting-started/', label: 'Guides', active: currentPath.startsWith('/guides') },
+  { href: '/examples/overview/', label: 'Examples', active: currentPath.startsWith('/examples') },
+  { href: '/reference/python-sdk/', label: 'API Reference', active: currentPath.startsWith('/reference') },
+  { href: '/architecture/overview/', label: 'Architecture', active: currentPath.startsWith('/architecture') },
+  { href: '/blog/', label: 'Blog', active: currentPath.startsWith('/blog') },
+];
+---
+<header class="site-header">
+  <div class="header-inner">
+    <a class="site-brand" href="/">
+      <KestLogo size={28} />
+      <span class="brand-name">kest</span>
+      <span class="brand-version">v2.0.0</span>
+    </a>
+
+    <nav class="site-nav" aria-label="Primary">
+      <button
+        type="button"
+        class="menu-button"
+        popovertarget="site-menu"
+        popovertargetaction="toggle"
+        aria-controls="site-menu"
+        aria-expanded="false"
+      >
+        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+          <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <span>Menu</span>
+      </button>
+      <ul id="site-menu" class="site-menu" popover="auto">
+        {navLinks.map((item) => (
+          <li>
+            <a href={item.href} aria-current={item.active ? 'page' : undefined}>
+              {item.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+
+    <div class="header-actions">
+      <button
+        type="button"
+        class="theme-toggle"
+        data-theme-toggle
+        aria-label="Toggle color theme"
+        title="Switch between Light and Dark theme"
+      >
+        <span class="icon-moon" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z" />
+          </svg>
+        </span>
+        <span class="icon-sun" aria-hidden="true">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41" />
+          </svg>
+        </span>
+        <span class="visually-hidden">Switch color scheme</span>
+      </button>
+      <a class="header-github" href="https://github.com/eterna2/kest" target="_blank" rel="noopener noreferrer">
+        GitHub<span class="visually-hidden"> (opens in new tab)</span>
+      </a>
+      <a class="header-cta" href="/guides/getting-started/">Quick Start</a>
+    </div>
+  </div>
+</header>
+
+<script>
+  const STORAGE_KEY = 'starlight-theme';
+  const meta = document.querySelector('meta[name="color-scheme"]');
+  const toggleBtn = document.querySelector('[data-theme-toggle]');
+  const osDark = window.matchMedia('(prefers-color-scheme: dark)');
+
+  function getSystemScheme(): 'light' | 'dark' {
+    return osDark.matches ? 'dark' : 'light';
+  }
+
+  function applyTheme(stored: string | null) {
+    const scheme = stored === 'light' || stored === 'dark' ? stored : 'light dark';
+    if (meta) meta.setAttribute('content', scheme);
+    if (stored === 'light' || stored === 'dark') {
+      document.documentElement.dataset.theme = stored;
+    } else {
+      delete document.documentElement.dataset.theme;
+    }
+    const rendered = stored === 'light' || stored === 'dark' ? stored : getSystemScheme();
+    if (toggleBtn) {
+      toggleBtn.setAttribute(
+        'aria-label',
+        rendered === 'dark' ? 'Switch to light theme' : 'Switch to dark theme'
+      );
+    }
+  }
+
+  function safeGet(): string | null {
+    try {
+      return localStorage.getItem(STORAGE_KEY);
+    } catch {
+      return null;
+    }
+  }
+
+  applyTheme(safeGet());
+
+  toggleBtn?.addEventListener('click', () => {
+    const stored = safeGet();
+    const current = stored === 'light' || stored === 'dark' ? stored : getSystemScheme();
+    const target = current === 'dark' ? 'light' : 'dark';
+    try {
+      if (target === getSystemScheme()) {
+        localStorage.removeItem(STORAGE_KEY);
+        applyTheme(null);
+      } else {
+        localStorage.setItem(STORAGE_KEY, target);
+        applyTheme(target);
+      }
+    } catch {
+      applyTheme(target);
+    }
+  });
+
+  window.addEventListener('storage', (event) => {
+    if (event.key === STORAGE_KEY) {
+      applyTheme(event.newValue);
+    }
+  });
+
+  const menuBtn = document.querySelector<HTMLButtonElement>('.menu-button');
+  const siteMenu = document.getElementById('site-menu');
+  const mobileNavMq = window.matchMedia('(max-width: 860px)');
+
+  function syncMenuPopover() {
+    if (!siteMenu) return;
+    if (mobileNavMq.matches) {
+      siteMenu.setAttribute('popover', 'auto');
+    } else {
+      siteMenu.removeAttribute('popover');
+      menuBtn?.setAttribute('aria-expanded', 'false');
+    }
+  }
+
+  syncMenuPopover();
+  mobileNavMq.addEventListener('change', syncMenuPopover);
+
+  siteMenu?.addEventListener('toggle', (event) => {
+    const isOpen = (event as ToggleEvent).newState === 'open';
+    menuBtn?.setAttribute('aria-expanded', String(isOpen));
+  });
+</script>

@@ -1,0 +1,491 @@
+---
+interface Props {
+  defaultMode?: 'overview' | 'allow' | 'block';
+}
+
+const { defaultMode = 'overview' } = Astro.props;
+---
+<div
+  class="khw-wrap not-content"
+  data-khw-diagram
+  data-default-mode={defaultMode}
+  data-paused="false"
+>
+  <div class="khw-bar">
+    <div class="khw-modes" role="tablist" aria-label="How Kest works walkthrough">
+      <button type="button" class="khw-mode-btn" role="tab" data-khw-mode="overview" aria-selected="true" tabindex="0">1. Where Kest Sits</button>
+      <button type="button" class="khw-mode-btn" role="tab" data-khw-mode="allow" aria-selected="false" tabindex="-1">2. Safe Tool Call</button>
+      <button type="button" class="khw-mode-btn" role="tab" data-khw-mode="block" aria-selected="false" tabindex="-1">3. Attack Blocked</button>
+    </div>
+    <div class="khw-meta">
+      <span class="khw-pill" data-khw-pill>IN-PROCESS · NO SIDECAR</span>
+      <button type="button" class="khw-play-btn" data-khw-play>Pause</button>
+    </div>
+  </div>
+
+  <div class="khw-canvas">
+    <svg viewBox="0 0 890 330" role="img" aria-label="Architecture diagram showing Kest embedded inside your Python agent process between your LLM/framework adapters and external tools or data, running identity, safety invariants, Cedar policy, SQLite WAL audit logging, and response scanning">
+      <defs>
+        <marker id="khw-mk-pri" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary, #cc785c)" />
+        </marker>
+        <marker id="khw-mk-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--khw-pass-ink)" />
+        </marker>
+        <marker id="khw-mk-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--khw-err-ink)" />
+        </marker>
+      </defs>
+
+      <!-- Outer Boundary 1: YOUR PYTHON AGENT PROCESS -->
+      <rect x="14" y="14" width="638" height="302" rx="14" fill="var(--khw-subtle)" stroke="var(--khw-border)" stroke-width="1.8" />
+      <text x="28" y="35" fill="var(--khw-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" font-weight="700">YOUR PYTHON AGENT PROCESS (In-Process Library · No Remote Proxy)</text>
+
+      <!-- Outer Boundary 2: OUTSIDE WORLD -->
+      <rect x="674" y="14" width="202" height="244" rx="14" fill="var(--khw-subtle)" stroke="var(--khw-border)" stroke-width="1.5" stroke-dasharray="5 3" />
+      <text x="688" y="35" fill="var(--khw-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="11" font-weight="700">OUTSIDE WORLD</text>
+
+      <!-- Left inside Python Process: LLM + Kest SDK -->
+      <g data-khw-zone="agent" class="khw-lit">
+        <rect x="28" y="50" width="166" height="62" rx="9" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text x="40" y="73" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="13" font-weight="700">LLM Planner</text>
+        <text x="40" y="94" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11.5">Picks next tool / API</text>
+
+        <rect x="28" y="124" width="166" height="98" rx="9" fill="var(--khw-surface)" stroke="var(--primary, #cc785c)" stroke-width="1.6" />
+        <text x="40" y="147" fill="var(--primary, #cc785c)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">Kest SDK Wrappers</text>
+        <text x="40" y="168" fill="var(--khw-ink)" font-family="JetBrains Mono, monospace" font-size="10.5">from kest import ...</text>
+        <text x="40" y="188" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11">FastAPI · LangGraph</text>
+        <text x="40" y="206" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11">MCP v2 · HTTPX</text>
+
+        <line data-khw-line="in" x1="194" y1="158" x2="224" y2="158" stroke="var(--primary, #cc785c)" stroke-width="2.2" class="khw-flow" marker-end="url(#khw-mk-pri)" />
+        <text x="197" y="147" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">call</text>
+      </g>
+
+      <!-- Embedded Kest Box inside Python Process -->
+      <rect x="228" y="48" width="410" height="190" rx="12" fill="var(--khw-surface)" stroke="var(--primary, #cc785c)" stroke-width="2" />
+      <text x="242" y="67" fill="var(--primary, #cc785c)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">EMBEDDED KEST (kest-runtime + kest-kernel)</text>
+
+      <!-- Pure-Rust Zero-I/O Inner Box -->
+      <rect x="238" y="76" width="390" height="98" rx="9" fill="var(--khw-subtle)" stroke="var(--khw-border)" stroke-width="1.3" />
+      <text x="248" y="92" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Rust Kernel (PyO3 abi3 · GIL released · Zero Network/Disk I/O)</text>
+
+      <!-- Gate 1 -->
+      <g data-khw-zone="gate1" class="khw-lit">
+        <rect x="246" y="100" width="118" height="66" rx="7" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text x="255" y="119" fill="var(--primary, #cc785c)" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">1. Identity</text>
+        <text x="255" y="138" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Stage 1A Gate</text>
+        <text x="255" y="155" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">EdDSA + PoP</text>
+      </g>
+
+      <line x1="364" y1="133" x2="372" y2="133" stroke="var(--primary, #cc785c)" stroke-width="1.8" marker-end="url(#khw-mk-pri)" />
+
+      <!-- Gate 2 -->
+      <g data-khw-zone="gate2" class="khw-lit">
+        <rect data-khw-rect="gate2" x="374" y="100" width="118" height="66" rx="7" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text data-khw-lbl="gate2" x="383" y="119" fill="var(--khw-warn-ink)" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">2. Guardrails</text>
+        <text x="383" y="138" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Stage 1B Rules</text>
+        <text data-khw-sub="gate2" x="383" y="155" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Trifecta · COI</text>
+      </g>
+
+      <line x1="492" y1="133" x2="500" y2="133" stroke="var(--primary, #cc785c)" stroke-width="1.8" marker-end="url(#khw-mk-pri)" />
+
+      <!-- Gate 3 -->
+      <g data-khw-zone="gate3" class="khw-lit">
+        <rect x="502" y="100" width="118" height="66" rx="7" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text x="511" y="119" fill="var(--primary, #cc785c)" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">3. Org Policy</text>
+        <text x="511" y="138" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="600">Cedar 4.15</text>
+        <text x="511" y="155" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Taints &amp; Depth</text>
+      </g>
+
+      <!-- Gate 4 Audit -->
+      <g data-khw-zone="audit" class="khw-lit">
+        <rect x="238" y="182" width="390" height="46" rx="8" fill="var(--khw-subtle)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text x="249" y="201" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="700">4. Audit Log (Python I/O · SQLite WAL Merkle DAG)</text>
+        <text data-khw-sub="audit" x="249" y="218" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Signed allow/deny entry saved BEFORE execution · kest verify</text>
+      </g>
+
+      <!-- Response Scan inside Python Process -->
+      <g data-khw-zone="return" class="khw-lit">
+        <rect x="228" y="250" width="410" height="52" rx="9" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.4" />
+        <text x="242" y="272" fill="var(--khw-pass-ink)" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">5. Two-Phase Response Scan (permit.inspect_response)</text>
+        <text x="242" y="290" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="10.5">Checks multi-tenant payloads &amp; blocks cross-tenant leaks before LLM sees data</text>
+
+        <path d="M 780 246 L 780 276 L 642 276" fill="none" stroke="var(--primary, #cc785c)" stroke-width="2" class="khw-flow" marker-end="url(#khw-mk-pri)" />
+        <text x="664" y="268" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">raw response</text>
+
+        <path d="M 228 276 L 111 276 L 111 226" fill="none" stroke="var(--khw-pass-ink)" stroke-width="2" class="khw-flow" marker-end="url(#khw-mk-ok)" />
+        <text x="119" y="268" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">safe result + taints</text>
+      </g>
+
+      <!-- Outside World Targets -->
+      <g data-khw-zone="out-private" class="khw-lit">
+        <line x1="638" y1="82" x2="684" y2="82" stroke="var(--khw-pass-ink)" stroke-width="2.2" class="khw-flow" marker-end="url(#khw-mk-ok)" />
+        <rect x="688" y="50" width="174" height="58" rx="8" fill="var(--khw-surface)" stroke="var(--khw-pass-ink)" stroke-width="1.6" />
+        <text x="700" y="73" fill="var(--khw-pass-ink)" font-family="DM Sans, sans-serif" font-size="12.5" font-weight="700">Private Data</text>
+        <text x="700" y="93" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11">CRM, DBs, Secrets</text>
+      </g>
+
+      <g data-khw-zone="out-untrusted" class="khw-lit">
+        <line x1="638" y1="146" x2="684" y2="146" stroke="var(--khw-warn-ink)" stroke-width="2" class="khw-flow" marker-end="url(#khw-mk-pri)" />
+        <rect x="688" y="118" width="174" height="58" rx="8" fill="var(--khw-surface)" stroke="var(--khw-warn-ink)" stroke-width="1.6" />
+        <text x="700" y="141" fill="var(--khw-warn-ink)" font-family="DM Sans, sans-serif" font-size="12.5" font-weight="700">Untrusted Inputs</text>
+        <text x="700" y="161" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11">Web, Emails, PRs</text>
+      </g>
+
+      <g data-khw-zone="out-egress" class="khw-lit">
+        <line data-khw-line="egress" x1="638" y1="214" x2="684" y2="214" stroke="var(--primary, #cc785c)" stroke-width="2.2" class="khw-flow" marker-end="url(#khw-mk-pri)" />
+        <g data-khw-block-x visibility="hidden">
+          <circle cx="661" cy="214" r="10" fill="var(--khw-err-ink)" />
+          <line x1="656" y1="209" x2="666" y2="219" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" />
+          <line x1="666" y1="209" x2="656" y2="219" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round" />
+        </g>
+        <rect data-khw-rect="r3" x="688" y="186" width="174" height="58" rx="8" fill="var(--khw-surface)" stroke="var(--khw-border)" stroke-width="1.6" />
+        <text data-khw-lbl="r3" x="700" y="209" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="12.5" font-weight="700">External Egress</text>
+        <text data-khw-sub="r3" x="700" y="229" fill="var(--khw-muted)" font-family="DM Sans, sans-serif" font-size="11">APIs &amp; Subagents</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="khw-caption">
+    <span class="khw-cap-tag" data-khw-tag>WHERE KEST SITS</span>
+    <span class="khw-cap-text" data-khw-caption>Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and writing a signed SQLite audit entry before real I/O executes.</span>
+  </div>
+</div>
+
+<style>
+  .khw-wrap {
+    --khw-surface: var(--bg-elevated, var(--sl-color-bg, #ffffff));
+    --khw-subtle: var(--bg-subtle, var(--sl-color-bg-sidebar, #f5f0e8));
+    --khw-ink: var(--ink, var(--sl-color-white, #141413));
+    --khw-muted: var(--ink-muted, var(--sl-color-gray-2, #57554f));
+    --khw-border: var(--border-strong, var(--sl-color-hairline-shade, #d5cdc2));
+    --khw-pass-ink: light-dark(#1b5e2d, #7cd192);
+    --khw-warn-ink: light-dark(#8a5112, #e8a55a);
+    --khw-err-ink: light-dark(#8c2323, #f28b82);
+
+    background: var(--khw-surface);
+    border: 1px solid var(--khw-border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(20, 20, 19, 0.06);
+    margin-block: 1.5rem;
+  }
+
+  .khw-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.65rem 1rem;
+    background: var(--khw-subtle);
+    border-bottom: 1px solid var(--khw-border);
+  }
+
+  .khw-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .khw-mode-btn,
+  .khw-play-btn {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.28rem 0.62rem;
+    border-radius: 6px;
+    border: 1px solid var(--khw-border);
+    background: var(--khw-surface);
+    color: var(--khw-muted);
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .khw-mode-btn:hover,
+  .khw-play-btn:hover {
+    border-color: var(--primary, var(--sl-color-accent, #cc785c));
+    color: var(--khw-ink);
+  }
+
+  .khw-mode-btn[aria-selected='true'] {
+    background: var(--primary-active, var(--sl-color-accent, #a9583e));
+    color: var(--on-primary, #ffffff);
+    border-color: var(--primary-active, var(--sl-color-accent, #a9583e));
+  }
+
+  .khw-meta {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+  }
+
+  .khw-pill {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--khw-muted);
+    background: var(--khw-surface);
+    border: 1px solid var(--khw-border);
+    border-radius: 999px;
+    padding: 0.16rem 0.55rem;
+  }
+
+  .khw-canvas {
+    padding: 0.85rem 1rem;
+    background-color: var(--khw-surface);
+    background-image: radial-gradient(var(--khw-border) 0.85px, transparent 0.85px);
+    background-size: 18px 18px;
+  }
+
+  .khw-canvas svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  .khw-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.72rem 1rem;
+    background: var(--khw-subtle);
+    border-top: 1px solid var(--khw-border);
+    font-size: 0.87rem;
+    color: var(--khw-ink);
+  }
+
+  .khw-cap-tag {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--primary-active, var(--sl-color-accent, #a9583e));
+    background: var(--khw-surface);
+    border: 1px solid var(--khw-border);
+    border-radius: 4px;
+    padding: 0.12rem 0.45rem;
+    flex-shrink: 0;
+  }
+
+  .khw-lit {
+    opacity: 1;
+    transition: opacity 0.25s ease;
+  }
+
+  .khw-dim {
+    opacity: 0.34;
+    transition: opacity 0.25s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .khw-dim {
+      opacity: 0.58;
+    }
+  }
+
+  .khw-flow {
+    stroke-dasharray: 6 5;
+  }
+
+  @keyframes khw-dash {
+    to {
+      stroke-dashoffset: -22;
+    }
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    .khw-wrap:not([data-paused='true']) .khw-flow.is-flowing-active,
+    .khw-wrap:not([data-paused='true']) .khw-flow {
+      animation: khw-dash 1.8s linear infinite;
+    }
+    .khw-wrap[data-paused='true'] .khw-flow {
+      animation: none;
+    }
+    .khw-wrap:not([data-paused='true']) .khw-flow.is-halted {
+      animation: none;
+    }
+  }
+</style>
+
+<script>
+  type ModeId = 'overview' | 'allow' | 'block';
+
+  const prefersReduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const MODE_ORDER: ModeId[] = ['overview', 'allow', 'block'];
+
+  const MODE_META: Record<ModeId, { pill: string; tag: string; caption: string }> = {
+    overview: {
+      pill: 'IN-PROCESS · NO SIDECAR',
+      tag: 'WHERE KEST SITS',
+      caption:
+        'Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and writing a signed SQLite audit entry before real I/O executes.',
+    },
+    allow: {
+      pill: 'PERMITTED · WAL COMMITTED',
+      tag: 'SAFE TOOL CALL',
+      caption:
+        'Example (read_client_a_memo): Identity verified -> Stage 1B clear -> Cedar allows -> SQLite WAL commits permit + sensitive_data taint pre-execution -> Private Data responds -> Two-phase Response Scan guards multi-tenant endpoints before LLM sees data.',
+    },
+    block: {
+      pill: 'DENIED · LETHAL_TRIFECTA_BLOCK',
+      tag: 'ATTACK BLOCKED',
+      caption:
+        'Prompt-injection halt: Session already touched sensitive_data and untrusted_input. Stage 1B intercepts http_post inside Rust (LETHAL_TRIFECTA_BLOCK) and records the denial—the network socket never opens.',
+    },
+  };
+
+  document.querySelectorAll<HTMLElement>('[data-khw-diagram]').forEach((root) => {
+    const modeBtns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-khw-mode]'));
+    const playBtn = root.querySelector<HTMLButtonElement>('[data-khw-play]');
+    const pillEl = root.querySelector<HTMLElement>('[data-khw-pill]');
+    const tagEl = root.querySelector<HTMLElement>('[data-khw-tag]');
+    const capEl = root.querySelector<HTMLElement>('[data-khw-caption]');
+
+    const zAgent = root.querySelector<SVGGElement>('[data-khw-zone="agent"]');
+    const zGate1 = root.querySelector<SVGGElement>('[data-khw-zone="gate1"]');
+    const zGate2 = root.querySelector<SVGGElement>('[data-khw-zone="gate2"]');
+    const zGate3 = root.querySelector<SVGGElement>('[data-khw-zone="gate3"]');
+    const zAudit = root.querySelector<SVGGElement>('[data-khw-zone="audit"]');
+    const zRet = root.querySelector<SVGGElement>('[data-khw-zone="return"]');
+    const zOutPriv = root.querySelector<SVGGElement>('[data-khw-zone="out-private"]');
+    const zOutUnt = root.querySelector<SVGGElement>('[data-khw-zone="out-untrusted"]');
+    const zOutEgr = root.querySelector<SVGGElement>('[data-khw-zone="out-egress"]');
+
+    const blockX = root.querySelector<SVGGElement>('[data-khw-block-x]');
+    const lineIn = root.querySelector<SVGLineElement>('[data-khw-line="in"]');
+    const lineEgress = root.querySelector<SVGLineElement>('[data-khw-line="egress"]');
+    const rectGate2 = root.querySelector<SVGRectElement>('[data-khw-rect="gate2"]');
+    const lblGate2 = root.querySelector<SVGTextElement>('[data-khw-lbl="gate2"]');
+    const subGate2 = root.querySelector<SVGTextElement>('[data-khw-sub="gate2"]');
+    const subAudit = root.querySelector<SVGTextElement>('[data-khw-sub="audit"]');
+    const rectR3 = root.querySelector<SVGRectElement>('[data-khw-rect="r3"]');
+    const lblR3 = root.querySelector<SVGTextElement>('[data-khw-lbl="r3"]');
+    const subR3 = root.querySelector<SVGTextElement>('[data-khw-sub="r3"]');
+
+    const rawDefault = (root.dataset.defaultMode || 'overview') as ModeId;
+    let activeMode: ModeId = MODE_ORDER.includes(rawDefault) ? rawDefault : 'overview';
+    let paused = prefersReduced;
+    let timerId: number | null = null;
+
+    function setZone(el: SVGGElement | null, lit: boolean) {
+      if (!el) return;
+      el.classList.toggle('khw-lit', lit);
+      el.classList.toggle('khw-dim', !lit);
+    }
+
+    function syncPauseUi() {
+      root.dataset.paused = paused ? 'true' : 'false';
+      if (playBtn) playBtn.textContent = paused ? 'Play' : 'Pause';
+    }
+
+    function applyMode(mode: ModeId) {
+      activeMode = mode;
+      const meta = MODE_META[mode];
+      modeBtns.forEach((b) => {
+        const isSel = b.dataset.khwMode === mode;
+        b.setAttribute('aria-selected', String(isSel));
+        b.tabIndex = isSel ? 0 : -1;
+      });
+      if (pillEl) pillEl.textContent = meta.pill;
+      if (tagEl) tagEl.textContent = meta.tag;
+      if (capEl) capEl.textContent = meta.caption;
+
+      [zAgent, zGate1, zGate2, zGate3, zAudit, zRet, zOutPriv, zOutUnt, zOutEgr].forEach((z) =>
+        setZone(z, true)
+      );
+      blockX?.setAttribute('visibility', 'hidden');
+      lineEgress?.classList.remove('is-halted');
+      lineEgress?.setAttribute('stroke', 'var(--primary, #cc785c)');
+      lineEgress?.setAttribute('marker-end', 'url(#khw-mk-pri)');
+      lineIn?.setAttribute('stroke', 'var(--primary, #cc785c)');
+      lineIn?.setAttribute('marker-end', 'url(#khw-mk-pri)');
+      rectGate2?.setAttribute('stroke', 'var(--khw-border)');
+      lblGate2?.setAttribute('fill', 'var(--khw-warn-ink)');
+      if (subGate2) subGate2.textContent = 'Trifecta · COI';
+      if (subAudit) subAudit.textContent = 'Signed allow/deny entry saved BEFORE execution · kest verify';
+      rectR3?.setAttribute('stroke', 'var(--khw-border)');
+      lblR3?.setAttribute('fill', 'var(--khw-ink)');
+      if (subR3) subR3.textContent = 'APIs & Subagents';
+
+      if (mode === 'allow') {
+        setZone(zOutUnt, false);
+        setZone(zOutEgr, false);
+        lineIn?.setAttribute('stroke', 'var(--khw-pass-ink)');
+        lineIn?.setAttribute('marker-end', 'url(#khw-mk-ok)');
+        rectGate2?.setAttribute('stroke', 'var(--khw-pass-ink)');
+        lblGate2?.setAttribute('fill', 'var(--khw-pass-ink)');
+        if (subGate2) subGate2.textContent = 'Checks passed';
+        if (subAudit) subAudit.textContent = 'Permit written to SQLite WAL before handler opens';
+      } else if (mode === 'block') {
+        setZone(zGate3, false);
+        setZone(zOutPriv, false);
+        setZone(zOutUnt, false);
+        setZone(zRet, false);
+        blockX?.setAttribute('visibility', 'visible');
+        lineEgress?.classList.add('is-halted');
+        lineEgress?.setAttribute('stroke', 'var(--khw-err-ink)');
+        lineEgress?.setAttribute('marker-end', 'url(#khw-mk-err)');
+        lineIn?.setAttribute('stroke', 'var(--khw-err-ink)');
+        lineIn?.setAttribute('marker-end', 'url(#khw-mk-err)');
+        rectGate2?.setAttribute('stroke', 'var(--khw-err-ink)');
+        lblGate2?.setAttribute('fill', 'var(--khw-err-ink)');
+        if (subGate2) subGate2.textContent = 'TRIFECTA HALT!';
+        if (subAudit) subAudit.textContent = 'DENY (LETHAL_TRIFECTA_BLOCK) logged offline in SQLite WAL';
+        rectR3?.setAttribute('stroke', 'var(--khw-err-ink)');
+        lblR3?.setAttribute('fill', 'var(--khw-err-ink)');
+        if (subR3) subR3.textContent = 'Socket never opens';
+      }
+    }
+
+    function stopTimer() {
+      if (timerId !== null) {
+        window.clearInterval(timerId);
+        timerId = null;
+      }
+    }
+
+    function startTimer() {
+      stopTimer();
+      if (!paused) {
+        timerId = window.setInterval(() => {
+          const nextIdx = (MODE_ORDER.indexOf(activeMode) + 1) % MODE_ORDER.length;
+          applyMode(MODE_ORDER[nextIdx]);
+        }, 4200);
+      }
+    }
+
+    modeBtns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => {
+        paused = true;
+        stopTimer();
+        syncPauseUi();
+        applyMode((btn.dataset.khwMode || 'overview') as ModeId);
+      });
+      btn.addEventListener('keydown', (e) => {
+        let next: number | null = null;
+        if (e.key === 'ArrowRight') next = (idx + 1) % modeBtns.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + modeBtns.length) % modeBtns.length;
+        if (next !== null) {
+          e.preventDefault();
+          paused = true;
+          stopTimer();
+          syncPauseUi();
+          applyMode((modeBtns[next].dataset.khwMode || 'overview') as ModeId);
+          modeBtns[next].focus();
+        }
+      });
+    });
+
+    playBtn?.addEventListener('click', () => {
+      paused = !paused;
+      syncPauseUi();
+      if (paused) stopTimer();
+      else startTimer();
+    });
+
+    syncPauseUi();
+    applyMode(activeMode);
+    startTimer();
+  });
+</script>

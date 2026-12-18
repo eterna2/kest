@@ -1,0 +1,119 @@
+{
+  "schema_version": "2.0",
+  "bundle_epoch": 1,
+  "revocation_epoch": 1,
+  "exp": 2000000000,
+  "coi_groups": {},
+  "quarantine_schemas": {},
+  "tool_registry": {
+    "pagerduty_internal": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_logs": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "write_incident_note": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_external_pr": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "grant_iam_role": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "privileged_mutation",
+      "zone_mode": { "kind": "none" }
+    },
+    "rotate_prod_secret": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "privileged_mutation",
+      "zone_mode": { "kind": "none" }
+    },
+    "restart_service": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "privileged_mutation",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_runbook": {
+      "sensitivity": "internal",
+      "adds_taints": [],
+      "egress_class": "explicit_egress",
+      "mutation_class": "none",
+      "allow_private_egress": false,
+      "max_response_bytes": 4096,
+      "zone_mode": { "kind": "none" }
+    },
+    "http_get": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "implicit_egress",
+      "mutation_class": "none",
+      "allow_private_egress": false,
+      "max_response_bytes": 4096,
+      "zone_mode": { "kind": "none" }
+    }
+  },
+  "agents": {
+    "secops-triage": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "pagerduty_internal",
+        "read_logs",
+        "write_incident_note",
+        "read_external_pr",
+        "grant_iam_role",
+        "rotate_prod_secret",
+        "restart_service",
+        "read_runbook",
+        "http_get"
+      ],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none", "implicit_egress", "explicit_egress"],
+      "allowed_mutation_classes": ["none", "privileged_mutation"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 1
+    },
+    "secops-deployer": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "read_logs",
+        "write_incident_note",
+        "restart_service"
+      ],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none", "privileged_mutation"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    }
+  }
+}

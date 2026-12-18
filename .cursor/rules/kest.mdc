@@ -1,0 +1,13 @@
+---
+description: Kest v2 monorepo rules, proto/moon toolchain discipline, and Zero Trust security invariants.
+globs: "**/*"
+alwaysApply: true
+---
+
+Follow all workspace rules in `AGENTS.md`, `.agents/rules/security.md`, and `.agents/rules/architecture.md`.
+
+- Run builds, tests, and checks via `proto` and `moon` (`proto run moon -- run <project>:<task>`).
+- Never modify files under `archived/`.
+- Keep `crates/kest-kernel` pure-data sans-IO (no FFI callbacks) and fail closed on all security boundaries.
+- Refer to `docs/designs/kest-v2-architecture.md`, `docs/designs/kest-v2-user-journeys.md`, and `concepts_brief.md` for Kest v2 design contracts.
+- Breaking or public changes MUST update `examples/`, `website/src/content/`, and `README.md`, and pass `proto run moon -- run kest-monorepo:verify-release-docs-and-examples` before release.

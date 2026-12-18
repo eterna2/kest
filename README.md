@@ -1,219 +1,221 @@
-# Kest: Zero Trust Execution Lineage & AI Agent Security
+# Kest
 
-[![PyPI version](https://img.shields.io/pypi/v/kest.svg)](https://pypi.org/project/kest/)
-[![Documentation](https://img.shields.io/badge/docs-stable-brightgreen)](https://eterna2.github.io/kest/)
-[![CI](https://github.com/eterna2/kest/actions/workflows/ci.yml/badge.svg)](https://github.com/eterna2/kest/actions/workflows/ci.yml)
-[![Coveralls](https://coveralls.io/repos/github/eterna2/kest/badge.svg?branch=main)](https://coveralls.io/github/eterna2/kest?branch=main)
-![PyPI - Downloads](https://img.shields.io/pypi/dm/kest)
-[![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/eterna2/kest/badge)](https://scorecard.dev/viewer/?uri=github.com/eterna2/kest)
-[![OpenSSF Best Practices](https://www.bestpractices.dev/projects/12453/badge)](https://www.bestpractices.dev/projects/12453)
-[![License: PolyForm Shield 1.0.0](https://img.shields.io/badge/License-PolyForm%20Shield%201.0.0-blue.svg)](https://polyformproject.org/licenses/shield/1.0.0/)
+**Pure-Rust Runtime Security & Cryptographic Lineage for AI Agents**
 
-> 📖 **[Full documentation → eterna2.github.io/kest](https://eterna2.github.io/kest/)**  
-> 📐 **[Kest v0.3.0 Specification → spec/SPEC-v0.3.0.md](./spec/SPEC-v0.3.0.md)**
+Kest (`v2.0.0`) is an embedded, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. It combines **Stage 1A cryptographic/protocol verification**, **Stage 1B non-bypassable architectural invariants** (Session Lock, Manifest Ceilings, Chinese Wall, Confused Deputy, Lethal Trifecta, subagent quarantine), **Stage 2 Cedar 4.15 policy evaluation**, **cryptographically signed Agent Manifests** (`EdDSA` / `ES256`), and **hash-chained Merkle DAG execution ledgers** backed by SQLite WAL.
 
-**Kest** is a unified Zero Trust execution lineage framework designed for secure Python agentic workflows, multi-agent collaborations, and distributed data pipelines.
-
-Every interaction decorated with `@kest_verified` produces a cryptographically signed audit entry chained into a tamper-evident **Merkle DAG Passport**. Passports propagate automatically across distributed hops, ensuring verifiable, non-repudiable lineage across autonomous AI subagents, cloud infrastructure, and classical microservices.
+> Legacy `v0.3.x` code, docs, and assets remain preserved read-only under [`archived/v0.3/`](archived/v0.3/).
 
 ---
 
-## 🚀 Features at a Glance
+## Architecture
 
-### 🛡️ Kest Core (`libs/kest-core/python`)
-> **📘 Deep Dive**: For comprehensive setup options, distributed OpenTelemetry Baggage propagation, and architectural internals, please see the [Kest Core README](libs/kest-core/python/README.md).
-
-- **Merkle DAG Lineage**: Lineage chains with RFC 8785 strict canonicalization and Ed25519 signing mapped into OpenTelemetry baggage.
-- **CARTA Trust Scores**: Weakest-link integer trust propagation (0–100) combining structural and identity-based origin validation.
-- **Taint Boundaries**: Dynamic runtime tracking of accumulating risk profiles and constraints (e.g., `added_taints`, `removed_taints`).
-- **Pluggable Identity**: OIDC, SPIRE/SPIFFE workload identity, AWS STS/Bedrock contexts, localized Ephemeral Ed25519, and human-in-the-loop Device Flow via `OAuthCliProvider` (with secure platform `keyring`).
-- **Multi-Language Policy**: In-process runtime parity via `RegoLocalEngine` & `CedarLocalEngine`, alongside proactive AST syntax validations.
-
----
-
-## Installation
-
-Install via `uv` or `pip`. `kest` acts as the base framework and is explicitly extensible through optional dependencies (extras).
-
-```bash
-uv add kest
+```text
+  Signed manifest.jws + policy.jws (EdDSA / ES256) + trust_bundle.json
+                                     │
+                                     ▼
+                         ┌───────────────────────┐
+                         │      KestRuntime      │  (packages/kest-runtime)
+                         │  Coalesced SQLite WAL │  FastAPI / HTTPX /
+                         │  Lineage & Permits    │  LangGraph / MCP v2
+                         └───────────┬───────────┘
+                                     │  PyO3 abi3-py311 FFI (zero-I/O, sub-ms)
+                                     ▼
+                         ┌───────────────────────────┐
+                         │        kest-kernel        │  (crates/kest-kernel)
+                         │ Stage 1A: Crypto/Protocol │
+                         │ Stage 1B: Hard Invariants │
+                         │ Stage 2: Org Cedar 4.15   │
+                         │ RFC 8785 + Merkle DAG     │
+                         └───────────────────────────┘
+                                     │
+                                     ▼
+                   Tamper-Evident SQLite WAL Ledger (`kest.db`)
+                     └── kest verify / kest explain / kest audit
 ```
 
-### Available Extras
-- `rego`: Installs `regopy` for validating capabilities utilizing the `RegoLocalEngine`.
-- `cedar`: Installs `cedarpy` to natively compile and evaluate policies via the `CedarLocalEngine`.
-- `aws`: Installs `boto3` to evaluate external constraints via AWS Verified Permissions (`AVPPolicyEngine`).
-- `spiffe`: Installs standard bindings for native Workload Identity via the `SPIREProvider`.
+### Core Guarantees
 
-Example utilizing multiple extras:
-```bash
-uv add "kest[cedar,rego]"
-```
-
----
-
-## 🛠️ How Kest Works
-
-### 1. Identify the Workload
-The toolkit provides immediate integration paths to classical and AI-based environments, allowing seamless transitions from local development to cloud-native production.
-
-```python
-from kest.core import (
-    SPIREProvider,           # SPIRE SVID via Unix socket (Kubernetes/Docker)
-    OAuthCliProvider,        # Authorization Code + PKCE (CLI/human auth)
-    AWSWorkloadIdentity,     # AWS STS GetCallerIdentity extraction
-    BedrockAgentIdentity,    # AWS Bedrock Agent runtime context
-    LocalEd25519Provider,    # Ephemeral keypair for dev/test
-)
-
-# Seamless SPIFFE Workload Validation
-identity = SPIREProvider(socket_path="/var/run/spire/agent/public/api.sock")
-
-# Or auto-detect based on environmental factors (SPIRE → AWS STS → Local Generate)
-from kest.core import get_default_identity
-auto_identity = get_default_identity()
-```
-
-### 2. Configure the Policy Engine
-Engines are decoupled to provide ideal deployment architectures depending on your security posture, whether that is high performance in-process validation or centralized remote network validation.
-
-```python
-from kest.core import (
-    RegoLocalEngine,      # High-speed in-process Rust Rego evaluation
-    CedarLocalEngine,     # High-speed in-process Rust Cedar evaluation
-    OPAPolicyEngine,      # Remote Open Policy Agent server
-    AVPPolicyEngine,      # AWS Verified Permissions standard inference
-)
-
-# Initialize local or remote engine
-engine = RegoLocalEngine(policies={"kest/allow": "package kest.allow\ndefault allow = true"})
-
-# Apply global configuration
-from kest.core import configure
-configure(identity=identity, engine=engine)
-```
-
-> **Note**: Catch syntax problems before they are evaluated directly inside LLM multi-agent prompts using bundled AST validators like `CedarValidator` and `RegoValidator`.
-
-### 3. Secure the Operation
-Wrap operations with `@kest_verified` to automatically execute policy constraints, track context mutations, and digitally sign the subsequent lineage into the OpenTelemetry baggage.
-
-```python
-from kest.core import kest_verified
-
-@kest_verified(policy="financial_read_access", added_taints=["contains_phi"])
-def execute_sensitive_operation(payload: dict) -> dict:
-    """
-    Kest transparently evaluates incoming baggage against the active policy engine, 
-    and digitally signs the successful execution into the Merkle DAG lineage chain.
-    """
-    return {"status": "success", "processed_by": "kest-worker"}
-```
-
-When evaluating a policy, Kest structures the deterministic execution lineage into a dictionary mapped specifically for your requested execution language (e.g., Rego or Cedar). The passed evaluation context looks like this:
-
-```json
-{
-  "subject": {
-    "workload": "spiffe://example.org/worker-node",
-    "user": "alice",
-    "agent": null,
-    "task": "billing_admin",
-    "trust_score": 80,
-    "taints": ["contains_phi"]
-  },
-  "object": {
-    "id": "resource_123",
-    "attributes": {}
-  },
-  "environment": {
-    "is_root": false,
-    "source_type": "internal",
-    "parent_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-    "policy_names": ["financial_read_access"],
-    "policy_tier": "function",
-    "active_deviations": []
-  },
-  "identity": "spiffe://example.org/worker-node",
-  "trust_score": 80
-}
-```
-
-### 4. The Cryptographic OTel Passport
-Every interaction decorated with `@kest_verified` injects a non-repudiable audit entry natively into the OpenTelemetry baggage trace. The Passport is tracked as a JSON array of JWS compact strings (`header.payload.signature`). Before being signed with Ed25519, the canonicalized payload of each entry is formatted according to RFC 8785:
-
-```json
-{
-  "schema_version": "0.3.0",
-  "runtime": { "name": "kest-python", "version": "0.3.0" },
-  "entry_id": "018f2d5e-85a2-73b9-a461-8f55b9e0f3b2",
-  "operation": "execute_sensitive_operation",
-  "classification": "system",
-  "trust_score": 80,
-  "parent_ids": ["e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"],
-  "added_taints": ["contains_phi"],
-  "removed_taints": [],
-  "taints": ["contains_phi"],
-  "labels": {
-    "principal": "spiffe://example.org/worker-node",
-    "trace_id": "5b8aa5a2d2c88dced14032d84784be62"
-  },
-  "policy_context": {
-    "enterprise_policies": [],
-    "platform_policies": ["check_trust_score"],
-    "function_policies": ["financial_read_access"],
-    "deviations": []
-  },
-  "timestamp_ms": 1714574972124
-}
-```
+1. **Signed Agent Manifests & Proof-of-Possession (`EdDSA` / `ES256`)** — Every agent ID, tool classification, egress/mutation ceiling, COI group, quarantine schema, and subagent depth limit is declared in a signed manifest (`manifest.jws`) verified against a pinned `TrustBundle` (`trust_bundle.json`) with epoch rollback protection (`BUNDLE_ROLLBACK_DETECTED`) and revocation epochs.
+2. **Three-Stage Fail-Closed Kernel (`crates/kest-kernel`)**:
+   - **Stage 1A (Protocol & Crypto Gate)** — Verifies JCS canonical payloads, `EdDSA`/`ES256` signatures, `±60s` clock skew, expiry, epoch/token anti-rollback, single-use approvals, and closed `QuarantineSchema` subsets.
+   - **Stage 1B (Hard Non-Bypassable Invariants)** — Kernel-enforced invariants evaluated on every call in fixed precedence **before** Cedar (even human approval JWS tokens cannot override Stage 1B via `APPROVAL_CANNOT_OVERRIDE_INVARIANT`):
+     - **Lethal Trifecta Guard (`LETHAL_TRIFECTA_BLOCK`)** — Blocks any session mixing untrusted external input, sensitive data, and external egress.
+     - **Confused Deputy Guard (`CONFUSED_DEPUTY_BLOCK`)** — Prevents untrusted session provenance from triggering privileged mutations (`mutation_class == "privileged_mutation"`).
+     - **Chinese Wall (`CHINESE_WALL_CONFLICT`)** — Locks mutually exclusive tenant/client zones (`coi_groups`) across the entire session lineage and post-response payloads (`POST_RESPONSE_ZONE_VIOLATION`).
+     - **Subagent Quarantine & Attenuation (`UPWARD_TAINT_REJECTED`, `UNSAFE_QUARANTINE_SCHEMA`, `MANIFEST_CEILING_EXCEEDED`)** — Enforces strictly narrowed child bounds and schema-validated quarantined returns (`result_return`).
+   - **Stage 2 (Org Cedar 4.15)** — Declarative org `permit`/`forbid` rules over principals (`Kest::Agent::"..."`), actions (`ToolCall`, `HandoffOut`), resources (`Kest::Tool::"..."`, `Kest::Agent::"..."`), and live session lineage context.
+3. **Pure-Rust, Zero-I/O Kernel** — Pure data transformation and crypto verification exposed via PyO3 `abi3-py311` (`crates/kest-py`), guaranteeing sub-millisecond evaluation SLOs with zero network or filesystem syscalls inside `kest-kernel`.
+4. **Tamper-Evident SQLite WAL Merkle DAG Ledger** — Every decision and subagent handoff is canonicalized with RFC 8785 JCS (`canonicalize_jcs`), JWS-signed, and hash-chained for offline single-ledger and peer-witness verification (`kest verify`).
 
 ---
 
 ## Monorepo Layout
 
-```text
-kest/
-├── libs/                           
-│   ├── kest-core/                  # Core Python Framework (`kest.core`)
-
-├── showcase/                       
-│   ├── kest-lab/                   # Complete Docker Compose integration stack (OPA, Keycloak, SPIRE)
-├── website/                        # Next.js Official Documentation Site
-```
+| Path | Role |
+| :--- | :--- |
+| [`crates/kest-kernel/`](crates/kest-kernel/) | Pure-data Rust kernel: Cedar 4.15 evaluator, Stage 1B invariants, Ed25519/ES256 crypto, RFC 8785 canonicalizer, Merkle DAG verifier (`>= 90%` coverage). |
+| [`crates/kest-py/`](crates/kest-py/) | PyO3 `abi3-py311` native Python bindings (`kest-kernel` wheel) with GIL release. |
+| [`packages/kest/`](packages/kest/) | Top-level PyPI meta-package (`pip install kest` / `kest[cli]`, re-exporting `kest_runtime`). |
+| [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `ExecutionPermit`, `KestDeniedError`), and adapters for `FastAPI`, `HTTPX`, `LangGraph`, `MCP v2`. |
+| [`packages/kest-devtools/`](packages/kest-devtools/) | `kest` developer CLI, offline verifier/explainer, static & runtime app auditors, and 3 bundled customer skills. |
+| [`examples/`](examples/) | 7 runnable offline scenarios: 5 focused `main.py` demos (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`) and 2 E2E suites ([`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
+| [`tests/bdd/`](tests/bdd/) | 30 Outside-In BDD scenarios covering `UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, and Milestone-2 skills (`UJ-M2`). |
+| [`website/`](website/) | Astro + Starlight documentation portal, API reference, and Engineering Blog targeting [`https://kest.sh`](https://kest.sh). |
+| [`archived/v0.3/`](archived/v0.3/) | Read-only archive of legacy Kest `v0.3.x`. |
 
 ---
 
-## Running the Showcase Integration Lab
+## Packages & When to Use Them
 
-For real-world architectural validation—including interactions across SPIFFE domains and independent policy execution engines—we utilize our integrated Docker Lab environment. The `kest-lab` spins up a complete zero-trust testing stack featuring a SPIRE server for workload identity attestation, an Open Policy Agent (OPA) sidecar, Keycloak for OIDC JWT generation, and a Jaeger instance for OpenTelemetry collection. This sandbox natively replicates and validates multi-hop asynchronous trace leakage and production proxy configurations.
+Kest publishes **4 separate Python distributions** so production services stay lightweight (`crates/kest-kernel` and `packages/kest-runtime` never pull CLI or testing libraries) while developer machines and CI pipelines get full offline auditing tooling:
 
-For detailed instructions on interacting with the instances and extending the sandbox, please see the [Kest Lab README](showcase/kest-lab/README.md).
+| Package | Install Command | Contents & Entry Point | When to Use It |
+| :--- | :--- | :--- | :--- |
+| **`kest`** *(recommended)* | `pip install kest` / `uv add kest` | Meta-package pulling `kest-runtime` (`kest-kernel` included) with zero CLI/dev deps; re-exports `from kest import KestRuntime` | **Default entry point for Python apps.** Use bare `kest` in production containers, or opt into extras below. |
+| **`kest-runtime`** | `pip install kest-runtime` | Production backend SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`, `kest_runtime.adapters.*`) with zero CLI/dev deps | **Strict minimal production services** that want explicit runtime package naming without meta-package indirection. |
+| **`kest-devtools`** | `pip install kest-devtools` *(or `pip install "kest[cli]"`) * | Developer CLI (`kest verify`, `explain`, `manifest`, `policy check`, `audit static`, `audit runtime`, `dev-keygen`, `skills install`) + 3 bundled customer skills | **Developer workstations, security/oncall triage, and CI pipelines.** Keep out of production runtime images. |
+| **`kest-kernel`** | `pip install kest-kernel` *(pulled automatically)* | Compiled pure-data Rust/PyO3 `abi3-py311` wheel (`CompiledBundle`, `DenialCode`, JCS/Ed25519/ES256, Cedar 4.15, Merkle verifier) with zero I/O | **Custom low-level runtimes only** — pulled automatically by `kest` and `kest-runtime`. |
+
+**Optional Extras on `kest`:**
+- `pip install "kest[fastapi]"`, `"kest[mcp]"`, `"kest[langgraph]"` — framework boundary adapters (pull `kest-runtime[fastapi|mcp|langgraph]`).
+- `pip install "kest[cli]"` (alias `"kest[devtools]"`) — adds `kest-devtools` CLI and bundled agent skills.
+- `pip install "kest[all]"` — full stack (runtime + all framework adapters + CLI).
+
+> Framework adapters always import from `kest_runtime.adapters.*` (e.g., `from kest_runtime.adapters.fastapi import KestMiddleware`); top-level runtime types re-export from both `kest` and `kest_runtime`.
+
+---
+
+## Quickstart (15 Minutes Locally)
+
+Kest pins its entire toolchain (`rust`, `python`, `uv`, `node`, `bun`, `moon`) via [proto](https://moonrepo.dev/proto) in `.prototools`.
+
+### 1. Install Kest (PyPI) or Monorepo Toolchain
 
 ```bash
-# Provision the Docker environments (Keycloak, Jaeger, OPA, SPIRE, & hop microservices) 
-moon run kest-lab:up
+# End-user installation via PyPI
+uv add "kest[cli]"
+# Or lean runtime-only: pip install kest
+```
 
-# Run live integration scripts safely verifying lineage injection flows
-moon run kest-core-python:test-live
+Or run from the pinned monorepo toolchain:
 
-# Tear down the lab
-moon run kest-lab:down
+```bash
+proto install --yes
+proto run moon -- ci
+```
+
+Run the 30 Outside-In BDD scenarios directly:
+
+```bash
+proto run uv -- run pytest tests/bdd -v
+```
+
+### 2. Protect a Python Tool with `KestRuntime`
+
+```python
+from pathlib import Path
+from kest import (
+    CoalescedCommitCoordinator,
+    KestDeniedError,
+    KestRuntime,
+    SignerConfig,
+    SqliteCoalescedStore,
+)
+
+store = SqliteCoalescedStore(Path("kest.db"), synchronous="FULL")
+await store.initialize()
+
+runtime = KestRuntime.from_bundle(
+    Path(".kest-dev/trust_bundle.json").read_text(encoding="utf-8"),
+    Path(".kest-dev/manifest.jws").read_text(encoding="utf-8"),
+    Path(".kest-dev/policy.jws").read_text(encoding="utf-8"),
+    agent_id="secops-triage",
+    workload_signer=SignerConfig(
+        kid="workload-dev-1",
+        alg="EdDSA",
+        private_pkcs8_pem=Path(".kest-dev/workload_priv.pem").read_text(encoding="utf-8"),
+    ),
+    ledger_signer=SignerConfig(
+        kid="ledger-dev-1",
+        alg="EdDSA",
+        private_pkcs8_pem=Path(".kest-dev/ledger_verifier_priv.pem").read_text(encoding="utf-8"),
+        issuer_id="kest-dev-local",
+    ),
+    coordinator=CoalescedCommitCoordinator(store),
+)
+
+session = runtime.new_session("sess-001")
+async with runtime.guard(session, "read_logs", {"service": "billing-api"}) as permit:
+    # Tool runs only while an active ExecutionPermit is issued and bound
+    result = b'{"status":"ok"}'
+    await permit.inspect_response(result)
+```
+
+### 3. Framework Adapters (`packages/kest-runtime`)
+
+- **FastAPI / ASGI** (`kest_runtime.adapters.fastapi`): `KestMiddleware`, `get_current_session`
+- **HTTPX** (`kest_runtime.adapters.httpx_transport`): `KestAsyncTransport`, `create_kest_async_client` (pinned DNS resolution + private/metadata IP SSRF & 302 redirect blocking)
+- **LangGraph** (`kest_runtime.adapters.langgraph`): `KestToolNode`, `LineageState`, `Lineage.merge`
+- **MCP v2** (`kest_runtime.adapters.mcp_v2`): `wrap_fastmcp_server`, `KestMcpClient`, `verify_mcp_http_request`
+
+### 4. Developer CLI & Self-Dogfooding Audits (`kest-devtools`)
+
+```bash
+# Generate local EdDSA dev keys, TrustBundle, and sign unsigned manifest/policy templates
+proto run uv -- run kest dev-keygen --out .kest-dev --bundle-id dev-local --sign-dir packages/kest-devtools/src/kest_devtools/templates/devsecops
+
+# Verify a signed AgentManifest (and optional Cedar policy JWS) offline
+proto run uv -- run kest manifest verify --manifest .kest-dev/manifest.jws --policy .kest-dev/policy.jws --trust-bundle .kest-dev/trust_bundle.json --json
+
+# Compare base vs candidate policy/manifest bundles against golden security fixtures
+proto run uv -- run kest policy check --base ./base --candidate ./candidate --fixtures ./fixtures.json --trust-bundle .kest-dev/trust_bundle.json --json
+
+# Verify ledger JWS signatures, per-session Merkle DAGs, and optional peer witness ledgers offline
+proto run uv -- run kest verify --ledger kest.db --trust-bundle .kest-dev/trust_bundle.json --json
+
+# Explain allow/deny decisions and causal lineage for a session
+proto run uv -- run kest explain --ledger kest.db --session-id sess-001 --trust-bundle .kest-dev/trust_bundle.json --json
+
+# Audit an application statically (unwrapped tools / banned raw egress) and dynamically with pytest tripwire
+proto run uv -- run kest audit static --target examples/devsecops-agent --manifest .kest-dev/manifest.jws --policy .kest-dev/policy.jws --trust-bundle .kest-dev/trust_bundle.json --json
+proto run uv -- run kest audit runtime tests/bdd/test_uj_dev_m1.py -v
+```
+
+### 5. Run the Examples
+
+Browse all 7 runnable offline examples in [`examples/README.md`](examples/README.md) (rendered live at <https://kest.sh/examples/overview/>):
+
+```bash
+# Focused single-topic examples
+proto run uv -- run python examples/minimal-quickstart/main.py
+proto run uv -- run python examples/fastapi-service/main.py
+proto run uv -- run python examples/langgraph-fanout/main.py
+proto run uv -- run python examples/mcp-server/main.py
+proto run uv -- run python examples/shadow-to-enforce-rollout/main.py
+
+# Full-stack enterprise E2E suites
+proto run uv -- run python examples/research-agent/run_e2e.py
+proto run uv -- run python examples/devsecops-agent/run_e2e.py
 ```
 
 ---
 
-## Documentation
+## Bundled Agent Skills (`packages/kest-devtools/skills/`)
 
-Full reference documentation is available on the project website:
+`kest-devtools` bundles three portable customer skills inside the wheel (`kest_devtools/_bundled_skills`), installable with `kest skills install --harness <antigravity|claude|cursor|codex> --dest <DIR>`:
 
-- [🚀 **Stable Documentation**](https://eterna2.github.io/kest/stable/)
-- [📦 **v0.3.0 Reference**](https://eterna2.github.io/kest/v0.3.0/)
-
-See the [Root Changelog](CHANGELOG.md) to navigate version histories across all monorepo modules.
+- **`kest-ledger-analyze`** — Inspect `kest.db` ledgers, run `kest verify`, reconstruct session causal summaries (`kest explain`), and trace cross-hop violations.
+- **`kest-policy-draft`** — Author least-privilege Cedar 4.15 policies and manifest zones/quarantine schemas, and test regressions with `kest policy check`.
+- **`kest-app-integrate`** — Wire FastAPI, HTTPX, LangGraph, or MCP v2 applications with `KestRuntime`, and verify zero bypasses via `kest audit static` & `kest audit runtime`.
 
 ---
 
-## Contributing
+## Documentation & Community
 
-Please read the [AGENTS.md](AGENTS.md) for the mandatory toolchain, testing, and architectural rules that govern this repository. All contributions must pass `moon run kest-core-python:test` (unit) and `moon run kest-core-python:test-live` (live integration) before merging.
+- Portal & API Reference: <https://kest.sh> (source in [`website/`](website/))
+- Architecture Specification: [`docs/designs/kest-v2-architecture.md`](docs/designs/kest-v2-architecture.md)
+- Enterprise User Journeys: [`docs/designs/kest-v2-user-journeys.md`](docs/designs/kest-v2-user-journeys.md)
+- Contributing Guide: [`CONTRIBUTING.md`](CONTRIBUTING.md)
+- Security Policy: [`SECURITY.md`](SECURITY.md)
+- Release History: [`CHANGELOG.md`](CHANGELOG.md)

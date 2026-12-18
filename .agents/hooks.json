@@ -1,0 +1,39 @@
+{
+  "kest-immutable-and-secret-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "write_file|edit_file|run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pre-tool-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "kest-config-json-lint": {
+    "PostToolUse": [
+      {
+        "matcher": "write_file|edit_file",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/post-tool-config-lint.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  },
+  "kest-stop-config-gate": {
+    "Stop": [
+      {
+        "type": "command",
+        "command": "node ./scripts/stop-verify-gate.mjs",
+        "timeout": 5
+      }
+    ]
+  }
+}

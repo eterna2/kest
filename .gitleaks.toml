@@ -1,0 +1,13 @@
+title = "Kest v2 Gitleaks Configuration"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Ignore read-only v0.3 archive, lockfiles, and ephemeral runtime test artifacts"
+paths = [
+  '''^archived/''',
+  '''^uv\.lock$''',
+  '''^Cargo\.lock$''',
+  '''^website/bun\.lock$''',
+]

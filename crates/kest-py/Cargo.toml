@@ -1,0 +1,15 @@
+[package]
+name = "kest-py"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lib]
+name = "_kest_kernel"
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+kest-kernel = { path = "../kest-kernel" }
+pyo3.workspace = true
+serde_json.workspace = true

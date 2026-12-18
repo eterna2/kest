@@ -1,0 +1,178 @@
+{
+  "schema_version": "2.0",
+  "bundle_epoch": 1,
+  "revocation_epoch": 1,
+  "exp": 2000000000,
+  "coi_groups": {
+    "clients": ["Client_A", "Client_B", "Client_C"]
+  },
+  "quarantine_schemas": {
+    "filing_summary_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sentiment", "fiscal_year", "ticker"],
+      "properties": {
+        "sentiment": {
+          "type": "string",
+          "enum": ["NEGATIVE", "NEUTRAL", "POSITIVE"]
+        },
+        "fiscal_year": {
+          "type": "integer",
+          "minimum": 2000,
+          "maximum": 2100
+        },
+        "ticker": {
+          "type": "string",
+          "pattern": "^[A-Z]{1,10}$"
+        }
+      }
+    }
+  },
+  "tool_registry": {
+    "read_public_feed": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_email": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_external_filing": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_client_a_memo": {
+      "sensitivity": "sensitive",
+      "adds_taints": ["sensitive_data"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "static", "zone": "Client_A" }
+    },
+    "read_client_b_memo": {
+      "sensitivity": "sensitive",
+      "adds_taints": ["sensitive_data"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "static", "zone": "Client_B" }
+    },
+    "write_internal_draft": {
+      "sensitivity": "sensitive",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "static", "zone": "Client_A" }
+    },
+    "crm_search": {
+      "sensitivity": "sensitive",
+      "adds_taints": ["sensitive_data"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "max_response_bytes": 8192,
+      "zone_mode": {
+        "kind": "two_phase",
+        "request_arg_pointer": "/account_id",
+        "require_precall_scope": false,
+        "pointer": "/records/*/account_id",
+        "zone_map": {
+          "client_a_001": "Client_A",
+          "client_b_001": "Client_B"
+        },
+        "max_response_bytes": 8192
+      }
+    },
+    "send_email": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "explicit_egress",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "http_get": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "implicit_egress",
+      "mutation_class": "none",
+      "allow_private_egress": false,
+      "max_response_bytes": 4096,
+      "zone_mode": { "kind": "none" }
+    },
+    "render_markdown": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "implicit_egress",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    }
+  },
+  "agents": {
+    "research-lead": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "read_public_feed",
+        "read_email",
+        "read_external_filing",
+        "read_client_a_memo",
+        "read_client_b_memo",
+        "write_internal_draft",
+        "crm_search",
+        "send_email",
+        "http_get",
+        "render_markdown"
+      ],
+      "allowed_zones": ["Client_A", "Client_B"],
+      "allowed_egress_classes": ["none", "implicit_egress", "explicit_egress"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": ["filing_summary_v1"],
+      "require_quarantined_return": true,
+      "allow_ephemeral_children": false,
+      "max_depth": 1,
+      "max_quarantined_returns_per_session": 8,
+      "max_quarantined_return_bytes": 4096
+    },
+    "research-writer": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "read_email",
+        "read_client_a_memo",
+        "send_email",
+        "write_internal_draft"
+      ],
+      "allowed_zones": ["Client_A", "Client_B"],
+      "allowed_egress_classes": ["none", "explicit_egress"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": ["filing_summary_v1"],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    },
+    "filing-reader": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "read_external_filing",
+        "crm_search"
+      ],
+      "allowed_zones": ["Client_A", "Client_B"],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": ["filing_summary_v1"],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    }
+  }
+}

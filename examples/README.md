@@ -1,0 +1,13 @@
+# Kest v2 Examples
+
+Every directory under `examples/` is a self-contained, offline-runnable Python demonstration wired into Moon CI (`lint`, `format`, `typecheck`, and `test`).
+
+| Example | Scenarios Demonstrated | Key APIs & Adapters | Run Command |
+| :--- | :--- | :--- | :--- |
+| [`minimal-quickstart/`](minimal-quickstart/main.py) | Dev keygen, guarded allow, fail-closed `TOOL_UNCLASSIFIED`, offline Merkle ledger check | `KestRuntime.from_bundle`, `runtime.guard`, `SqliteCoalescedStore`, `verify_ledger_files` | `proto run uv -- run python examples/minimal-quickstart/main.py` |
+| [`fastapi-service/`](fastapi-service/main.py) | FastAPI route protection, cross-service `Kest-Lineage` + `Kest-PoP` verification, opaque `403` error JSON | `KestMiddleware`, `get_current_session`, `compute_http_request_sha256`, `handoff_out` | `proto run uv -- run python examples/fastapi-service/main.py` |
+| [`langgraph-fanout/`](langgraph-fanout/main.py) | Parallel LangGraph tool execution (`copy_context`), `Send()` state merge & conflicting COI fail-closed lock | `KestToolNode`, `LineageState`, `Lineage.merge` | `proto run uv -- run python examples/langgraph-fanout/main.py` |
+| [`mcp-server/`](mcp-server/main.py) | MCP server tool wrapping, fail-closed unbound calls, `KestMcpClient` PoP headers, header/body smuggling block | `wrap_fastmcp_server`, `KestMcpClient`, `verify_mcp_http_request` | `proto run uv -- run python examples/mcp-server/main.py` |
+| [`shadow-to-enforce-rollout/`](shadow-to-enforce-rollout/main.py) | Signed shadow mode (`ShadowAllow`), expiry (`SHADOW_WINDOW_EXPIRED`), zero-downtime `reload_bundle`, rollback block, key revocation | `KestRuntime.reload_bundle`, `BundleRing`, `SHADOW_WINDOW_EXPIRED`, `BUNDLE_ROLLBACK_DETECTED` | `proto run uv -- run python examples/shadow-to-enforce-rollout/main.py` |
+| [`research-agent/`](research-agent/run_e2e.py) | Real `deepagents.create_deep_agent` + `CompiledSubAgent` M&A research agent (`UJ-RES-09`): Chinese Wall, two-phase CRM check, Lethal Trifecta, quarantined subagent return, and `KestMiddleware` writer handoff | `create_deep_agent`, `CompiledSubAgent`, `KestRuntime`, `KestAsyncTransport`, `wrap_fastmcp_server`, `KestMiddleware`, `result_return`, `kest explain` | `proto run uv -- run python examples/research-agent/run_e2e.py` |
+| [`devsecops-agent/`](devsecops-agent/run_e2e.py) | Real LangGraph `StateGraph` + wrapped `MCPServer` DevSecOps agent (`UJ-OPS-08`) with PagerDuty/GitHub/Cloud/ApprovalPortal/IMDS emulators and `KestMiddleware` deployer audit | `StateGraph`, `Lineage.merge`, `MCPServer`, `KestRuntime`, `KestAsyncTransport`, `KestMiddleware`, `kest verify` | `proto run uv -- run python examples/devsecops-agent/run_e2e.py` |

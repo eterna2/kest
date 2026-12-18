@@ -1,0 +1,58 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "kest-runtime"
+version = "2.0.0"
+description = "Kest v2 Python backend SDK, SQLite WAL state/ledger store, and framework boundary adapters"
+readme = "README.md"
+requires-python = ">=3.11,<3.16"
+authors = [{ name = "eterna2", email = "ceilingcat@kest.sh" }]
+license = { text = "Apache-2.0" }
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: Apache Software License",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Programming Language :: Python :: 3.15",
+  "Topic :: Security",
+]
+dependencies = [
+  "kest-kernel>=2.0.0,<3.0.0",
+  "httpx>=0.28",
+  "pydantic>=2.14",
+  "opentelemetry-api>=1.32",
+]
+
+[project.optional-dependencies]
+fastapi = ["fastapi>=0.115"]
+mcp = ["mcp>=2.0"]
+langgraph = ["langgraph>=0.4"]
+all = [
+  "fastapi>=0.115",
+  "mcp>=2.0",
+  "langgraph>=0.4",
+]
+
+[project.urls]
+Homepage = "https://kest.sh"
+Documentation = "https://kest.sh/reference/python-sdk/"
+Repository = "https://github.com/eterna2/kest"
+Changelog = "https://kest.sh/architecture/changelog/"
+Issues = "https://github.com/eterna2/kest/issues"
+
+[tool.uv.sources]
+kest-kernel = { workspace = true }
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/kest_runtime"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "strict"
+asyncio_default_fixture_loop_scope = "function"
+pythonpath = ["."]

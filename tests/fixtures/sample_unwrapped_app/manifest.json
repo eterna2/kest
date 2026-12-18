@@ -1,0 +1,48 @@
+{
+  "schema_version": "2.0",
+  "bundle_epoch": 1,
+  "revocation_epoch": 1,
+  "exp": 2000000000,
+  "coi_groups": {
+    "clients": ["Client_A", "Client_B"]
+  },
+  "quarantine_schemas": {},
+  "tool_registry": {
+    "read_email": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "read_client_a_memo": {
+      "sensitivity": "sensitive",
+      "adds_taints": ["sensitive_data"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "static", "zone": "Client_A" }
+    },
+    "send_email": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "explicit_egress",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    }
+  },
+  "agents": {
+    "sample-agent": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": ["read_email", "read_client_a_memo", "send_email"],
+      "allowed_zones": ["Client_A"],
+      "allowed_egress_classes": ["none", "explicit_egress"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 1
+    }
+  }
+}

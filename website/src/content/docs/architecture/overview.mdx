@@ -1,0 +1,32 @@
+---
+title: Kernel Architecture Overview
+description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, and SQLite WAL Merkle DAGs.
+---
+import KestHowItWorks from '../../../components/KestHowItWorks.astro';
+
+Kest `v2.0.0` embeds directly inside your Python application and splits trust enforcement across three runtime layers and **four PyPI packages** (`kest` -> `kest-runtime` -> `kest-kernel`, plus `kest-devtools` for CLI/CI auditing and skills):
+
+<KestHowItWorks defaultMode="overview" />
+
+## 1. Pure-Data Rust Kernel (`crates/kest-kernel`)
+
+- **Zero I/O, Zero Network, Zero Env**: No `tokio`, `reqwest`, `rusqlite`, `std::fs`, or `std::net` exists in `kest-kernel`. Enforced on every commit by `kest-monorepo:check-kernel-no-io` and Semgrep.
+- **Crypto Primitives**: `ed25519-dalek` (`EdDSA`), `p256` (`ES256`), `sha2`, `serde_json_canonicalizer` (RFC 8785 JCS).
+- **Policy Evaluation**: Stage 1A verifies crypto/protocol envelopes (`EdDSA`/`ES256`, JCS, epoch watermarks, approvals); Stage 1B evaluates non-bypassable Rust invariants unconditionally **before** Stage 2 organization `cedar-policy` `4.15` rules.
+- **SLO & Coverage**: Verified via release latency benchmarks (`latency_slo`) and `>= 90%` line coverage.
+
+## 2. PyO3 `abi3-py311` Native Bindings (`crates/kest-py`)
+
+Compiles `kest-kernel` into a single `abi3` wheel compatible across CPython `3.11` through `3.15` without recompilation per minor Python version. Heavy Rust evaluation and crypto methods release the Python GIL.
+
+## 3. Pure-Python Runtime SDK (`packages/kest-runtime`)
+
+- Owns `SqliteCoalescedStore` (`synchronous="NORMAL"` default or `"FULL"` for strict durability, WAL journal mode), local `LocalKeyPopVerifier`, clock injection for deterministic testing, and `CoalescedCommitCoordinator`.
+- Never includes CLI frameworks or developer dependencies, keeping production container images minimal.
+- Every tool execution occurs inside `async with runtime.guard(...) as permit:` with strict `ContextVar` scoping (`get_active_permit()`).
+
+## Related Specifications
+
+- [Normative Architecture Specification (v2.0)](/architecture/specification/)
+- [Enterprise User Journeys & BDD Scenarios](/architecture/user-journeys/)
+- [Rust Kernel FFI Reference](/reference/rust-kernel-ffi/)

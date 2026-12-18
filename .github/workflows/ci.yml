@@ -4,32 +4,226 @@ on:
   push:
     branches:
       - main
+      - redesign/**
   pull_request:
 
-permissions:
-  contents: read
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  test:
+  workspace-checks:
+    name: Workspace & Config Hygiene
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     permissions:
       contents: read
-      checks: write  # coveralls status check
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Install proto
-        uses: moonrepo/setup-proto@f03c0e4aa1026f17d6e82d04cf1c30aab0a51a8a  # v1.1.1
-
-      - name: Install dependencies
-        run: proto install
-
-      - name: Run Tests with Coverage
-        run: moon run kest-core-python:test
-
-      - name: Coveralls
-        uses: coverallsapp/github-action@5cbfd81b66ca5d10c19b062c04de0199c215fb6e  # v2
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
         with:
-          file: libs/kest-core/python/coverage.xml
+          auto-install: true
+
+      - name: Validate workspace, configs, locks, and pure-Rust isolation
+        run: |
+          proto run moon -- run kest-monorepo:toolchain-status
+          proto run moon -- run kest-monorepo:validate-workspace
+          proto run moon -- run kest-monorepo:lint-configs
+          proto run moon -- run kest-monorepo:cargo-metadata
+          proto run moon -- run kest-monorepo:uv-lock-check
+          proto run moon -- run kest-monorepo:check-kernel-no-io
+
+  rust-kernel:
+    name: Rust Kernel, SLO & >=90% Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify Rust kernel checks, clippy, fmt, and SLO
+        run: |
+          proto run moon -- run kest-kernel:check
+          proto run moon -- run kest-kernel:test
+          proto run moon -- run kest-kernel:lint
+          proto run moon -- run kest-kernel:format
+          proto run cargo -- fmt --all -- --check
+          proto run cargo -- clippy --workspace --all-targets -- -D warnings
+          proto run cargo -- test -p kest-kernel --release --test latency_slo
+
+      - name: Enforce >= 90% Rust kernel line coverage
+        run: |
+          rustup component add llvm-tools-preview --toolchain 1.100.1
+          proto run cargo -- install cargo-llvm-cov --locked
+          proto run cargo -- llvm-cov --package kest-kernel --summary-only --fail-under-lines 90
+
+  pyo3-bindings:
+    name: PyO3 Bindings & abi3 Wheels (3.11 / 3.15)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify PyO3 tests, lints, typecheck, and abi3 wheel
+        run: |
+          proto run moon -- run kest-py:install
+          proto run moon -- run kest-py:test
+          proto run moon -- run kest-py:lint
+          proto run moon -- run kest-py:format
+          proto run moon -- run kest-py:typecheck
+          proto run moon -- run kest-py:rust-test
+          proto run uv -- run --no-sync maturin build --release --locked --manifest-path crates/kest-py/Cargo.toml --out dist
+          proto run uv -- run --python 3.11 --isolated --with dist/kest_kernel-*.whl --with pytest pytest crates/kest-py/tests/test_bindings.py
+          proto run uv -- run --python 3.15 --isolated --with dist/kest_kernel-*.whl --with pytest pytest crates/kest-py/tests/test_bindings.py
+
+  python-sdk-and-bdd:
+    name: Python SDK (>=85% Cov), DevTools, 32 BDD & E2E
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Verify kest-runtime, >= 85% coverage, and kest-devtools
+        run: |
+          proto run moon -- run kest-runtime:install
+          proto run moon -- run kest-runtime:test
+          proto run moon -- run kest-runtime:lint
+          proto run moon -- run kest-runtime:format
+          proto run moon -- run kest-runtime:typecheck
+          proto run uv -- run --no-sync pytest packages/kest-runtime/tests --cov=kest_runtime --cov-report=term-missing --cov-fail-under=85
+          proto run moon -- run kest-devtools:install
+          proto run moon -- run kest-devtools:test
+          proto run moon -- run kest-devtools:lint
+          proto run moon -- run kest-devtools:format
+          proto run moon -- run kest-devtools:typecheck
+          proto run moon -- run kest-devtools:validate-skills
+          proto run moon -- run kest:install
+          proto run moon -- run kest:test
+          proto run moon -- run kest:lint
+          proto run moon -- run kest:format
+          proto run moon -- run kest:typecheck
+
+      - name: Verify 32 Outside-In BDD scenarios & E2E examples
+        run: |
+          proto run uv -- run --no-sync ruff check tests/bdd tests/fixtures
+          proto run uv -- run --no-sync ruff format --check tests/bdd tests/fixtures
+          proto run uv -- run --no-sync mypy tests/bdd tests/fixtures --config-file pyproject.toml
+          proto run moon -- run kest-monorepo:bdd-m1
+          proto run moon -- run kest-monorepo:bdd-m2
+          proto run moon -- run minimal-quickstart:lint
+          proto run moon -- run minimal-quickstart:format
+          proto run moon -- run minimal-quickstart:typecheck
+          proto run moon -- run minimal-quickstart:test
+          proto run moon -- run fastapi-service:lint
+          proto run moon -- run fastapi-service:format
+          proto run moon -- run fastapi-service:typecheck
+          proto run moon -- run fastapi-service:test
+          proto run moon -- run langgraph-fanout:lint
+          proto run moon -- run langgraph-fanout:format
+          proto run moon -- run langgraph-fanout:typecheck
+          proto run moon -- run langgraph-fanout:test
+          proto run moon -- run mcp-server:lint
+          proto run moon -- run mcp-server:format
+          proto run moon -- run mcp-server:typecheck
+          proto run moon -- run mcp-server:test
+          proto run moon -- run shadow-to-enforce-rollout:lint
+          proto run moon -- run shadow-to-enforce-rollout:format
+          proto run moon -- run shadow-to-enforce-rollout:typecheck
+          proto run moon -- run shadow-to-enforce-rollout:test
+          proto run moon -- run research-agent:lint
+          proto run moon -- run research-agent:format
+          proto run moon -- run research-agent:typecheck
+          proto run moon -- run research-agent:test
+          proto run moon -- run devsecops-agent:lint
+          proto run moon -- run devsecops-agent:format
+          proto run moon -- run devsecops-agent:typecheck
+          proto run moon -- run devsecops-agent:test
+
+  website:
+    name: Astro Website Build, Typecheck & Links
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun from .prototools
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: "1.4.5"
+
+      - name: Install, typecheck, build, and verify internal links
+        working-directory: website
+        run: |
+          bun install --frozen-lockfile
+          bun run typecheck
+          bun run build
+          bun run verify:links
+          test -f dist/index.html
+          test -f dist/CNAME
+          test -f dist/blog/index.html
+          test -f dist/blog/rss.xml
+          test -f dist/guides/getting-started/index.html
+          test -f dist/architecture/specification/index.html
+          test -f dist/architecture/user-journeys/index.html
+          test -f dist/architecture/changelog/index.html
+          test -f dist/reference/python-sdk/index.html
+          test -f dist/reference/denial-codes/index.html
+          test -f dist/reference/cli/index.html
+          test -f dist/examples/overview/index.html
+          test -f dist/examples/minimal-quickstart/index.html
+          test -f dist/examples/fastapi-service/index.html
+          test -f dist/examples/langgraph-fanout/index.html
+          test -f dist/examples/mcp-server/index.html
+          test -f dist/examples/shadow-to-enforce-rollout/index.html
+          test -f dist/examples/research-agent/index.html
+          test -f dist/examples/devsecops-agent/index.html
