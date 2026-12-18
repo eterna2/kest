@@ -15,6 +15,7 @@ dev = [
   "ruff>=0.15",
   "mypy>=1.19",
   "maturin>=1.14,<2.0",
+  "hypothesis>=6.130",
 ]
 
 [tool.uv.workspace]

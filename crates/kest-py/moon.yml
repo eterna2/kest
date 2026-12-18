@@ -79,6 +79,25 @@ tasks:
       - 'pyproject.toml'
       - '/pyproject.toml'
 
+  stubtest:
+    command: 'proto run uv -- run --no-sync stubtest kest_kernel._kest_kernel --ignore-disjoint-bases --mypy-config-file ../../pyproject.toml'
+    deps:
+      - 'install'
+    options:
+      mergeArgs: 'replace'
+      mergeInputs: 'replace'
+    inputs:
+      - 'python/**/*'
+      - 'src/**/*'
+      - 'Cargo.toml'
+      - 'pyproject.toml'
+      - '/pyproject.toml'
+      - '/uv.lock'
+      - '/Cargo.toml'
+      - '/Cargo.lock'
+      - '/crates/kest-kernel/Cargo.toml'
+      - '/crates/kest-kernel/src/**/*'
+
   rust-test:
     command: 'proto run uv -- run --no-sync python scripts/run_rust_test.py'
     deps:

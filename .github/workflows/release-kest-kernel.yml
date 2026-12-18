@@ -27,6 +27,9 @@ jobs:
           - os: ubuntu-latest
             manylinux: auto
             sdist: true
+          - os: ubuntu-24.04-arm
+            manylinux: auto
+            sdist: false
           - os: macos-latest
             manylinux: ""
             sdist: false
@@ -52,6 +55,26 @@ jobs:
           manylinux: ${{ matrix.manylinux }}
           rust-toolchain: "1.100.1"
           args: --release --locked --manifest-path crates/kest-py/Cargo.toml --out dist/kest-kernel ${{ matrix.sdist && '--sdist' || '' }}
+
+      - name: Setup proto
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: false
+          cache: false
+
+      - name: Install uv
+        shell: bash
+        run: proto install uv --yes
+
+      - name: Smoke-test built abi3 wheel (Python 3.11 & 3.15)
+        shell: bash
+        run: |
+          shopt -s nullglob
+          wheels=(dist/kest-kernel/kest_kernel-*.whl)
+          test "${#wheels[@]}" -eq 1
+          proto run uv -- run --python 3.11 --isolated --with "${wheels[0]}" --with pytest --with hypothesis pytest crates/kest-py/tests/test_bindings.py crates/kest-py/tests/test_ffi_fuzz_and_memory.py
+          proto run uv -- run --python 3.15 --isolated --with "${wheels[0]}" --with pytest --with hypothesis pytest crates/kest-py/tests/test_bindings.py crates/kest-py/tests/test_ffi_fuzz_and_memory.py
+          proto run uv -- run --python 3.15 --isolated --with "${wheels[0]}" --with mypy stubtest kest_kernel._kest_kernel --ignore-disjoint-bases --mypy-config-file pyproject.toml
 
       - name: Upload kest-kernel distributions
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

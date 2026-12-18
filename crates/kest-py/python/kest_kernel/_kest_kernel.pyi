@@ -1,5 +1,20 @@
-from typing import ClassVar
+from typing import ClassVar, final
 
+__all__ = [
+    "CompiledBundle",
+    "DenialCode",
+    "ExecutionPermitSpec",
+    "KernelEffect",
+    "canonicalize_jcs",
+    "compute_http_request_sha256",
+    "compute_mcp_request_sha256",
+    "generate_keypair",
+    "sign_jws_jcs",
+    "verify_ledger_chain",
+    "verify_manifest_only",
+]
+
+@final
 class DenialCode:
     NON_CANONICAL_PAYLOAD: ClassVar[DenialCode]
     MANIFEST_SIGNATURE_INVALID: ClassVar[DenialCode]
@@ -36,10 +51,11 @@ class DenialCode:
     def value(self) -> str: ...
     def __int__(self) -> int: ...
     def __hash__(self) -> int: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
     @staticmethod
     def from_str(code: str) -> DenialCode: ...
 
+@final
 class ExecutionPermitSpec:
     @property
     def permit_id(self) -> str: ...
@@ -58,8 +74,9 @@ class ExecutionPermitSpec:
     @property
     def expires_at_utc(self) -> int: ...
     def __hash__(self) -> int: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class KernelEffect:
     @property
     def decision(self) -> str: ...
@@ -80,8 +97,9 @@ class KernelEffect:
     @property
     def consumed_approval_jti(self) -> tuple[str, int] | None: ...
     def __hash__(self) -> int: ...
-    def __eq__(self, other: object) -> bool: ...
+    def __eq__(self, value: object, /) -> bool: ...
 
+@final
 class CompiledBundle:
     @staticmethod
     def from_bundles(
