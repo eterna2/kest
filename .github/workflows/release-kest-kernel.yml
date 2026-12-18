@@ -83,13 +83,13 @@ jobs:
 
   ci-checks:
     name: Pre-Release CI Checks
-    uses: ./.github/workflows/ci.yml
+    uses: $/.github/workflows/ci.yml
     permissions:
       contents: read
 
   security-scans:
     name: Pre-Release Security Scans
-    uses: ./.github/workflows/security.yml
+    uses: $/.github/workflows/security.yml
     permissions:
       contents: read
       pull-requests: read
