@@ -80,7 +80,7 @@ tasks:
       - '/pyproject.toml'
 
   rust-test:
-    command: 'proto run uv -- run --no-sync python -c "import os, subprocess, sys; env = os.environ.copy(); env[''PYO3_PYTHON''] = sys.executable; env[''PATH''] = os.pathsep.join([os.path.dirname(sys.executable), sys.base_prefix, env.get(''PATH'', '''')]); raise SystemExit(subprocess.run([''proto'', ''run'', ''cargo'', ''--'', ''test'', ''--locked'', ''-p'', ''kest-py''], env=env).returncode)"'
+    command: 'proto run uv -- run --no-sync python scripts/run_rust_test.py'
     deps:
       - 'install'
     options:
@@ -88,6 +88,7 @@ tasks:
     inputs:
       - 'Cargo.toml'
       - 'src/**/*'
+      - 'scripts/run_rust_test.py'
       - '/Cargo.toml'
       - '/crates/kest-kernel/Cargo.toml'
       - '/crates/kest-kernel/src/**/*'
