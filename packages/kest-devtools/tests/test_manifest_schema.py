@@ -14,10 +14,24 @@ from kest_devtools.verify import verify_manifest_file
 SCHEMA_URL = "https://kest.sh/schemas/manifest.v2.schema.json"
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SCHEMA_PATH = REPO_ROOT / "schemas" / "manifest.v2.schema.json"
+SKILL_SCHEMA_PATH = (
+    REPO_ROOT
+    / "packages"
+    / "kest-devtools"
+    / "skills"
+    / "kest-policy-draft"
+    / "references"
+    / "manifest.v2.schema.json"
+)
 
 
 def _load_schema() -> dict[str, Any]:
     return dict(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+
+
+def test_skill_bundled_manifest_schema_matches_canonical() -> None:
+    assert SKILL_SCHEMA_PATH.is_file()
+    assert SKILL_SCHEMA_PATH.read_bytes() == SCHEMA_PATH.read_bytes()
 
 
 def test_manifest_schema_is_valid_draft_2020_12() -> None:

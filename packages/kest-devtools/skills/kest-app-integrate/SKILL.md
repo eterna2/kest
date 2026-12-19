@@ -62,7 +62,7 @@ Use this skill to wrap existing Python agent dispatchers with `kest_runtime`, el
 
 ### Tier 3 — Prepare Tool-Classification Sign-Off Table for Human/CI Signing
 
-Never leave newly discovered tools with overly permissive defaults or self-sign production bundles. Present `kest-inventory.json` alongside this classification table for human security review before CI signs `manifest.jws` / `policy.jws` and bumps `bundle_epoch`:
+Never leave newly discovered tools with overly permissive defaults or self-sign production bundles. When proposing `manifest.json` updates, include `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` (safe to leave in signed bundles; validated by the `kest-policy-draft` bundled schema). Present `kest-inventory.json` alongside this classification table for human security review before CI signs `manifest.jws` / `policy.jws` and bumps `bundle_epoch`:
 
 | `tool_id` | Handler Symbol | `sensitivity` | `adds_taints` | `egress_class` | `mutation_class` | `zone_mode` | `allow_private_egress` | `max_response_bytes` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |

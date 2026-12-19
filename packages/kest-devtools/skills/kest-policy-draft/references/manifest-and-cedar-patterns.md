@@ -4,7 +4,7 @@ Exact schema and policy patterns matching `crates/kest-kernel/src/types.rs`, `cr
 
 ## 1. `tool_registry.<tool_id>` Fields (`manifest.json`)
 
-> **IDE Autocomplete:** Include `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` at the top of `manifest.json` (safe to leave in signed bundles; full guide at `https://kest.sh/reference/manifest-schema/`).
+> **IDE Autocomplete & Offline Schema:** Include `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` at the top of `manifest.json` (safe to leave in signed bundles; full guide at `https://kest.sh/reference/manifest-schema/`). For offline inspection/validation, read the bundled copy at `references/manifest.v2.schema.json`.
 
 | Field | Values / Default | Runtime Effect |
 | :--- | :--- | :--- |

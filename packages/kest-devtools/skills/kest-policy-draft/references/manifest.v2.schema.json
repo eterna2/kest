@@ -1,0 +1,500 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kest.sh/schemas/manifest.v2.schema.json",
+  "title": "Kest v2 AgentManifest",
+  "description": "Cryptographically signed capability charter, tool registry, Conflict-of-Interest (COI) zone map, and quarantine schema bundle for Kest v2 Python AI agents.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "bundle_epoch",
+    "revocation_epoch",
+    "exp",
+    "tool_registry",
+    "agents"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "format": "uri",
+      "description": "Optional JSON Schema URI for IDE autocomplete and validation (safely ignored by kest-kernel during signing and verification).",
+      "default": "https://kest.sh/schemas/manifest.v2.schema.json"
+    },
+    "schema_version": {
+      "const": "2.0",
+      "description": "Manifest schema version. Must be \"2.0\"."
+    },
+    "bundle_epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonically increasing unsigned integer (u64) incremented on every bundle release. BundleRing rejects decreases with BUNDLE_ROLLBACK_DETECTED.",
+      "examples": [1, 2]
+    },
+    "revocation_epoch": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Monotonic revocation epoch (u64). Incrementing it immediately clears BundleRing.previous grace-window slots across all sessions to revoke compromised keys.",
+      "examples": [1, 2]
+    },
+    "exp": {
+      "type": "integer",
+      "description": "Unix epoch timestamp (seconds, i64) when this manifest expires. Expired manifests fail closed with MANIFEST_EXPIRED.",
+      "examples": [2000000000]
+    },
+    "coi_groups": {
+      "type": "object",
+      "description": "Mutually exclusive Conflict-of-Interest (Chinese Wall) groups. Accessing one zone in a group locks the session to that zone; later calls to another zone in the same group fail with CHINESE_WALL_CONFLICT. Each zone may belong to at most one COI group.",
+      "default": {},
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^*]+$"
+      },
+      "additionalProperties": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^*]+$"
+        }
+      },
+      "examples": [
+        {
+          "clients": ["Client_A", "Client_B", "Client_C"]
+        }
+      ]
+    },
+    "quarantine_schemas": {
+      "type": "object",
+      "description": "Strict JSON Schemas defining structured, safe payloads allowed back across subagent boundaries via result_return(). Loose schemas fail bundle loading with UNSAFE_QUARANTINE_SCHEMA.",
+      "default": {},
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^*]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/QuarantineSchemaNode"
+      }
+    },
+    "tool_registry": {
+      "type": "object",
+      "description": "Explicit allowlist and security classification of every tool callable by agents in this bundle. Tools absent from tool_registry fail closed with TOOL_UNCLASSIFIED.",
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^*]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/ToolSpec"
+      }
+    },
+    "agents": {
+      "type": "object",
+      "description": "Per-agent capability charters keyed by agent_id. Wildcards ('*') and empty keys are forbidden.",
+      "minProperties": 1,
+      "propertyNames": {
+        "type": "string",
+        "minLength": 1,
+        "pattern": "^[^*]+$"
+      },
+      "additionalProperties": {
+        "$ref": "#/$defs/AgentCharter"
+      }
+    }
+  },
+  "$defs": {
+    "JwsAlg": {
+      "type": "string",
+      "enum": ["EdDSA", "ES256"],
+      "description": "Supported JWS signing algorithm."
+    },
+    "EgressClass": {
+      "type": "string",
+      "enum": ["none", "implicit_egress", "explicit_egress"],
+      "description": "Outbound egress classification. Non-'none' tools trigger Stage 1B Lethal Trifecta checks when the session holds both untrusted_input and sensitive_data taints."
+    },
+    "MutationClass": {
+      "type": "string",
+      "enum": ["none", "privileged_mutation"],
+      "description": "State-mutation classification. 'privileged_mutation' triggers Stage 1B CONFUSED_DEPUTY_BLOCK when the session holds untrusted_input taint (unless cleared once by a single-use human approval_jws)."
+    },
+    "SignerKey": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kid", "alg", "jwk", "not_after"],
+      "description": "Public workload identity key bound to an agent charter.",
+      "properties": {
+        "kid": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Unique key identifier within this agent's identities list."
+        },
+        "alg": {
+          "$ref": "#/$defs/JwsAlg"
+        },
+        "jwk": {
+          "type": "object",
+          "description": "Public JWK matching alg (OKP/Ed25519 for EdDSA or EC/P-256 for ES256)."
+        },
+        "not_after": {
+          "type": "integer",
+          "description": "Unix epoch timestamp (seconds) after which this key is invalid."
+        },
+        "issuer_id": {
+          "type": ["string", "null"],
+          "description": "Optional issuer identifier (used mainly for ledger verifiers in TrustBundle)."
+        }
+      }
+    },
+    "ZoneModeNone": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind"],
+      "description": "Tool is not scoped to any Conflict-of-Interest (COI) zone.",
+      "properties": {
+        "kind": {
+          "const": "none"
+        }
+      }
+    },
+    "ZoneModeStatic": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "zone"],
+      "description": "Tool always accesses a fixed COI zone checked pre-execution.",
+      "properties": {
+        "kind": {
+          "const": "static"
+        },
+        "zone": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[^*]+$",
+          "description": "Fixed zone identifier (e.g., \"Client_A\")."
+        }
+      }
+    },
+    "ZoneModeTwoPhase": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "request_arg_pointer", "pointer", "zone_map"],
+      "description": "Tool resolves its tenant zone dynamically from request arguments and verifies returned JSON records during permit.inspect_response(). Mismatches lock the session in enforce mode (POST_RESPONSE_ZONE_VIOLATION); untagged multi-tenant responses lock in both shadow and enforce modes (UNTAGGED_MULTITENANT_RESPONSE).",
+      "properties": {
+        "kind": {
+          "const": "two_phase"
+        },
+        "request_arg_pointer": {
+          "type": "string",
+          "pattern": "^/[^*]+$",
+          "description": "RFC 6901 JSON Pointer into tool arguments (no '*' wildcard allowed, e.g., \"/account_id\")."
+        },
+        "require_precall_scope": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, require the request_arg_pointer value to resolve to a known zone before execution."
+        },
+        "pointer": {
+          "type": "string",
+          "pattern": "^/.+$",
+          "description": "RFC 6901 JSON Pointer into response JSON allowing at most one '*' array/object wildcard segment (e.g., \"/records/*/account_id\")."
+        },
+        "zone_map": {
+          "type": "object",
+          "description": "Map from raw extracted identifier values (e.g., \"client_a_001\") to canonical COI zone names (e.g., \"Client_A\").",
+          "additionalProperties": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^*]+$"
+          }
+        },
+        "max_response_bytes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "description": "Optional tighter response byte cap intersected with ToolSpec.max_response_bytes (min wins; effective cap cannot be 0)."
+        }
+      }
+    },
+    "ToolSpec": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sensitivity", "egress_class", "mutation_class", "zone_mode"],
+      "description": "Security classification for a single tool in tool_registry.",
+      "properties": {
+        "sensitivity": {
+          "type": "string",
+          "enum": ["public", "internal", "sensitive"],
+          "description": "Human/audit sensitivity classification metadata. Note: NOT exposed as a Cedar attribute on Kest::Tool — add \"sensitive_data\" to adds_taints to trigger Lethal Trifecta protection."
+        },
+        "adds_taints": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Taints stamped onto the session scope on Allow before execution (commonly \"untrusted_input\" or \"sensitive_data\").",
+          "examples": [[], ["untrusted_input"], ["sensitive_data"]]
+        },
+        "egress_class": {
+          "$ref": "#/$defs/EgressClass"
+        },
+        "mutation_class": {
+          "$ref": "#/$defs/MutationClass"
+        },
+        "allow_private_egress": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, allows RFC1918 private IPs inside KestAsyncTransport. Loopback, link-local (169.254.169.254), 0.0.0.0/8, CGNAT (100.64.0.0/10), and IPv4-mapped IPv6 (::ffff:*) remain unconditionally blocked."
+        },
+        "max_response_bytes": {
+          "type": ["integer", "null"],
+          "minimum": 1,
+          "default": 1048576,
+          "description": "Hard response size cap in bytes enforced by KestAsyncTransport and permit.inspect_response() (defaults to 1,048,576 bytes)."
+        },
+        "zone_mode": {
+          "oneOf": [
+            { "$ref": "#/$defs/ZoneModeNone" },
+            { "$ref": "#/$defs/ZoneModeStatic" },
+            { "$ref": "#/$defs/ZoneModeTwoPhase" }
+          ],
+          "description": "Conflict-of-Interest zone enforcement mode."
+        }
+      }
+    },
+    "AgentCharter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "identities",
+        "enforcement_mode",
+        "allowed_tools",
+        "allowed_zones",
+        "allowed_egress_classes",
+        "allowed_mutation_classes",
+        "max_depth"
+      ],
+      "description": "Hard capability ceiling and runtime posture for a single agent identity.",
+      "properties": {
+        "identities": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/SignerKey"
+          },
+          "description": "Workload public keys authorized for this agent. Unsigned templates may use [] (kest dev-keygen --sign-dir auto-populates a dev key); signed bundles require at least 1 identity with unique kid values."
+        },
+        "enforcement_mode": {
+          "type": "string",
+          "enum": ["enforce", "shadow"],
+          "description": "'enforce' blocks violations fail-closed; 'shadow' logs SHADOW_WOULD_DENY as ShadowAllow until shadow_expires_at."
+        },
+        "shadow_expires_at": {
+          "type": ["integer", "null"],
+          "default": null,
+          "description": "Unix epoch timestamp (seconds) when shadow mode expires and fails closed with SHADOW_WINDOW_EXPIRED. Required (non-null integer) when enforcement_mode is 'shadow'."
+        },
+        "allowed_tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^*]+$"
+          },
+          "description": "Explicit tool IDs this agent may invoke. Every entry must exist in tool_registry. Wildcards ('*') are forbidden."
+        },
+        "allowed_zones": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^*]+$"
+          },
+          "description": "Explicit COI zones this agent may access. Every entry must be declared in coi_groups or a tool's zone_mode."
+        },
+        "allowed_egress_classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EgressClass"
+          },
+          "description": "Maximum egress classes permitted for this agent."
+        },
+        "allowed_mutation_classes": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/MutationClass"
+          },
+          "description": "Maximum mutation classes permitted for this agent."
+        },
+        "allowed_quarantine_schemas": {
+          "type": "array",
+          "default": [],
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "pattern": "^[^*]+$"
+          },
+          "description": "Quarantine schema IDs this agent may emit or accept via result_return(). Every entry must exist in quarantine_schemas."
+        },
+        "require_quarantined_return": {
+          "type": "boolean",
+          "default": false,
+          "description": "If true, tainted child subagents spawned by this agent must return data strictly matching an allowed quarantine schema."
+        },
+        "allow_ephemeral_children": {
+          "type": "boolean",
+          "default": false,
+          "description": "Whether this agent may delegate to unchartered ephemeral child scopes (still bounded by max_depth and parent ceilings)."
+        },
+        "max_depth": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 255,
+          "description": "Maximum remaining subagent delegation hops (u8). Use 0 for leaf workers and >= 1 for orchestrators."
+        },
+        "max_quarantined_returns_per_session": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 8,
+          "description": "Maximum number of quarantined result_return() payloads accepted per session (defaults to 8)."
+        },
+        "max_quarantined_return_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 4096,
+          "description": "Cumulative byte budget for quarantined result_return() payloads per session (defaults to 4096)."
+        }
+      },
+      "if": {
+        "properties": {
+          "enforcement_mode": {
+            "const": "shadow"
+          }
+        },
+        "required": ["enforcement_mode"]
+      },
+      "then": {
+        "required": ["shadow_expires_at"],
+        "properties": {
+          "shadow_expires_at": {
+            "type": "integer"
+          }
+        }
+      }
+    },
+    "QuarantineSchemaNode": {
+      "type": "object",
+      "description": "Subset of JSON Schema enforced by crates/kest-kernel/src/quarantine.rs (max nesting depth 4; no $ref, $defs, definitions, oneOf, anyOf, allOf, not, patternProperties, unevaluatedProperties, or additionalItems).",
+      "required": ["type"],
+      "not": {
+        "anyOf": [
+          { "required": ["$ref"] },
+          { "required": ["$defs"] },
+          { "required": ["definitions"] },
+          { "required": ["oneOf"] },
+          { "required": ["anyOf"] },
+          { "required": ["allOf"] },
+          { "required": ["not"] },
+          { "required": ["patternProperties"] },
+          { "required": ["unevaluatedProperties"] },
+          { "required": ["additionalItems"] }
+        ]
+      },
+      "properties": {
+        "type": {
+          "type": "string",
+          "enum": ["boolean", "integer", "number", "string", "array", "object"]
+        },
+        "enum": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "description": "Allowed string values (1–64 entries, 1–64 bytes each; cannot be combined with pattern)."
+        },
+        "pattern": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 64,
+          "description": "Anchored regex (^...$, <= 64 chars, no top-level '|', no trivial wildcards; runtime value cap 256 bytes)."
+        },
+        "minimum": {
+          "type": "number",
+          "description": "Finite inclusive lower bound for integer/number nodes."
+        },
+        "maximum": {
+          "type": "number",
+          "description": "Finite inclusive upper bound for integer/number nodes."
+        },
+        "items": {
+          "$ref": "#/$defs/QuarantineSchemaNode",
+          "description": "Homogeneous element schema for array nodes."
+        },
+        "maxItems": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 32,
+          "description": "Required maximum item count (1–32) for array nodes."
+        },
+        "additionalProperties": {
+          "type": "boolean",
+          "description": "Must be false on every object node."
+        },
+        "required": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/$defs/QuarantineSchemaNode"
+          }
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": { "type": { "const": "object" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["additionalProperties"],
+            "properties": {
+              "additionalProperties": { "const": false }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "array" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["items", "maxItems"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "integer" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["minimum", "maximum"]
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "number" } },
+            "required": ["type"]
+          },
+          "then": {
+            "required": ["minimum", "maximum"]
+          }
+        }
+      ]
+    }
+  }
+}
