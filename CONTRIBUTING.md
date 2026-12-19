@@ -30,7 +30,7 @@ proto run moon -- ci
 | `packages/kest/` | Top-level PyPI meta-package (`kest`, `[cli]`, `[all]`) re-exporting `kest_runtime` | Base install pulls `kest-runtime` only (no CLI/dev dependencies); verified by `test_kest_meta.py`. |
 | `packages/kest-runtime/` | Python runtime SDK, SQLite WAL store, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
 | `packages/kest-devtools/` | `kest` CLI, offline ledger audit tools, bundled skills (`skills/` -> `_bundled_skills`) | Skills must validate cleanly via `proto run moon -- run kest-devtools:validate-skills`. |
-| `examples/` | 8 runnable offline examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
+| `examples/` | 9 runnable offline examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `sqlite-ledger-lifecycle`, `research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
 | `tests/bdd/` | 32 Outside-In BDD scenarios across all user journeys (27 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
 | `website/` | Astro + Starlight (`kest.sh`) docs portal, API reference & blog | Cross-platform Bun build (`dist/` static export). |
 | Git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) | Historical Kest `v0.3.x` snapshot | Preserved as an immutable git tag (removed from `main`). |

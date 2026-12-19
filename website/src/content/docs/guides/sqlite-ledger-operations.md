@@ -359,3 +359,4 @@ store = SqliteCoalescedStore(
 - [`kest` CLI Reference](/reference/cli/) — Repeatable `--ledger`, `--witness-ledger`, `--allow-archived-prefix`, JSON schemas, and exit codes.
 - [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) — Pre-merge CI gates and offline incident workflows.
 - [Shadow Mode, Rollout & Revocation](/guides/production-rollout/) — Zero-downtime bundle rotation and emergency key revocation.
+- [SQLite Ledger Lifecycle & SIEM Example](/examples/sqlite-ledger-lifecycle/) — Offline runnable end-to-end example exercising rotation, archival, online backup, health probes, OTLP SIEM tailing, and multi-segment verification.

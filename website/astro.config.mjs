@@ -102,6 +102,7 @@ export default defineConfig({
             { label: 'CI Policy Check, Audits & Skills', slug: 'examples/ci-audit-and-policy-check' },
             { label: 'Enterprise Research Agent (E2E)', slug: 'examples/research-agent' },
             { label: 'Enterprise DevSecOps Agent (E2E)', slug: 'examples/devsecops-agent' },
+            { label: 'SQLite Ledger Lifecycle & SIEM', slug: 'examples/sqlite-ledger-lifecycle' },
           ],
         },
         {

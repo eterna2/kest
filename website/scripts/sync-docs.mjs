@@ -34,6 +34,7 @@ const INTERNAL_MAP = {
   'examples/devsecops-agent/emulators.py': '/examples/devsecops-agent/',
   'examples/devsecops-agent/app.py': '/examples/devsecops-agent/',
   'examples/devsecops-agent/run_e2e.py': '/examples/devsecops-agent/',
+  'examples/sqlite-ledger-lifecycle/main.py': '/examples/sqlite-ledger-lifecycle/',
 };
 
 function rewriteLineLinks(line, srcDirRelative) {
@@ -122,13 +123,13 @@ const SYNC_TARGETS = [
     src: path.join(REPO_ROOT, 'CHANGELOG.md'),
     dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'architecture', 'changelog.md'),
     title: 'Changelog',
-    description: 'Release history for Kest v2.0.0 synced from the repository root.',
+    description: 'Release history for Kest v2 synced from the repository root.',
   },
   {
     src: path.join(REPO_ROOT, 'examples', 'README.md'),
     dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'examples', 'overview.md'),
     title: 'Examples Overview',
-    description: 'Catalog of all 8 runnable offline Kest v2 examples across adapters and threat scenarios.',
+    description: 'Catalog of all 9 runnable offline Kest v2 examples across adapters and threat scenarios.',
   },
 ];
 
@@ -246,6 +247,16 @@ const EXAMPLE_PAGES = [
       'examples/devsecops-agent/app.py',
       'examples/devsecops-agent/run_e2e.py',
     ],
+  },
+  {
+    slug: 'sqlite-ledger-lifecycle',
+    title: 'SQLite Ledger Lifecycle & SIEM',
+    description:
+      'Exercise Whole-DB Generation Rotation, atomic archival and local unlink, expired-session sealing (SESSION_LOCKED), online backup_live_state(), 14-key health_status(), offline OtlpHttpJsonLogSink SIEM tailing, and multi-segment verify_ledger_files / explain_session.',
+    runCmd: 'proto run uv -- run python examples/sqlite-ledger-lifecycle/main.py',
+    summary:
+      'Self-contained offline demonstration of the SQLite ledger lifecycle: `RotationConfig` generation rotation across an active session, `LocalDirectoryArchiveSink` verified archival + unlink, expired-session sealing (`SESSION_LOCKED`), `backup_live_state()` with `.current.json` SHA-256 verification, 14-key `health_status()` probe, `OtlpHttpJsonLogSink` over `httpx.MockTransport` (zero raw payload leakage), deleted-prefix tamper detection, `--allow-archived-prefix`, and cross-generation `explain_session`.',
+    files: ['examples/sqlite-ledger-lifecycle/main.py'],
   },
 ];
 
