@@ -168,3 +168,35 @@ jobs:
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/kest-kernel
+
+  github-release:
+    name: Publish kest-kernel GitHub Release Assets
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [publish-pypi]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: github-release-${{ github.ref }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - name: Download attested kest-kernel artifact
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-dist-kest-kernel
+          path: dist/kest-kernel
+
+      - name: Create or update GitHub Release and upload assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          (cd dist/kest-kernel && LC_ALL=C sha256sum -- * > "../../SHA256SUMS-kest-kernel.txt")
+          if ! gh release view "$TAG_NAME" >/dev/null 2>&1; then
+            gh release create "$TAG_NAME" --verify-tag --title "$TAG_NAME" --generate-notes || gh release view "$TAG_NAME" >/dev/null 2>&1
+          fi
+          gh release upload "$TAG_NAME" dist/kest-kernel/* "SHA256SUMS-kest-kernel.txt" --clobber
