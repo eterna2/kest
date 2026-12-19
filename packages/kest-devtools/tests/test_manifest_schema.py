@@ -1,0 +1,109 @@
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+from typing import Any
+
+import jsonschema  # type: ignore[import-untyped]
+from kest_devtools.audit.static_scan import run_static_audit
+from kest_devtools.keygen import run_dev_keygen
+from kest_devtools.templates import get_template_dir
+from kest_devtools.verify import verify_manifest_file
+
+SCHEMA_URL = "https://kest.sh/schemas/manifest.v2.schema.json"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+SCHEMA_PATH = REPO_ROOT / "schemas" / "manifest.v2.schema.json"
+
+
+def _load_schema() -> dict[str, Any]:
+    return dict(json.loads(SCHEMA_PATH.read_text(encoding="utf-8")))
+
+
+def test_manifest_schema_is_valid_draft_2020_12() -> None:
+    schema = _load_schema()
+    jsonschema.Draft202012Validator.check_schema(schema)
+    assert schema["$id"] == SCHEMA_URL
+
+
+def test_starter_templates_validate_with_and_without_dollar_schema() -> None:
+    validator = jsonschema.Draft202012Validator(_load_schema())
+    for template_name in ("devsecops", "research"):
+        tpl_path = get_template_dir(template_name) / "manifest.json"
+        raw = json.loads(tpl_path.read_text(encoding="utf-8"))
+        validator.validate(raw)
+
+        with_schema = {"$schema": SCHEMA_URL, **raw}
+        validator.validate(with_schema)
+
+
+def test_manifest_schema_rejects_invalid_patterns() -> None:
+    validator = jsonschema.Draft202012Validator(_load_schema())
+    base = json.loads((get_template_dir("research") / "manifest.json").read_text(encoding="utf-8"))
+
+    # 1. Shadow mode without integer shadow_expires_at must fail
+    bad_shadow = copy.deepcopy(base)
+    bad_shadow["agents"]["research-lead"]["enforcement_mode"] = "shadow"
+    bad_shadow["agents"]["research-lead"]["shadow_expires_at"] = None
+    assert list(validator.iter_errors(bad_shadow))
+
+    # 2. Wildcard '*' in allowed_tools must fail
+    bad_wildcard = copy.deepcopy(base)
+    bad_wildcard["agents"]["research-lead"]["allowed_tools"].append("read_*")
+    assert list(validator.iter_errors(bad_wildcard))
+
+    # 3. Forbidden '$ref' in quarantine_schemas must fail
+    bad_ref = copy.deepcopy(base)
+    bad_ref["quarantine_schemas"]["bad"] = {
+        "type": "object",
+        "additionalProperties": False,
+        "$ref": "#/x",
+    }
+    assert list(validator.iter_errors(bad_ref))
+
+    # 4. Object quarantine schema missing additionalProperties: false must fail
+    bad_obj = copy.deepcopy(base)
+    bad_obj["quarantine_schemas"]["open_obj"] = {"type": "object", "properties": {}}
+    assert list(validator.iter_errors(bad_obj))
+
+
+def test_manifest_with_dollar_schema_signs_verifies_and_audits_clean(tmp_path: Path) -> None:
+    src_dir = tmp_path / "bundle-src"
+    src_dir.mkdir()
+    tpl_dir = get_template_dir("devsecops")
+    manifest = json.loads((tpl_dir / "manifest.json").read_text(encoding="utf-8"))
+    manifest_with_schema = {"$schema": SCHEMA_URL, **manifest}
+    (src_dir / "manifest.json").write_text(json.dumps(manifest_with_schema), encoding="utf-8")
+    (src_dir / "policy.cedar").write_text(
+        (tpl_dir / "policy.cedar").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+
+    out_dir = tmp_path / "signed"
+    run_dev_keygen(out_dir=out_dir, bundle_id="schema-test", sign_dir=src_dir)
+
+    report, exit_code = verify_manifest_file(
+        manifest_path=out_dir / "manifest.jws",
+        trust_bundle_path=out_dir / "trust_bundle.json",
+        policy_path=out_dir / "policy.jws",
+        agent_id="secops-triage",
+    )
+    assert exit_code == 0, report
+    assert report["valid"] is True
+
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    (app_dir / "agent.py").write_text(
+        "from kest import KestRuntime, KestSession\n\n"
+        "async def read_logs(runtime: KestRuntime, session: KestSession) -> str:\n"
+        '    async with runtime.guard(session, "read_logs", {"service": "auth"}):\n'
+        '        return "ok"\n',
+        encoding="utf-8",
+    )
+    audit_report, audit_exit = run_static_audit(
+        target_dir=app_dir,
+        manifest_path=out_dir / "manifest.jws",
+        policy_path=out_dir / "policy.jws",
+        inventory_path=tmp_path / "inventory.json",
+        trust_bundle_path=out_dir / "trust_bundle.json",
+    )
+    assert audit_exit == 0, audit_report

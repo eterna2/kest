@@ -9,6 +9,7 @@ Always derive signatures, defaults, exports, and error codes directly from sourc
 | `python-sdk.md` | `packages/kest/src/kest/__init__.py`, `packages/kest-runtime/src/kest_runtime/{__init__,runtime,permit,session,errors,steering,otel}.py`, `stores/*.py`, `identity/*.py` | Note both `from kest import ...` and `from kest_runtime import ...` |
 | `adapters.md` | `packages/kest-runtime/src/kest_runtime/adapters/{fastapi,httpx_transport,langgraph,mcp_v2}.py` | Verify exact kw-only params & defaults |
 | `rust-kernel-ffi.md` | `crates/kest-py/src/*.rs`, `crates/kest-py/python/kest_kernel/__init__.pyi` | `proto run moon -- run kest-py:stubtest` |
+| `manifest-schema.md` | `schemas/manifest.v2.schema.json` (synced to `website/public/schemas/`), `crates/kest-kernel/src/{types,manifest,zone_extract,quarantine}.rs` | `packages/kest-devtools/tests/test_manifest_schema.py` |
 | `denial-codes.md` | `crates/kest-kernel/src/types.rs` (exact 30 `DenialCode` variants), `crates/kest-kernel/src/invariants.rs` | Verify precedence & approval override matrix |
 | `cli.mdx` | `packages/kest-devtools/src/kest_devtools/cli.py`, `keygen.py`, `verify.py`, `explain.py`, `skills_install.py`, `audit/{policy_check,static_scan,runtime_tripwire}.py` | Verify flags, exit codes (`0`/`1`/`2`), and JSON keys |
 

@@ -283,3 +283,16 @@ for (const ex of EXAMPLE_PAGES) {
   fs.writeFileSync(dest, `${sections.join('\n')}`, 'utf8');
   console.log(`Synced example page -> ${path.relative(REPO_ROOT, dest)}`);
 }
+
+// Copy canonical JSON Schemas to public/schemas/ so kest.sh hosts them directly for IDE $schema hints
+const SCHEMA_FILES = ['manifest.v2.schema.json'];
+for (const schemaName of SCHEMA_FILES) {
+  const srcSchema = path.join(REPO_ROOT, 'schemas', schemaName);
+  if (!fs.existsSync(srcSchema)) {
+    throw new Error(`Missing schema file: ${srcSchema}`);
+  }
+  const destSchema = path.join(WEBSITE_ROOT, 'public', 'schemas', schemaName);
+  fs.mkdirSync(path.dirname(destSchema), { recursive: true });
+  fs.copyFileSync(srcSchema, destSchema);
+  console.log(`Synced schema -> ${path.relative(REPO_ROOT, destSchema)}`);
+}

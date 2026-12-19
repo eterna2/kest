@@ -4,6 +4,8 @@ Exact schema and policy patterns matching `crates/kest-kernel/src/types.rs`, `cr
 
 ## 1. `tool_registry.<tool_id>` Fields (`manifest.json`)
 
+> **IDE Autocomplete:** Include `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` at the top of `manifest.json` (safe to leave in signed bundles; full guide at `https://kest.sh/reference/manifest-schema/`).
+
 | Field | Values / Default | Runtime Effect |
 | :--- | :--- | :--- |
 | `sensitivity` | `"public"` \| `"internal"` \| `"sensitive"` | Classification metadata. **Not exposed on `Kest::Tool` in Cedar** — add `"sensitive_data"` to `adds_taints` to trigger Lethal Trifecta protection. |

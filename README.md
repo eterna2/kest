@@ -157,10 +157,11 @@ await dispatch_tool(session, "grant_iam_role", {"role": "admin"})  # -> CONFUSED
 
 Every tool and agent is explicitly classified in `manifest.json`, paired with Cedar 4.15 authorization rules in `policy.cedar`:
 
-`policy-bundle/manifest.json`:
+`policy-bundle/manifest.json` (includes `$schema` for IDE autocomplete — see the [Manifest JSON Schema Reference](https://kest.sh/reference/manifest-schema/)):
 
 ```json
 {
+  "$schema": "https://kest.sh/schemas/manifest.v2.schema.json",
   "schema_version": "2.0",
   "bundle_epoch": 1,
   "revocation_epoch": 1,

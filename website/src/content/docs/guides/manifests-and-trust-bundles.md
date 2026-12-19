@@ -22,10 +22,13 @@ A `TrustBundle` separates duties across four independent key arrays (`EdDSA` or 
 
 ## 2. Anatomy of `manifest.json`
 
-Excerpt from `packages/kest-devtools/src/kest_devtools/templates/research/manifest.json`:
+> **IDE Autocomplete & Validation:** Add `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` at the top of `manifest.json` for live editor hints and typo checks (`kest-kernel` safely ignores `$schema`). See the full [Manifest JSON Schema (v2.0) Reference](/reference/manifest-schema/) or download [`/schemas/manifest.v2.schema.json`](/schemas/manifest.v2.schema.json).
+
+Excerpt from `packages/kest-devtools/src/kest_devtools/templates/research/manifest.json` (with optional `$schema` added):
 
 ```json
 {
+  "$schema": "https://kest.sh/schemas/manifest.v2.schema.json",
   "schema_version": "2.0",
   "bundle_epoch": 1,
   "revocation_epoch": 1,
@@ -139,4 +142,4 @@ Passing `--agent <agent_id>` verifies that the agent charter exists and is not i
 
 - **Dev keygen + manifest verify + CI checks:** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
 - **Live epoch rotation & revocation:** [Shadow Mode, Rollout & Revocation](/guides/production-rollout/) and [Shadow Mode Example](/examples/shadow-to-enforce-rollout/)
-- **Next:** [4. Writing Cedar 4.15 Policies](/guides/writing-cedar-policies/)
+- **Next:** [4. Writing Cedar 4.15 Policies](/guides/writing-cedar-policies/) · [Manifest JSON Schema (v2.0)](/reference/manifest-schema/)

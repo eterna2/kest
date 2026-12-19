@@ -109,6 +109,7 @@ export default defineConfig({
             { label: 'Python SDK (kest_runtime)', slug: 'reference/python-sdk' },
             { label: 'Framework Adapters', slug: 'reference/adapters' },
             { label: 'Rust Kernel FFI (kest_kernel)', slug: 'reference/rust-kernel-ffi' },
+            { label: 'Manifest JSON Schema (v2.0)', slug: 'reference/manifest-schema' },
             { label: 'Denial Codes (30 Variants)', slug: 'reference/denial-codes' },
             { label: 'kest CLI Reference', slug: 'reference/cli' },
           ],
