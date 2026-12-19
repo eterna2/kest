@@ -1,6 +1,6 @@
 # Contributing to Kest
 
-Thank you for helping harden AI agent infrastructure. Kest `v2.0.0` uses a polyglot **Rust + Python + Astro/Starlight** monorepo orchestrated by [proto](https://moonrepo.dev/proto) and [moon](https://moonrepo.dev/moon).
+Thank you for helping harden AI agent infrastructure. Kest `v2.0.x` uses a polyglot **Rust + Python + Astro/Starlight** monorepo orchestrated by [proto](https://moonrepo.dev/proto) and [moon](https://moonrepo.dev/moon).
 
 ---
 
@@ -30,7 +30,7 @@ proto run moon -- ci
 | `packages/kest/` | Top-level PyPI meta-package (`kest`, `[cli]`, `[all]`) re-exporting `kest_runtime` | Base install pulls `kest-runtime` only (no CLI/dev dependencies); verified by `test_kest_meta.py`. |
 | `packages/kest-runtime/` | Python runtime SDK, SQLite WAL store, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
 | `packages/kest-devtools/` | `kest` CLI, offline ledger audit tools, bundled skills (`skills/` -> `_bundled_skills`) | Skills must validate cleanly via `proto run moon -- run kest-devtools:validate-skills`. |
-| `examples/` | 5 focused `main.py` examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`) + 2 E2E suites (`research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
+| `examples/` | 8 runnable offline examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
 | `tests/bdd/` | 32 Outside-In BDD scenarios across all user journeys (27 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
 | `website/` | Astro + Starlight (`kest.sh`) docs portal, API reference & blog | Cross-platform Bun build (`dist/` static export). |
 | Git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) | Historical Kest `v0.3.x` snapshot | Preserved as an immutable git tag (removed from `main`). |
@@ -100,7 +100,17 @@ Each published PyPI distribution has its own dedicated GitHub Actions release wo
 
 ---
 
-## 7. Pull Request Checklist
+## 7. Community Standards, Governance & DCO
+
+- **Code of Conduct:** All contributors must follow [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md).
+- **Governance & Roles:** Decision-making, maintainer roles, and co-maintainer nomination criteria are documented in [`GOVERNANCE.md`](GOVERNANCE.md).
+- **Roadmap:** Planned milestones and non-goals are tracked in [`ROADMAP.md`](ROADMAP.md).
+- **Security Assurance Case:** Threat model, trust boundaries, and weakness mitigations live in [`docs/security/assurance-case.md`](docs/security/assurance-case.md).
+- **DCO (Optional):** Contributors are encouraged to sign off commits (`git commit -s`) certifying compliance with the [Developer Certificate of Origin](https://developercertificate.org/).
+
+---
+
+## 8. Pull Request Checklist
 
 - [ ] `proto run moon -- ci` passes cleanly
 - [ ] `pytest tests/bdd -v` passes all 32 scenarios with `0` skipped

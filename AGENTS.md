@@ -17,7 +17,7 @@ Primary AI-agnostic instruction file for **Kest v2** across Antigravity (`agy`),
   - Historical Brainstorm Brief (Superseded on package layout, CLI placement & wheel targets by `kest-v2-architecture.md`): [`concepts_brief.md`](./concepts_brief.md)
   - Harness & Antigravity Research: [`docs/research/agent-harness-integrations.md`](./docs/research/agent-harness-integrations.md) · [`docs/research/antigravity-autonomous-setup.md`](./docs/research/antigravity-autonomous-setup.md)
   - Superseded Stage-0 Baselines: [`docs/designs/kest-v2-concepts-brief.md`](./docs/designs/kest-v2-concepts-brief.md) · [`docs/redesign/KEST-V2-REQUIREMENTS.md`](./docs/redesign/KEST-V2-REQUIREMENTS.md)
-- **Archived v0.3 Reference:** Legacy code, docs, specs (`spec/SPEC-v0.3.0.md`), and prior `.agents/` files live under [`archived/v0.3/`](./archived/v0.3/). **NEVER modify `archived/v0.3/`** or re-introduce v0.3 anti-patterns (`configure()` globals, `LabFallbackBaggageProvider`, `kest.jwt` in baggage, un-evaluated `enterprise_policies`).
+- **Historical v0.3 Reference:** Legacy `v0.3.x` code, docs, and specs (`spec/SPEC-v0.3.0.md`) were removed from `main` and remain preserved read-only at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1). Never re-introduce v0.3 anti-patterns (`configure()` globals, `LabFallbackBaggageProvider`, `kest.jwt` in baggage, un-evaluated `enterprise_policies`).
 
 ---
 
@@ -56,4 +56,5 @@ All runtimes are pinned in [`.prototools`](./.prototools) and orchestrated via [
 - **Zero Globals & Sans-IO Kernel:** Keep `kest-kernel` pure-data with zero FFI callbacks to host runtimes; encapsulate runtime state in explicit scoped instances (`KestRuntime`).
 - **No Secrets in Telemetry or Baggage:** Never emit raw JWTs, API keys, passwords, or unredacted PII into OTel `baggage`, span attributes, or logs.
 - **Docs, Examples, & Pre-Release Parity:** Any breaking or public API/CLI/skill change MUST update `examples/`, `website/src/content/`, and `README.md` in the same change, and pass `proto run moon -- run kest-monorepo:verify-release-docs-and-examples` before release.
+- **OpenSSF Scorecard, Best Practices & Governance Docs:** Follow [`.agents/rules/security-invariants.md`](./.agents/rules/security-invariants.md) and [`.agents/rules/openssf-best-practices.md`](./.agents/rules/openssf-best-practices.md) — pin GitHub Actions to 40-char SHAs, never create another `security.md` file shadowing root `SECURITY.md`, never weaken security/coverage gates, and keep `SECURITY.md`, `docs/security/assurance-case.md`, `GOVERNANCE.md`, `CODE_OF_CONDUCT.md`, `ROADMAP.md`, `CONTRIBUTING.md`, and `CHANGELOG.md` synchronized.
 - **Keep Instructions Concise:** Modular rules live in `.agents/rules/` (with `snake_case` `trigger:` frontmatter); multi-step procedures live in `.agents/skills/*/SKILL.md`.

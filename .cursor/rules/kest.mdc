@@ -4,7 +4,7 @@ globs: "**/*"
 alwaysApply: true
 ---
 
-Follow all workspace rules in `AGENTS.md`, `.agents/rules/security.md`, and `.agents/rules/architecture.md`.
+Follow all workspace rules in `AGENTS.md`, `.agents/rules/security-invariants.md`, and `.agents/rules/architecture.md`.
 
 - Run builds, tests, and checks via `proto` and `moon` (`proto run moon -- run <project>:<task>`).
 - Never modify files under `archived/`.
