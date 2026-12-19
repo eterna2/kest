@@ -391,3 +391,19 @@
   - `proto run uv -- run --no-sync pytest tests/bdd -v`: **`30/30` passed** (`0` skipped).
   - `proto run moon -- ci`: exited `0` (`79` actions completed across Rust kernel, PyO3 bindings, Python SDK, DevTools, 7 examples, `website`, `bdd-m1`, and `bdd-m2`).
   - `git diff --name-only -- archived/ crates/kest-kernel/ packages/kest-runtime/ pyproject.toml uv.lock`: empty.
+
+---
+
+## Spec 1 — SQLite Ledger Lifecycle, Rotation, Backup & Async OTLP Export (`docs/designs/sqlite-ledger-lifecycle.md`)
+
+| Wave | Roles | Outcome & Findings | Scope / Key Deliverables |
+|---|---|---|---|
+| **Wave 0** | Helium Actor | Spec status promoted `Proposed` → `Approved` | [`docs/designs/sqlite-ledger-lifecycle.md`](../designs/sqlite-ledger-lifecycle.md) |
+| **Wave 1** | Carbon Actor + Carbon Critic | **`PASS`** (`0B \| 0M \| 2 optional Nits`) | `crates/kest-kernel` (`verify_segment_meta`, `verify_ledger_chain_with_options`, `SegmentMetaClaims`) & `crates/kest-py` PyO3 bindings/stubs |
+| **Wave 2** | Carbon Actor + Helium Helper + Carbon Critic | **`PASS`** (`0B \| 0M \| 0N`) | `stores/{base.py, _engine.py, memory.py}`, `coordinator.py`, `otel.py` (Phase A), `runtime.py`, Phase A re-exports, test doubles, `test_sqlite_wal.py:88` |
+| **Wave 3** | Carbon Actor + Carbon Critic | **`FAIL` (`4M \| 3N`) → fix → `PASS`** (`0B \| 0M \| 0N`) | `stores/{_lock.py, _archive.py, sqlite_store.py}`, `tests/test_sqlite_rotation.py` |
+| **Wave 4A** | Neon Actor + Carbon Critic | **`FAIL` (`1M \| 2N`) → fix → `PASS`** (`0B \| 0M \| 0N`) | `kest-devtools/{verify.py, explain.py, cli.py}`, `tests/test_verify_multisegment.py` |
+| **Wave 4B** | Neon Actor + Carbon Critic | **`FAIL` (`2M \| 2N`) → fix → `PASS`** (`0B \| 0M \| 0N`) | `stores/siem.py`, `otel.py` (Phase B), `sqlite_store.py` (tailer wiring), `tests/test_siem_tailer.py` |
+| **Wave 4C** | Helium Actor | Completed | Phase B public re-exports & `test_runtime_unit.py` import fix |
+| **Wave 5** | Neon Actor + Helium Actor + Neon Critic | **`PASS`** (`0B \| 0M \| 4N resolved`) | Docs, website guide (`guides/sqlite-ledger-operations`), reference docs, skill reference, sidebar (`website/astro.config.mjs`), `ROADMAP.md`, `CHANGELOG.md`, and this audit log |
+| **Post-CI Fix** | Execution Model | Fixed 4 `moon ci` failures | `kest-runtime` mypy fixes (`test_sqlite_rotation.py`, `test_sqlite_wal.py`), `shadow-to-enforce-rollout` `session_ttl_seconds=30 * 86_400`, explicit `bind_store_identity: bool = True` on `KestRuntime` / `from_bundle` for shared-store child subagents (`research-agent/app.py`, `test_uj_res_m1.py`, `test_uj_ops_m1.py`) + `store.close()` startup error cleanup, and spec/SDK doc sync |

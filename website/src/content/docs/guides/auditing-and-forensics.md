@@ -85,7 +85,7 @@ kest verify \
   --json
 ```
 
-Verifies every JWS entry signature, SQLite column consistency, and per-session Merkle DAG chain completely offline. Exits non-zero if any entry is tampered with or truncated.
+Verifies every JWS entry signature, SQLite column consistency, signed `segment_meta` generation chains, and per-session Merkle DAG chain completely offline. `--ledger` and `--witness-ledger` are repeatable and accept single `.db` files, flat `<db_path>.segments/` directories, or nested archive trees (`<agent>/<store>/`). Pass `--allow-archived-prefix` when inspecting a live `.segments/` directory whose earlier generations were already archived and unlinked (applied per stream only when `first_generation > 1`). Check `segments_verified` and `segment_chain_verified` (`true` / `false` / `null`) in the JSON output. Exits non-zero if any entry is tampered with, missing, or truncated.
 
 ### 2. Payload-Free Causal Timeline (`kest explain`)
 
@@ -98,12 +98,13 @@ kest explain \
   --json
 ```
 
-Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `action_kind`, `tool_id`, `zone_id`, `denial_code`, `matched_cedar_rule_ids`, `bundle_epoch`, `approval_jti`) plus `causal_summary`:
+`--ledger` also accepts repeatable `.db` files and rotated directories (with optional `--allow-archived-prefix`). Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `action_kind`, `tool_id`, `zone_id`, `denial_code`, `matched_cedar_rule_ids`, `bundle_epoch`, `approval_jti`) plus `causal_summary`:
 
 - `first_untrusted_entry_id`: exact ledger row that first tainted the session.
 - `locked_coi_groups`: active Chinese Wall zone locks.
 - `denied_entry_id` & `denial_code`: first `DENY` (or `SHADOW_WOULD_DENY` if no hard deny occurred).
 - `bundle_epoch_changes`: live `reload_bundle` transitions observed mid-session.
+- `session_state_complete`: `true` only when `session_state` from the highest generation containing the session covers `next_seq >= max_seq + 1`.
 
 ## Common Pitfalls
 
@@ -115,5 +116,6 @@ Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `acti
 
 - **Every CLI CI gate end-to-end (`dev-keygen`, `manifest verify`, `policy check`, `audit static`, `audit runtime`, `skills install`):** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
 - **Bidirectional `--witness-ledger` verification + `kest explain` canary check:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/) · [Enterprise Research Agent (E2E)](/examples/research-agent/)
+- **Multi-segment rotation, archival & cold-PVC restore:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
 - **Engineering Deep Dive:** [Tamper-Evident Forensics with Merkle DAGs](/blog/tamper-evident-agent-forensics-merkle-dags/)
-- **Next:** [Bundled Agent Skills](/guides/agent-skills/)
+- **Next:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)

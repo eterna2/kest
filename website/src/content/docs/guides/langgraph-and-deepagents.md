@@ -177,7 +177,7 @@ deep_agent = create_deep_agent(
 )
 ```
 
-For `result_return` to update the parent scope cleanly, `child_runtime` and `runtime` must share the same `SessionStateStore` (see [Subagents & Quarantined Returns](/guides/subagents-and-lineage/)).
+For `result_return` to update the parent scope cleanly, `child_runtime` and `runtime` must share the same `SessionStateStore` (see [Subagents & Quarantined Returns](/guides/subagents-and-lineage/)). When sharing a `SqliteCoalescedStore`, pass `bind_store_identity=False` on `child_runtime = KestRuntime.from_bundle(...)` so store ownership stays bound to the parent workload (otherwise `configure_identity()` raises `ValueError`).
 
 ## Common Pitfalls
 

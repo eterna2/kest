@@ -2,9 +2,9 @@
 
 **Give Python AI agents autonomy without unbounded blast radius.**
 
-Kest (`v2.0.1`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
+Kest (`v2.1.0`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
 
-[Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [8 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
+[Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [9 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
 
 [![Website - kest.sh](https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white)](https://kest.sh)
 [![PyPI - kest](https://img.shields.io/pypi/v/kest?label=kest)](https://pypi.org/project/kest/)
@@ -32,7 +32,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 - **Security, Platform & DevSecOps Teams** — Signed `AgentManifest` charters, non-bypassable Stage 1B invariants, Cedar 4.15 policies, CI policy checks, and static/runtime bypass audits.
 - **Compliance, Risk & Incident Response** — Tamper-evident SQLite WAL Merkle DAG ledgers (`kest.db`) with offline signature verification (`kest verify`) and causal explanations (`kest explain`).
 
-| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.0.1`)** |
+| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.1.0`)** |
 | :--- | :--- | :--- | :--- |
 | **Determinism** | Probabilistic; vulnerable to jailbreaks & formatting tricks | Deterministic on per-request identity only | **Deterministic fail-closed Rust kernel** with closed `DenialCode` taxonomy |
 | **Session-Aware Taint & Lineage** | Blind to prior tool hops & subagent trees | Stateless across tool calls | **Tracks full session lineage, taints, COI zones & parent→child attenuation** |
@@ -433,7 +433,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
 
 - **DevSecOps On-Call Agent** ([Blog Walkthrough](https://kest.sh/blog/anatomy-of-a-hardened-devsecops-agent/) · [`examples/devsecops-agent/`](examples/devsecops-agent/)) — Incident-response agent triaging PagerDuty alerts, poisoned external PR comments, SSRF attempts, and human-approved `restart_service` vs. Stage 1B Confused Deputy blocks.
 - **Equity Research Multi-Agent (`DeepAgents`)** ([Blog Walkthrough](https://kest.sh/blog/anatomy-of-a-hardened-research-agent/) · [`examples/research-agent/`](examples/research-agent/)) — Quarantined `filing-reader` subagent, `Lethal Trifecta` exfiltration blocks, and `Chinese Wall` isolation between Client A and Client B deal memos.
-- **6 Focused Integration Demos** ([All Examples on kest.sh](https://kest.sh/examples/overview/) · [`examples/`](examples/)): `minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, and `ci-audit-and-policy-check`.
+- **7 Focused Integration Demos** ([All Examples on kest.sh](https://kest.sh/examples/overview/) · [`examples/`](examples/)): `minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, and `sqlite-ledger-lifecycle`.
 
 ---
 
@@ -506,7 +506,7 @@ Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%`
 | [`packages/kest/`](packages/kest/) | Top-level PyPI meta-package (`pip install kest` / `kest[cli]`, re-exporting `kest_runtime`). |
 | [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`), plus `FastAPI`, `HTTPX`, `LangGraph`, and `MCP v2` adapters. |
 | [`packages/kest-devtools/`](packages/kest-devtools/) | `kest` developer CLI, offline verifier/explainer, static & runtime auditors, and 3 bundled skills. |
-| [`examples/`](examples/) | 8 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
+| [`examples/`](examples/) | 9 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `sqlite-ledger-lifecycle`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
 | [`tests/bdd/`](tests/bdd/) | 32 Outside-In BDD scenarios (`UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, `UJ-M2`). |
 | [`website/`](website/) | Astro + Starlight docs portal, API reference, and Engineering Blog targeting [`https://kest.sh`](https://kest.sh). |
 

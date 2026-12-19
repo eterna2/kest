@@ -167,22 +167,42 @@ fn verify_manifest_only(
 }
 
 #[pyfunction]
+#[pyo3(signature = (trust_bundle_json, ledger_entries_jws, witness_entries_jws, allow_archived_prefix = false))]
 fn verify_ledger_chain(
     py: Python<'_>,
     trust_bundle_json: &str,
     ledger_entries_jws: Vec<String>,
     witness_entries_jws: Vec<Vec<String>>,
+    allow_archived_prefix: bool,
 ) -> PyResult<String> {
     let result: Result<String, String> = py.detach(|| {
         let trust_bundle: TrustBundle = serde_json::from_str(trust_bundle_json)
             .map_err(|e| format!("invalid trust_bundle_json: {e}"))?;
-        let res = kest_kernel::verify_ledger_chain(
+        let res = kest_kernel::verify_ledger_chain_with_options(
             &trust_bundle,
             &ledger_entries_jws,
             &witness_entries_jws,
+            allow_archived_prefix,
         )
         .map_err(|e| format!("{}: {}", e.code, e.message))?;
         serde_json::to_string(&res).map_err(|e| format!("failed to serialize ledger result: {e}"))
+    });
+    result.map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
+fn verify_segment_meta(
+    py: Python<'_>,
+    trust_bundle_json: &str,
+    segment_meta_jws: &str,
+) -> PyResult<String> {
+    let result: Result<String, String> = py.detach(|| {
+        let trust_bundle: TrustBundle = serde_json::from_str(trust_bundle_json)
+            .map_err(|e| format!("invalid trust_bundle_json: {e}"))?;
+        let claims = kest_kernel::verify_segment_meta(&trust_bundle, segment_meta_jws)
+            .map_err(|e| format!("{}: {}", e.code, e.message))?;
+        serde_json::to_string(&claims)
+            .map_err(|e| format!("failed to serialize segment_meta claims: {e}"))
     });
     result.map_err(PyValueError::new_err)
 }
@@ -200,6 +220,7 @@ fn _kest_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_mcp_request_sha256, m)?)?;
     m.add_function(wrap_pyfunction!(verify_manifest_only, m)?)?;
     m.add_function(wrap_pyfunction!(verify_ledger_chain, m)?)?;
+    m.add_function(wrap_pyfunction!(verify_segment_meta, m)?)?;
     Ok(())
 }
 

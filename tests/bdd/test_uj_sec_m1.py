@@ -13,7 +13,7 @@ from kest_runtime import (
     KestRuntime,
     SqliteCoalescedStore,
 )
-from kest_runtime.coordinator import _extract_unverified_jws_payload
+from kest_runtime.stores._engine import _extract_unverified_jws_payload
 
 from tests.bdd.conftest import (
     MANDATORY_SPAN_ATTRIBUTES,

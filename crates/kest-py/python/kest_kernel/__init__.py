@@ -10,6 +10,7 @@ from kest_kernel._kest_kernel import (
     sign_jws_jcs,
     verify_ledger_chain,
     verify_manifest_only,
+    verify_segment_meta,
 )
 
 __all__ = [
@@ -24,4 +25,5 @@ __all__ = [
     "sign_jws_jcs",
     "verify_ledger_chain",
     "verify_manifest_only",
+    "verify_segment_meta",
 ]

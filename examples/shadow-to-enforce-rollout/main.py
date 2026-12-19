@@ -167,7 +167,7 @@ async def main() -> None:
         trust_bundle_path = tmp_path / "trust_bundle.json"
         trust_bundle_path.write_text(trust_bundle_json, encoding="utf-8")
 
-        store = SqliteCoalescedStore(db_path, synchronous="FULL")
+        store = SqliteCoalescedStore(db_path, synchronous="FULL", session_ttl_seconds=30 * 86_400)
         await store.initialize()
         try:
             runtime = KestRuntime.from_bundle(

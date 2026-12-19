@@ -47,6 +47,7 @@ def _load_runtime(
     agent_id: str,
     clock: Callable[[], int],
     telemetry: KestTelemetry | None = None,
+    bind_store_identity: bool = True,
 ) -> KestRuntime:
     trust_json = (keys_dir / "trust_bundle.json").read_text(encoding="utf-8")
     manifest_jws = (keys_dir / "manifest.jws").read_text(encoding="utf-8")
@@ -71,6 +72,7 @@ def _load_runtime(
         coordinator=CoalescedCommitCoordinator(store),
         clock=clock,
         telemetry=telemetry,
+        bind_store_identity=bind_store_identity,
     )
 
 
@@ -292,21 +294,25 @@ async def build_research_lead_agent(
 ) -> ResearchLeadAgent:
     store = SqliteCoalescedStore(db_path, synchronous="FULL")
     await store.initialize()
-
-    runtime = _load_runtime(
-        keys_dir=keys_dir,
-        store=store,
-        agent_id="research-lead",
-        clock=clock,
-        telemetry=telemetry,
-    )
-    child_runtime = _load_runtime(
-        keys_dir=keys_dir,
-        store=store,
-        agent_id="filing-reader",
-        clock=clock,
-        telemetry=telemetry,
-    )
+    try:
+        runtime = _load_runtime(
+            keys_dir=keys_dir,
+            store=store,
+            agent_id="research-lead",
+            clock=clock,
+            telemetry=telemetry,
+        )
+        child_runtime = _load_runtime(
+            keys_dir=keys_dir,
+            store=store,
+            agent_id="filing-reader",
+            clock=clock,
+            telemetry=telemetry,
+            bind_store_identity=False,
+        )
+    except BaseException:
+        await store.close()
+        raise
     http_client = create_kest_async_client(
         runtime,
         inner_transport=env.http_transport,

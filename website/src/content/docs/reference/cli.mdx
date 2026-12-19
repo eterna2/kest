@@ -29,38 +29,66 @@ kest dev-keygen \
 | `--bundle-id <STR>` | `dev-local` | Identifier written into `trust_bundle.json`. |
 | `--sign-dir <PATH>` | `None` | Directory containing unsigned `manifest.json` & `policy.cedar` to sign into `--out` as `manifest.jws` & `policy.jws`. |
 
+**JSON output fields (always emitted):** `bundle_id`, `alg`, `not_after`, `trust_bundle`, `keys`, `kids`, `ledger_issuer_id` (plus `signed_bundles` when `--sign-dir` is passed).
+
 ---
 
 ## `kest verify`
 
-Verify SQLite ledger JWS signatures, per-session Merkle DAG hash chains, and optional peer witness ledgers offline.
+Verify SQLite ledger JWS signatures, signed `segment_meta` generation chains, per-session Merkle DAG hash chains, and optional peer witness ledgers offline.
 
 ```bash
 kest verify \
-  --ledger <DB_PATH> \
+  --ledger <DB_OR_DIR_PATH> [--ledger <DB_OR_DIR_PATH> ...] \
   --trust-bundle <JSON_PATH> \
-  [--witness-ledger <DB_PATH> ...] \
+  [--witness-ledger <DB_OR_DIR_PATH> ...] \
+  [--allow-archived-prefix] \
   [--json]
 ```
 
-**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `witness_checks` (`list`), `failures` (`list`).
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--ledger <PATH>` | Required (repeatable) | Single `.db` file, multiple explicit `.db` files, flat `<db_path>.segments/` directory, or nested archive directory (`<agent>/<store>/`). Temporary files matching `*.tmp`, `*.db.tmp`, or `*.db.tmp.*` are excluded during directory discovery (and refused directly with exit `2`). |
+| `--trust-bundle <PATH>` | Required | Path to `trust_bundle.json`. |
+| `--witness-ledger <PATH>` | Optional (repeatable) | Peer `.db` files or rotated directories for cross-service tail-truncation verification. Files containing `segment_meta` rows are grouped **globally by `store_id`** across all `--witness-ledger` arguments (`peer_ledger` labeled `<first_matching_witness_arg> (store_id=<store_id>)`), while unrotated files stay standalone. |
+| `--allow-archived-prefix` | `false` | Permit rotated streams whose earliest surviving generation is `> 1` (e.g., a live `.segments/` directory after older generations were archived and unlinked). Applied per stream only when `first_generation > 1` so unrotated or generation-1 ledgers still require `seq == 0`. |
+| `--json` | `false` | Emit machine-readable JSON on stdout. |
+
+**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `segments_verified` (`int`), `segment_chain_verified` (`bool | null` — `false` on any primary or witness segment-chain failure; otherwise `true` if the primary stream contains `segment_meta` rows, or `null` if the primary ledger is unrotated), `witness_checks` (`list`), `failures` (`list`).
+
+**Exit codes (`1` vs `2`):**
+- **`0`:** `merkle_verified == true` (all entries, `segment_meta` chains, and peer witness checks verified).
+- **`1`:** Verification failure (emitted as JSON when `--json` is passed) — tampered rows, invalid `seal_jws`, generation gap or missing `gen-000001` prefix (without `--allow-archived-prefix`), `prev_segment_sha256` / `merkle_entries_digest` mismatch, witness failure, or a `store_id`/`agent_id` mismatch inside a single flat directory or across repeatable `--ledger` flags.
+- **`2`:** Usage error emitted on stderr — missing/empty path, direct `.tmp` file, unreadable/corrupt SQLite or `trust_bundle.json`, or a single `--ledger <dir>` spanning multiple subdirectories with distinct `store_id`s (target `<archive_root>/<agent>/<store>/` instead).
 
 ---
 
 ## `kest explain`
 
-Reconstruct an offline, payload-free causal timeline for a Kest session from a SQLite ledger.
+Reconstruct an offline, payload-free causal timeline for a Kest session from a single SQLite ledger or a multi-segment rotated stream.
 
 ```bash
 kest explain \
-  --ledger <DB_PATH> \
+  --ledger <DB_OR_DIR_PATH> [--ledger <DB_OR_DIR_PATH> ...] \
   --session-id <SESSION_ID> \
   --trust-bundle <JSON_PATH> \
   [--limit <N>] \
+  [--allow-archived-prefix] \
   [--json]
 ```
 
-**JSON output fields:** `session_id`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`), and bounded `events` list (`--limit`).
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--ledger <PATH>` | Required (repeatable) | Single `.db` file, repeatable `.db` files, flat `.segments/` directory, or nested archive directory. |
+| `--session-id <STR>` | Required | Non-empty session identifier to explain. |
+| `--trust-bundle <PATH>` | Required | Path to `trust_bundle.json`. |
+| `--limit <INT>` | `None` | Optional maximum number of events in `events` (must be `>= 1`). |
+| `--allow-archived-prefix` | `false` | Permit explaining a session in a rotated stream starting at `generation > 1` whose earliest entries were archived. |
+| `--json` | `false` | Emit bounded payload-free causal summary JSON on stdout. |
+
+**JSON output fields:** `session_id`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`, `session_state_complete`), and bounded `events` list (`--limit`). `session_state_complete` is `true` only when `session_state` from the highest generation containing the session has `next_seq >= max_seq + 1`.
+
+**Exit codes (`1` vs `2`):** Exits **`0`** on verified reconstruction, **`1`** on missing session, `segment_meta` / signature verification failure, or single-directory `store_id`/`agent_id` mismatch (emitting empty payload JSON with `session_state_complete: false` when `--json` is passed), and **`2`** on usage errors (missing/empty paths, `--limit < 1`, direct `.tmp` file, or multi-subdirectory `--ledger <dir>` spanning multiple `store_id`s).
 
 ---
 
@@ -85,11 +113,13 @@ kest manifest verify \
 | `--agent <STR>` | Optional `agent_id` charter filter and expiry check. |
 | `--json` | Emit machine-readable JSON (`valid`, `bundle_epoch`, `revocation_epoch`, `agents`, `error_code`). |
 
+**Exit codes:** `0` when `valid` is `true`, `1` when invalid, `2` on usage error.
+
 ---
 
 ## `kest policy check`
 
-Compare signed base vs candidate policy/manifest directories and replay golden security fixtures (`kest-policy-diff.json`).
+Compare a signed base bundle directory against a candidate directory (unsigned `manifest.json` + `policy.cedar`, preferred if present, or signed `.jws`) and replay golden security fixtures (`--fixtures` accepts a `.json` file or directory of `*.json`; writes `kest-policy-diff.json`).
 
 ```bash
 kest policy check \
@@ -119,7 +149,9 @@ kest audit static \
   [--json]
 ```
 
-**JSON output fields:** `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `findings` (tool inventory defaults to `--inventory kest-inventory.json`). Fails non-zero on unwrapped tools or banned direct network egress.
+`--trust-bundle` is required when passing signed `.jws` manifest or policy files (unsigned `manifest.json` + `policy.cedar` drafts compile with ephemeral keys).
+
+**JSON output fields:** `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `findings` (tool inventory defaults to `--inventory kest-inventory.json`). Exits `0` only when `unwrapped_tools == 0`, `unclassified_tools == 0`, and `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, and `findings` are all empty (exits `1` otherwise; `2` on usage error).
 
 ---
 
@@ -131,7 +163,7 @@ Execute `pytest` with the `kest_devtools.audit.runtime_tripwire` plugin enabled 
 kest audit runtime tests/ -v
 ```
 
-Security guardrail: refuses `--noconftest` or any `-p` / `--plugin=` option combining `no:` and `runtime_tripwire` (exits with code `2`).
+Security guardrail: refuses `--noconftest` or any `-p` / `--plugin` / `--plugin=` option (including separate-arg `-p <arg>` or `--plugin <arg>`) combining `no:` and `runtime_tripwire` (exits with code `2`). Otherwise passes through `pytest`'s exit code.
 
 ---
 
@@ -145,3 +177,7 @@ kest skills install \
   --dest <REPO_ROOT> \
   [--force]
 ```
+
+`--dest` must already exist (exits with code `2` otherwise); `--force` is required to overwrite previously installed Kest customer skills.
+
+**JSON output fields (always emitted):** `harness`, `dest_dir`, `installed_skills`, `checksum_file`, `files_hashed`.

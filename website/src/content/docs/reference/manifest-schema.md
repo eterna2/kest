@@ -77,11 +77,11 @@ If you prefer not to include `"$schema"` inside signed manifest JSON payloads, m
 
 Used by `child_runtime.result_return(..., quarantine_schema_id="...")` to prevent untrusted subagents from smuggling raw prompt text back to privileged parents. Loose schemas fail bundle loading with `UNSAFE_QUARANTINE_SCHEMA`.
 
-- **Allowed `type` values:** `boolean`, `integer`, `number`, `string`, `array`, `object` (every `object` node **must** declare `"additionalProperties": false`).
+- **Allowed `type` values:** `boolean`, `integer`, `number`, `string`, `array`, `object` (every `object` node **must** declare `"additionalProperties": false` and `"properties"`).
 - **10 forbidden keywords:** `$ref`, `$defs`, `definitions`, `oneOf`, `anyOf`, `allOf`, `not`, `patternProperties`, `unevaluatedProperties`, `additionalItems`.
 - **Max nesting depth:** `4`.
-- **Strings:** either `enum` (`1–64` items, `1–64` bytes each; cannot mix with `pattern`) **or** anchored `pattern` (`^...$`, `<= 64` chars, no top-level `|`, no trivial wildcards; runtime value cap `256` bytes).
-- **Arrays & numbers:** `array` requires homogeneous `items` and `maxItems` (`1–32`); `integer`/`number` require finite `minimum` and `maximum`.
+- **Strings:** either `enum` (`1–64` items, `1–64` bytes each; cannot mix with `pattern`) **or** anchored `pattern` (`^...$`, `<= 64` chars, no top-level `|`, no trivial wildcards, must reject unconstrained-prose probes such as `"\x00\n<arbitrary-unconstrained-prose>"` and `"arbitrary!@#prose\t123"`; runtime value cap `256` bytes).
+- **Arrays & numbers:** `array` requires homogeneous `items` and `maxItems` (`1–32`); `integer` requires integer `minimum` and `maximum` (`i64`), and `number` requires finite `minimum` and `maximum`.
 
 ---
 
@@ -93,7 +93,7 @@ Used by `child_runtime.result_return(..., quarantine_schema_id="...")` to preven
 | `adds_taints` | No | `string[]` | `[]` | Stamped on the session scope on `Allow` before execution (e.g., `["untrusted_input"]`, `["sensitive_data"]`). |
 | `egress_class` | Yes | `"none"` \| `"implicit_egress"` \| `"explicit_egress"` | — | Non-`"none"` tools participate in Lethal Trifecta checks and agent `allowed_egress_classes` ceilings. |
 | `mutation_class` | Yes | `"none"` \| `"privileged_mutation"` | — | `"privileged_mutation"` triggers `CONFUSED_DEPUTY_BLOCK` when tainted with `"untrusted_input"`. |
-| `allow_private_egress` | No | `boolean` | `false` | Allows RFC1918 private IPs in `KestAsyncTransport`. Loopback, link-local (`169.254.169.254`), `0.0.0.0/8`, CGNAT, and `::ffff:*` remain unconditionally blocked. |
+| `allow_private_egress` | No | `boolean` | `false` | Allows RFC1918 private IPs in `KestAsyncTransport`. Loopback, link-local (`169.254.169.254`), `0.0.0.0/8`, CGNAT, multicast, unspecified, reserved, and `::ffff:*` remain unconditionally blocked. |
 | `max_response_bytes` | No | `integer >= 1` \| `null` | `1048576` | Hard cap enforced by `KestAsyncTransport` and `permit.inspect_response(...)` (`RESPONSE_SIZE_EXCEEDED`). |
 | `zone_mode` | Yes | `ZoneMode` object | — | Discriminated on `kind`: `"none"`, `"static"`, or `"two_phase"`. |
 
@@ -101,7 +101,7 @@ Used by `child_runtime.result_return(..., quarantine_schema_id="...")` to preven
 
 - **`kind: "none"`:** tool is unscoped.
 - **`kind: "static"`:** fixed zone checked pre-execution (`{ "kind": "static", "zone": "Client_A" }`).
-- **`kind: "two_phase"`:** resolves zone dynamically from request args and validates response JSON inside `permit.inspect_response(...)`:
+- **`kind: "two_phase"`:** resolves zone dynamically from request args and validates response JSON inside `permit.inspect_response(...)` (`POST_RESPONSE_ZONE_VIOLATION` locks session in `enforce` mode only; `UNTAGGED_MULTITENANT_RESPONSE` locks session in **both `shadow` and `enforce` modes**):
   - `request_arg_pointer`: RFC 6901 pointer into tool args — **no `*` wildcard** (e.g., `"/account_id"`).
   - `require_precall_scope` *(default `false`)*: require `request_arg_pointer` to resolve before execution.
   - `pointer`: RFC 6901 pointer into response JSON — **at most one `*` segment** (e.g., `"/records/*/account_id"`).
@@ -139,7 +139,7 @@ When compiling `manifest.jws`, `crates/kest-kernel/src/manifest.rs` also enforce
 3. **Signed identity requirement:** Every agent charter in a signed bundle must declare `>= 1` valid public JWK in `identities` with unique `kid`s matching `alg`.
 4. **Effective byte cap > 0:** `min(tool.max_response_bytes, zone_mode.max_response_bytes)` cannot be `0`.
 5. **Deep quarantine validation:** Enforces nesting depth `<= 4`, anchored regex syntax, no top-level `|`, no trivial wildcards, and no mixing `enum` with `pattern`.
-6. **RFC 6901 pointer validation:** Rejects invalid `~` escapes, empty pointers (`"/"`), `*` in `request_arg_pointer`, and more than one `*` segment in `pointer`.
+6. **RFC 6901 pointer validation:** Rejects pointers not starting with `/`, invalid `~` escapes, empty pointers (`"/"`), `*` in `request_arg_pointer`, and more than one `*` segment in `pointer`.
 
 ## Next Steps
 

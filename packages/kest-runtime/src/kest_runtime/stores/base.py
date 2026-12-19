@@ -1,12 +1,98 @@
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Protocol
 
 from kest_kernel import ExecutionPermitSpec, KernelEffect
 
 from kest_runtime.permit import ExecutionPermit
+
+_STORE_ID_RE = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
+
+
+@dataclass(frozen=True)
+class RotationConfig:
+    segment_max_bytes: int = 64 * 1024 * 1024
+    segment_max_entries: int = 100_000
+    segment_max_age_seconds: int = 3_600
+    soft_max_disk_bytes: int = 768 * 1024 * 1024
+    max_disk_bytes: int = 1_024 * 1024 * 1024
+    drain_headroom_bytes: int = 16 * 1024 * 1024
+    disk_check_interval_commits: int = 32
+    archive_retry_base_seconds: float = 1.0
+    archive_retry_max_seconds: float = 60.0
+    store_id: str | None = None
+
+    def __post_init__(self) -> None:
+        int_fields = (
+            ("segment_max_bytes", self.segment_max_bytes),
+            ("segment_max_entries", self.segment_max_entries),
+            ("segment_max_age_seconds", self.segment_max_age_seconds),
+            ("soft_max_disk_bytes", self.soft_max_disk_bytes),
+            ("max_disk_bytes", self.max_disk_bytes),
+            ("drain_headroom_bytes", self.drain_headroom_bytes),
+            ("disk_check_interval_commits", self.disk_check_interval_commits),
+        )
+        for name, val in int_fields:
+            if isinstance(val, bool) or not isinstance(val, int) or val <= 0:
+                raise ValueError(f"{name} must be a positive integer, got {val!r}")
+
+        float_fields = (
+            ("archive_retry_base_seconds", self.archive_retry_base_seconds),
+            ("archive_retry_max_seconds", self.archive_retry_max_seconds),
+        )
+        for name, fval in float_fields:
+            if (
+                isinstance(fval, bool)
+                or not isinstance(fval, (int, float))
+                or not math.isfinite(fval)
+                or fval <= 0
+            ):
+                raise ValueError(f"{name} must be a positive finite number, got {fval!r}")
+
+        if not (2 * self.segment_max_bytes <= self.soft_max_disk_bytes < self.max_disk_bytes):
+            raise ValueError(
+                "RotationConfig requires 2 * segment_max_bytes <= soft_max_disk_bytes < max_disk_bytes"
+            )
+        if self.archive_retry_base_seconds > self.archive_retry_max_seconds:
+            raise ValueError(
+                "RotationConfig requires archive_retry_base_seconds <= archive_retry_max_seconds"
+            )
+        if self.store_id is not None and (
+            not isinstance(self.store_id, str)
+            or _STORE_ID_RE.fullmatch(self.store_id) is None
+            or self.store_id in (".", "..")
+            or self.store_id.endswith(".")
+        ):
+            raise ValueError(f"invalid store_id: {self.store_id!r}")
+
+
+@dataclass(frozen=True)
+class SegmentArtifact:
+    generation: int
+    local_path: Path
+    archive_name: str
+    sha256: str
+    size_bytes: int
+    entry_count: int
+    agent_id: str
+    worker_instance_id: str
+    store_id: str
+    min_created_at_utc: int | None
+    max_created_at_utc: int | None
+    sealed_at_utc: int
+    seal_jws: str
+
+
+class ArchiveSink(Protocol):
+    async def archive_segment(self, artifact: SegmentArtifact) -> bool: ...
+
+
+SegmentSigner = Callable[[dict[str, Any]], str]
 
 
 @dataclass(frozen=True)
@@ -46,6 +132,7 @@ class LedgerRecord:
     entry_sha256: str
     jws_compact: str
     created_at_utc: int
+    trace_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -120,6 +207,9 @@ class SessionStateStore(Protocol):
         session_id: str,
         scope_id: str,
         now_utc: int,
+        *,
+        session_ttl_seconds: int | None = None,
+        allow_unseen_handoff: bool = False,
     ) -> SessionSnapshotData | None: ...
 
     async def get_epoch_watermarks(self) -> tuple[int, int]: ...
@@ -209,6 +299,7 @@ class LineageStore(Protocol):
 
 
 __all__ = [
+    "ArchiveSink",
     "CommitResult",
     "EntrySigner",
     "ExecutionPermitSpec",
@@ -217,6 +308,9 @@ __all__ = [
     "LedgerSignInput",
     "LineageStore",
     "ResponseGateResult",
+    "RotationConfig",
+    "SegmentArtifact",
+    "SegmentSigner",
     "SessionSnapshotData",
     "SessionStateStore",
     "ToolCallPermitContext",

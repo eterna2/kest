@@ -12,6 +12,7 @@ from kest_runtime.runtime import BundleRing, KestRuntime
 from kest_runtime.session import KestSession, SignerConfig, ToolSpec
 from kest_runtime.steering import freeze_initial_tools
 from kest_runtime.stores.base import (
+    ArchiveSink,
     CommitResult,
     EntrySigner,
     InflightIntentRecord,
@@ -19,14 +20,25 @@ from kest_runtime.stores.base import (
     LedgerSignInput,
     LineageStore,
     ResponseGateResult,
+    RotationConfig,
+    SegmentArtifact,
+    SegmentSigner,
     SessionSnapshotData,
     SessionStateStore,
     ToolCallPermitContext,
 )
 from kest_runtime.stores.memory import InMemoryCoalescedStore
+from kest_runtime.stores.siem import (
+    LedgerLogRecord,
+    LedgerLogSink,
+    OtelLogExporterSink,
+    OtlpHttpJsonLogSink,
+    TailerConfig,
+)
 from kest_runtime.stores.sqlite_store import SqliteCoalescedStore
 
 __all__ = [
+    "ArchiveSink",
     "BundleRing",
     "CoalescedCommitCoordinator",
     "CommitCoordinator",
@@ -41,16 +53,24 @@ __all__ = [
     "KestRuntime",
     "KestSession",
     "KestTelemetry",
+    "LedgerLogRecord",
+    "LedgerLogSink",
     "LedgerRecord",
     "LedgerSignInput",
     "LineageStore",
     "LocalKeyPopVerifier",
+    "OtelLogExporterSink",
+    "OtlpHttpJsonLogSink",
     "PermitState",
     "ResponseGateResult",
+    "RotationConfig",
+    "SegmentArtifact",
+    "SegmentSigner",
     "SessionSnapshotData",
     "SessionStateStore",
     "SignerConfig",
     "SqliteCoalescedStore",
+    "TailerConfig",
     "ToolCallPermitContext",
     "ToolSpec",
     "freeze_initial_tools",

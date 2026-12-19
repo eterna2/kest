@@ -85,7 +85,27 @@ async def test_sqlite_lazy_prune_and_approval_rollback_preservation(tmp_path: Pa
                 (now[0] - 5,),
             )
             wconn.execute(
-                "INSERT INTO session_state VALUES ('expired-sess', '2.0', 0, 0, '00', 'd', 'p', 10, '{}', '{}', '{}', '{}', '[]', 0, 0, 0, ?)",
+                """
+                INSERT INTO session_state (
+                    session_id,
+                    schema_version,
+                    state_version,
+                    next_seq,
+                    tip_hash,
+                    pinned_manifest_digest,
+                    pinned_policy_digest,
+                    pinned_bundle_epoch,
+                    scope_taints_json,
+                    scope_parents_json,
+                    scope_limits_json,
+                    coi_locks_json,
+                    observed_zones_json,
+                    is_locked,
+                    quarantined_returns,
+                    quarantined_return_bytes,
+                    expires_at_utc
+                ) VALUES ('expired-sess', '2.0', 0, 0, '00', 'd', 'p', 10, '{}', '{}', '{}', '{}', '[]', 0, 0, 0, ?)
+                """,
                 (now[0] - 5,),
             )
             wconn.execute("COMMIT")
@@ -306,7 +326,7 @@ async def test_sqlite_expired_multizone_twophase_locks_session(tmp_path: Path) -
         bad_lin = await rt.handoff_out(
             s_dummy, child_scope_id="victim-c", subject_agent_id="agent-a"
         )
-        from kest_runtime.coordinator import _extract_unverified_jws_payload
+        from kest_runtime.stores._engine import _extract_unverified_jws_payload
 
         bad_claims = _extract_unverified_jws_payload(bad_lin)
         assert bad_claims is not None

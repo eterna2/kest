@@ -41,7 +41,7 @@ async def guard(
 ## What Happens Inside the `async with` Block
 
 1. **Pre-execution evaluation:** `kest-kernel` runs Stage 1A (crypto/protocol), Stage 1B (hard invariants), and Stage 2 (Cedar 4.15) under the active `CompiledBundle`.
-2. **Write-ahead `INTENT` commit:** On `Allow`, Kest flushes the signed `INTENT` entry to `SqliteCoalescedStore` (`synchronous="FULL"`), marks the permit `_intent_flushed = True`, and binds it to the current `ContextVar` (`get_active_permit()`).
+2. **Write-ahead `INTENT` commit:** On `Allow`, Kest flushes the signed `INTENT` entry to `SqliteCoalescedStore` (`synchronous="FULL"` when configured; default is `"NORMAL"`), marks the permit `_intent_flushed = True`, and binds it to the current `ContextVar` (`get_active_permit()`).
 3. **Tool execution:** Your code runs inside the block. If you use `create_kest_async_client(runtime)`, it inspects `get_active_permit()` and refuses any request made outside an active permit (`EXECUTION_PERMIT_MISSING`).
 4. **Post-execution response gate:** Calling `await permit.inspect_response(raw_bytes)` transitions the permit to `PermitState.RETIRED`, enforces `max_response_bytes` (`RESPONSE_SIZE_EXCEEDED`), runs two-phase JSON pointer zone checks (`POST_RESPONSE_ZONE_VIOLATION` / `UNTAGGED_MULTITENANT_RESPONSE`), and commits the signed response outcome receipt.
 
@@ -67,7 +67,7 @@ Some tools (like CRM search) cannot tell you which tenant's records they will re
 async with runtime.guard(session, "search_crm", {"query": "pipeline"}) as permit:
     # Even if the caller passed Client_A, suppose the backend returned a Client_B row:
     raw_bytes = await crm_backend.search("pipeline")
-    # Raises KestDeniedError(DenialCode.POST_RESPONSE_ZONE_VIOLATION) AND sets session.is_locked = True
+    # Raises KestDeniedError(DenialCode.POST_RESPONSE_ZONE_VIOLATION) AND persists is_locked = True in the session store (SessionSnapshotData.is_locked)
     # before raw_bytes is ever decoded or returned to the LLM.
     await permit.inspect_response(raw_bytes)
     return raw_bytes.decode("utf-8")
@@ -90,7 +90,7 @@ frozen = runtime.freeze_initial_tools(session, catalog)
 # Filters out tools outside manifest `allowed_tools` and locks `session.frozen_tools`
 ```
 
-Calling `freeze_initial_tools` returns the filtered `tuple[ToolSpec, ...]` allowed by the agent's charter in `manifest.json`. See `examples/research-agent/app.py` for full Turn-1 binding with `deepagents.create_deep_agent`.
+Calling `freeze_initial_tools` returns the filtered `tuple[ToolSpec, ...]` allowed by the agent's charter in `manifest.json`. See `examples/research-agent/app.py` (`get_initial_tools`) for Turn-1 freezing alongside `deepagents.create_deep_agent`.
 
 ## Common Pitfalls
 

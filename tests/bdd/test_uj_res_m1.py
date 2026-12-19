@@ -506,6 +506,7 @@ async def test_UJ_RES_07_downward_subagent_narrowing_ephemeral_and_depth_cap(
             coordinator=CoalescedCommitCoordinator(store),
             clock=clock,
             telemetry=telemetry_capture.telemetry,
+            bind_store_identity=False,
         )
         s_parent = rt_lead.new_session("sess-res-07-a")
 
@@ -669,6 +670,7 @@ async def test_UJ_RES_08_taint_laundering_vs_quarantine_schema_return(
             coordinator=CoalescedCommitCoordinator(store),
             clock=clock,
             telemetry=telemetry_capture.telemetry,
+            bind_store_identity=False,
         )
 
         # Case 2: Valid no-egress quarantined return keeps parent clean
@@ -759,6 +761,7 @@ async def test_UJ_RES_08_taint_laundering_vs_quarantine_schema_return(
             coordinator=CoalescedCommitCoordinator(store),
             clock=clock,
             telemetry=telemetry_capture.telemetry,
+            bind_store_identity=False,
         )
         s_req = rt_req_lead.new_session("sess-res-08-req")
         lin_r = await rt_req_lead.handoff_out(

@@ -15,6 +15,7 @@ from kest_runtime.coordinator import (
     CoalescedCommitCoordinator,
     CommitCoordinator,
     make_entry_signer,
+    make_segment_signer,
     parse_bundle_metadata,
 )
 from kest_runtime.errors import KestDeniedError, parse_kernel_value_error
@@ -94,6 +95,7 @@ class KestRuntime:
         worker_instance_id: str = "kest-worker",
         max_concurrent_response_buffer_bytes: int = 33_554_432,
         telemetry: KestTelemetry | None = None,
+        bind_store_identity: bool = True,
     ) -> None:
         self.ring = ring
         self.agent_id = agent_id
@@ -110,6 +112,18 @@ class KestRuntime:
         self._entry_signer: EntrySigner = make_entry_signer(ledger_signer)
         self._buffer_lock = threading.Lock()
         self._buffered_bytes_in_flight = 0
+        store = getattr(coordinator, "store", None)
+        if bind_store_identity and store is not None:
+            configure_identity = getattr(store, "configure_identity", None)
+            if callable(configure_identity):
+                configure_identity(
+                    agent_id=self.agent_id,
+                    worker_instance_id=self.worker_instance_id,
+                    clock=self.clock,
+                )
+            set_segment_signer = getattr(store, "set_segment_signer", None)
+            if callable(set_segment_signer):
+                set_segment_signer(make_segment_signer(ledger_signer))
 
     @classmethod
     def from_bundle(
@@ -129,6 +143,7 @@ class KestRuntime:
         worker_instance_id: str = "kest-worker",
         max_concurrent_response_buffer_bytes: int = 33_554_432,
         telemetry: KestTelemetry | None = None,
+        bind_store_identity: bool = True,
     ) -> KestRuntime:
         now_utc = (clock or (lambda: int(time.time())))()
         tel = telemetry or KestTelemetry()
@@ -181,6 +196,7 @@ class KestRuntime:
             worker_instance_id=worker_instance_id,
             max_concurrent_response_buffer_bytes=max_concurrent_response_buffer_bytes,
             telemetry=tel,
+            bind_store_identity=bind_store_identity,
         )
 
     def reload_bundle(self, manifest_jws: str, policy_jws: str) -> None:
@@ -197,7 +213,9 @@ class KestRuntime:
         self.ring.rotate(new_bundle, new_meta)
 
     def new_session(self, session_id: str | None = None) -> KestSession:
-        return KestSession(session_id=session_id or f"sess-{uuid.uuid4().hex}")
+        return KestSession(
+            session_id=session_id or f"sess-{max(0, int(self.clock())):010d}-{uuid.uuid4().hex}"
+        )
 
     @asynccontextmanager
     async def guard(

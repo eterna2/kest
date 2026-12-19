@@ -9,6 +9,7 @@ pub const JWS_TYP_POP: &str = "application/kest-pop+jws";
 pub const JWS_TYP_LINEAGE: &str = "application/kest-lineage+jws";
 pub const JWS_TYP_ENTRY: &str = "application/kest-entry+jws";
 pub const JWS_TYP_APPROVAL: &str = "application/kest-approval+jws";
+pub const JWS_TYP_SEGMENT_META: &str = "application/kest-segment-meta+jws";
 
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1_048_576;
 pub const MAX_LINEAGE_JWS_BYTES: usize = 2_048;
@@ -412,6 +413,27 @@ pub struct LedgerEntryClaims {
     pub approver_kid: Option<String>,
     pub witnessed_peer: Option<WitnessedPeer>,
     pub created_at_utc: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SegmentMetaClaims {
+    pub schema_version: String,
+    pub kid: String,
+    pub issuer_id: String,
+    pub store_id: String,
+    pub agent_id: String,
+    pub worker_instance_id: String,
+    pub generation: u64,
+    pub segment_id: String,
+    pub prev_generation: Option<u64>,
+    pub prev_segment_id: Option<String>,
+    pub prev_segment_sha256: Option<String>,
+    pub entry_count: u64,
+    pub min_created_at_utc: Option<i64>,
+    pub max_created_at_utc: Option<i64>,
+    pub merkle_entries_digest: String,
+    pub sealed_at_utc: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

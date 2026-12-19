@@ -1,6 +1,6 @@
 [project]
 name = "kest-monorepo"
-version = "2.0.1"
+version = "2.1.0"
 description = "Kest v2 Enterprise Contextual Policy & Lineage Engine monorepo workspace"
 requires-python = ">=3.11,<3.16"
 dependencies = []
