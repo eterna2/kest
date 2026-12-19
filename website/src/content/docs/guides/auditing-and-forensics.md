@@ -115,4 +115,5 @@ Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `acti
 
 - **Every CLI CI gate end-to-end (`dev-keygen`, `manifest verify`, `policy check`, `audit static`, `audit runtime`, `skills install`):** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
 - **Bidirectional `--witness-ledger` verification + `kest explain` canary check:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/) · [Enterprise Research Agent (E2E)](/examples/research-agent/)
+- **Engineering Deep Dive:** [Tamper-Evident Forensics with Merkle DAGs](/blog/tamper-evident-agent-forensics-merkle-dags/)
 - **Next:** [Bundled Agent Skills](/guides/agent-skills/)

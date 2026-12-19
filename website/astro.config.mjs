@@ -17,6 +17,9 @@ export default defineConfig({
       description:
         'Enterprise runtime security & cryptographic lineage for Python AI agents. Pure-Rust policy kernel (Cedar 4.15 + Stage 1B invariants), signed manifests (EdDSA/ES256), and SQLite WAL Merkle DAGs.',
       customCss: ['./src/styles/theme.css'],
+      components: {
+        SocialIcons: './src/components/StarlightSocialIcons.astro',
+      },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/eterna2/kest' },
       ],
@@ -117,6 +120,19 @@ export default defineConfig({
             { label: 'Normative Specification (v2.0)', slug: 'architecture/specification' },
             { label: 'User Journeys & BDD Scenarios', slug: 'architecture/user-journeys' },
             { label: 'Changelog', slug: 'architecture/changelog' },
+          ],
+        },
+        {
+          label: 'Engineering Blog',
+          collapsed: true,
+          items: [
+            { label: 'All Articles', link: '/blog/' },
+            { label: 'Anatomy of a Hardened DevSecOps Agent', link: '/blog/anatomy-of-a-hardened-devsecops-agent/' },
+            { label: 'Anatomy of a Hardened Research Agent', link: '/blog/anatomy-of-a-hardened-research-agent/' },
+            { label: 'Defeating the Lethal Trifecta at Runtime', link: '/blog/defeating-the-lethal-trifecta-at-runtime/' },
+            { label: 'Hardening MCP & Multi-Agent Handoffs', link: '/blog/hardening-mcp-and-multi-agent-handoffs/' },
+            { label: 'Tamper-Evident Forensics with Merkle DAGs', link: '/blog/tamper-evident-agent-forensics-merkle-dags/' },
+            { label: 'Why We Built a Zero-IO Rust Kernel', link: '/blog/why-we-built-a-zero-io-rust-kernel/' },
           ],
         },
       ],

@@ -91,4 +91,5 @@ except KestDeniedError as exc:
 
 - **Full FastMCP server + `KestMcpClient` + smuggling block:** [MCP v2 Server & Client Proofs](/examples/mcp-server/)
 - **MCP wrapped inside a real DevSecOps agent:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/)
+- **Engineering Deep Dive:** [Hardening MCP & Multi-Agent Handoffs](/blog/hardening-mcp-and-multi-agent-handoffs/)
 - **Next:** [Subagents & Quarantined Returns](/guides/subagents-and-lineage/)

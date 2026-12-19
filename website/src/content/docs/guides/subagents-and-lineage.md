@@ -83,4 +83,5 @@ For cross-service HTTP hops where you do not return upward into an in-process pa
 
 - **Quarantined `filing-reader` subagent (blocked raw return + valid `filing_summary_v1`):** [Enterprise Research Agent (E2E)](/examples/research-agent/)
 - **Cross-service HTTP `handoff_out` → `KestMiddleware` `handoff_in`:** [FastAPI Service & PoP Handoff](/examples/fastapi-service/)
+- **Engineering Deep Dive:** [Hardening MCP & Multi-Agent Handoffs](/blog/hardening-mcp-and-multi-agent-handoffs/)
 - **Next:** [Shadow Mode, Rollout & Revocation](/guides/production-rollout/)

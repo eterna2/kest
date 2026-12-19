@@ -100,4 +100,5 @@ Tools in `tool_registry` declare either:
 - **Confused Deputy + break-glass `approval_jws` + replay/tamper checks:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/)
 - **Lethal Trifecta + two-phase CRM + quarantined subagent return:** [Enterprise Research Agent (E2E)](/examples/research-agent/)
 - **Shadow `CHINESE_WALL_CONFLICT` → enforced hard denial:** [Shadow Mode, Epoch Rollout & Revocation](/examples/shadow-to-enforce-rollout/)
+- **Engineering Deep Dive:** [Defeating the Lethal Trifecta at Runtime](/blog/defeating-the-lethal-trifecta-at-runtime/)
 - **Next:** [Framework Adapters Overview](/guides/framework-adapters/)
