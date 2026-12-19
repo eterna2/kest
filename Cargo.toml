@@ -4,7 +4,7 @@ members = ["crates/kest-kernel", "crates/kest-py"]
 exclude = ["crates/kest-kernel/fuzz"]
 
 [workspace.package]
-version = "2.0.0"
+version = "2.0.1"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0"

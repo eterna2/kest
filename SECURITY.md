@@ -9,7 +9,7 @@ Only the current Kest `v2.x` architecture is actively maintained and receives se
 | `2.0.x` | :white_check_mark: Active security support |
 | `< 2.0.0` (git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)) | :x: Unsupported / end-of-life |
 
-**CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.0.0:*:*:*:*:*:*:*`
+**CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.0.1:*:*:*:*:*:*:*`
 
 ---
 
