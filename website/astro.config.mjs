@@ -52,17 +52,38 @@ export default defineConfig({
       ],
       sidebar: [
         {
-          label: 'Guides',
+          label: 'Developer Guides',
           items: [
-            { label: 'Getting Started', slug: 'guides/getting-started' },
-            { label: 'Signed Manifests & TrustBundles', slug: 'guides/manifests-and-trust-bundles' },
-            { label: 'Writing Cedar 4.15 Policies', slug: 'guides/writing-cedar-policies' },
-            { label: 'Stage 1B Security Invariants', slug: 'guides/stage-1b-invariants' },
-            { label: 'Framework Adapters', slug: 'guides/framework-adapters' },
-            { label: 'Subagents & Cross-Hop Lineage', slug: 'guides/subagents-and-lineage' },
-            { label: 'Auditing & Offline Forensics', slug: 'guides/auditing-and-forensics' },
-            { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
-            { label: 'End-to-End Examples', slug: 'guides/examples' },
+            {
+              label: 'Core Workflow',
+              items: [
+                { label: '1. Getting Started', slug: 'guides/getting-started' },
+                { label: '2. Guarding Tools & Responses', slug: 'guides/guarding-tools-and-responses' },
+                { label: '3. Signed Manifests & TrustBundles', slug: 'guides/manifests-and-trust-bundles' },
+                { label: '4. Writing Cedar 4.15 Policies', slug: 'guides/writing-cedar-policies' },
+                { label: '5. Stage 1B Invariants & Approvals', slug: 'guides/stage-1b-invariants' },
+              ],
+            },
+            {
+              label: 'Integrations & Multi-Agent',
+              items: [
+                { label: 'Framework Adapters Overview', slug: 'guides/framework-adapters' },
+                { label: 'HTTPX SSRF-Safe Egress', slug: 'guides/httpx-egress' },
+                { label: 'FastAPI Services & PoP Handoff', slug: 'guides/fastapi-services' },
+                { label: 'LangGraph & DeepAgents', slug: 'guides/langgraph-and-deepagents' },
+                { label: 'FastMCP & MCP v2', slug: 'guides/mcp-v2' },
+                { label: 'Subagents & Quarantined Returns', slug: 'guides/subagents-and-lineage' },
+              ],
+            },
+            {
+              label: 'Production, CI & Operations',
+              items: [
+                { label: 'Shadow Mode, Rollout & Revocation', slug: 'guides/production-rollout' },
+                { label: 'Auditing, CI Gates & Forensics', slug: 'guides/auditing-and-forensics' },
+                { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
+                { label: 'End-to-End Examples', slug: 'guides/examples' },
+              ],
+            },
           ],
         },
         {
@@ -74,6 +95,7 @@ export default defineConfig({
             { label: 'LangGraph Parallel Fan-Out', slug: 'examples/langgraph-fanout' },
             { label: 'MCP v2 Server & Client Proofs', slug: 'examples/mcp-server' },
             { label: 'Shadow Mode, Epoch Rollout & Revocation', slug: 'examples/shadow-to-enforce-rollout' },
+            { label: 'CI Policy Check, Audits & Skills', slug: 'examples/ci-audit-and-policy-check' },
             { label: 'Enterprise Research Agent (E2E)', slug: 'examples/research-agent' },
             { label: 'Enterprise DevSecOps Agent (E2E)', slug: 'examples/devsecops-agent' },
           ],

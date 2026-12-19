@@ -1,76 +1,36 @@
 ---
-title: Framework Adapters
-description: Step-by-step wiring for FastAPI/ASGI, HTTPX SSRF defense, LangGraph parallel tool nodes, and MCP v2 servers.
+title: Framework Adapters Overview
+description: Choose the right Kest adapter for HTTPX egress, FastAPI/ASGI services, LangGraph/DeepAgents workflows, and FastMCP / MCP v2 servers.
 ---
 
-Use the adapters in `kest_runtime.adapters` to bind request context, enforce pinned-IP egress, merge LangGraph branch lineage, and guard MCP tool endpoints.
+Kest keeps core policy evaluation in a pure-Rust kernel (`kest-kernel`) and ships thin Python adapters under `kest_runtime.adapters.*` that connect your framework boundaries to `KestRuntime.guard(...)`, `handoff_out`, and `handoff_in`.
 
-## FastAPI / ASGI
+## Which Adapter Should I Use?
 
-Wrap your ASGI app with `KestMiddleware` so inbound HTTP hops carrying `Kest-Lineage` and `Kest-PoP` headers are verified atomically and bound to `get_current_session()`:
+| Boundary in Your App | Adapter / Module | Install Extra | Dedicated Guide |
+| :--- | :--- | :--- | :--- |
+| **Outbound HTTP calls (`httpx`)** | `kest_runtime.adapters.httpx_transport` (`create_kest_async_client`, `KestAsyncTransport`) | `pip install kest` *(included)* | [HTTPX SSRF-Safe Egress](/guides/httpx-egress/) |
+| **Inbound HTTP API / microservice (`FastAPI` / ASGI)** | `kest_runtime.adapters.fastapi` (`KestMiddleware`, `get_current_session`) | `pip install "kest[fastapi]"` | [FastAPI Services & PoP Handoff](/guides/fastapi-services/) |
+| **Parallel tool fan-out & graphs (`LangGraph`)** | `kest_runtime.adapters.langgraph` (`KestToolNode`, `Lineage`, `LineageState`) | `pip install "kest[langgraph]"` | [LangGraph & DeepAgents](/guides/langgraph-and-deepagents/) |
+| **Supervised multi-agent (`DeepAgents`)** | `StructuredTool` + `ContextVar` + `CompiledSubAgent` | `deepagents` + `kest` | [LangGraph & DeepAgents](/guides/langgraph-and-deepagents/) |
+| **MCP tool server & Streamable HTTP client (`mcp>=2.0`)** | `kest_runtime.adapters.mcp_v2` (`wrap_fastmcp_server`, `KestMcpClient`, `verify_mcp_http_request`) | `pip install "kest[mcp]"` | [FastMCP & MCP v2](/guides/mcp-v2/) |
+| **Cross-process / subagent lineage & quarantine** | `runtime.handoff_out` / `handoff_in` / `result_return` | `pip install kest` *(included)* | [Subagents & Quarantined Returns](/guides/subagents-and-lineage/) |
 
-```python
-from fastapi import FastAPI
-from kest_runtime.adapters.fastapi import KestMiddleware, get_current_session
+## Boundary Responsibility Split
 
-app = FastAPI()
+- **Your application code** owns business logic, prompts, tool implementations, and returning `exc.llm_message` (`"CAPABILITY_UNAVAILABLE"`) to the LLM on denials.
+- **Kest adapters** handle session propagation (`ContextVar`, `Kest-Lineage`, `Kest-PoP`, `Mcp-*`), pinned-IP SSRF checks, parallel branch state reduction, and opaque HTTP `403` / MCP `is_error=True` translation.
+- **`kest-kernel` (pure Rust)** makes every allow/deny decision deterministically before any tool runs.
 
-@app.get("/health")
-async def health():
-    session = get_current_session()
-    return {"session": session.session_id if session else None}
+> **Import convention:** Top-level runtime classes (`KestRuntime`, `DenialCode`, `KestDeniedError`, `SqliteCoalescedStore`, etc.) import from `kest` (or `kest_runtime`). Framework adapters always import from `kest_runtime.adapters.*`.
 
-asgi_app = KestMiddleware(app, runtime=runtime)
-```
+## Common Pitfalls
 
-## HTTPX SSRF-Safe Egress Client
+- **Mixing raw `httpx.AsyncClient` with guarded tools:** Always replace raw `httpx.AsyncClient(...)` with `create_kest_async_client(runtime)`. `kest audit static` flags raw HTTP imports (`TID251`) and `kest audit runtime` traps unpermitted socket calls.
+- **Forgetting to bind a session on MCP/HTTP entry:** Unbound `wrap_fastmcp_server` calls fail closed immediately with `CAPABILITY_UNAVAILABLE`.
+- **Sharing a single `ContextVar` across parallel branches without `copy_context()`:** `KestToolNode` handles this automatically; custom `asyncio.gather` fan-outs should copy context explicitly.
 
-Use `create_kest_async_client(runtime)` whenever an agent makes outbound HTTP requests. All requests must execute inside an active `async with runtime.guard(...)` block bound to the canonical HTTP request digest via `kest_kernel.compute_http_request_sha256(...)`:
+## Next Steps
 
-```python
-import kest_kernel
-from kest_runtime.adapters.httpx_transport import create_kest_async_client
-
-http_client = create_kest_async_client(runtime)
-req_sha = kest_kernel.compute_http_request_sha256("GET", "https://example.org", "/runbook.md", b"")
-
-async with runtime.guard(
-    session,
-    "read_runbook",
-    {"url": "https://example.org/runbook.md"},
-    normalized_request_sha256=req_sha,
-) as permit:
-    resp = await http_client.get("https://example.org/runbook.md")
-    # Loopback & 169.254.169.254 link-local IPs are unconditionally blocked, and follow_redirects=False stops 302 redirects
-```
-
-## LangGraph (`KestToolNode` & `Lineage`)
-
-For parallel `Send()` graph workflows, use `Lineage.merge` as the state reducer and dispatch tools through `KestToolNode`:
-
-```python
-from kest_runtime.adapters.langgraph import KestToolNode, Lineage
-
-tool_node = KestToolNode(runtime, tools=[read_public_feed, write_internal_draft])
-```
-
-Parallel branch taints union automatically, and conflicting COI locks across concurrent branches immediately lock the merged session state (`is_locked=True`).
-
-## MCP v2 (`wrap_fastmcp_server` & `KestMcpClient`)
-
-Secure `MCPServer` instances without modifying tool handlers:
-
-```python
-from kest_runtime.adapters.mcp_v2 import wrap_fastmcp_server
-from mcp.server.mcpserver import MCPServer
-
-mcp_server = MCPServer("research-mcp")
-
-@mcp_server.tool(name="read_public_feed")
-async def read_public_feed(topic: str) -> str:
-    return f"feed:{topic}"
-
-wrap_fastmcp_server(mcp_server, runtime, session_getter=get_current_session)
-```
-
-For full constructor signatures, see the [Adapters API Reference](/reference/adapters/).
+- Pick your stack guide above, or inspect exact constructor signatures in the [Adapters API Reference](/reference/adapters/).
+- End-to-end multi-adapter blueprints: [Enterprise Research Agent (E2E)](/examples/research-agent/) and [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/).

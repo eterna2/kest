@@ -4,7 +4,7 @@
 
 Kest (`v2.0.0`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
 
-[Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [7 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
+[Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [8 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
 
 [![Website - kest.sh](https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white)](https://kest.sh)
 [![PyPI - kest](https://img.shields.io/pypi/v/kest?label=kest)](https://pypi.org/project/kest/)
@@ -37,7 +37,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 | **Determinism** | Probabilistic; vulnerable to jailbreaks & formatting tricks | Deterministic on per-request identity only | **Deterministic fail-closed Rust kernel** with closed `DenialCode` taxonomy |
 | **Session-Aware Taint & Lineage** | Blind to prior tool hops & subagent trees | Stateless across tool calls | **Tracks full session lineage, taints, COI zones & parent→child attenuation** |
 | **Latency & Infra Overhead** | Hundreds of ms + extra LLM token cost per check | Extra network proxy / sidecar hop | **In-process PyO3 kernel** (`< 1 ms p99`), zero network/filesystem syscalls |
-| **Human-Override Safety** | Prompt/UI confirmation can approve an unsafe chain | Coarse role elevation bypasses invariants | **Stage 1B invariants cannot be overridden** (`APPROVAL_CANNOT_OVERRIDE_INVARIANT`) |
+| **Human-Override Safety** | Prompt/UI confirmation can approve an unsafe chain | Coarse role elevation bypasses invariants | **Only `CONFUSED_DEPUTY_BLOCK` allows single-use signed approval; all other Stage 1B invariants fail with `APPROVAL_CANNOT_OVERRIDE_INVARIANT`** |
 | **Audit & Forensics** | Mutable text logs or trace spans | HTTP logs without tool/subagent causal lineage | **RFC 8785 JCS + JWS-signed SQLite WAL Merkle DAG** verifiable offline |
 | **Production Rollout Safety** | Binary on/off; noisy false positives break flows | Hard blocks immediately on bad rules | **Time-bounded Shadow Mode (`shadow_expires_at`) + `kest policy check` CI gates** |
 
@@ -69,7 +69,7 @@ That separation is why an undeclared tool like `merge_pr` matters: it can still 
 | `session` | `KestSession` | Live per-task or per-conversation session (`runtime.new_session("sess-001")`) carrying taints, COI zone locks, and the Merkle ledger chain across tool hops. |
 | `tool_id` | `str` | Logical tool name requested by the LLM or caller; verified against the signed `manifest.json` (`tool_registry` and agent `allowed_tools`). |
 | `args` | `dict[str, Any]` | Structured tool arguments; JCS-canonicalized (RFC 8785), hashed into `kest.db`, and passed to Cedar policies and zone extractors. |
-| `approval_jws` *(kw-only, optional)* | `str \| None` | Signed human-approval JWS token for Cedar approval gates (cannot override Stage 1B invariants). |
+| `approval_jws` *(kw-only, optional)* | `str \| None` | Signed single-use human-approval JWS token (`application/kest-approval+jws`). Can clear `CONFUSED_DEPUTY_BLOCK` once when Cedar also permits it; cannot override `LETHAL_TRIFECTA_BLOCK`, `CHINESE_WALL_CONFLICT`, `MANIFEST_CEILING_EXCEEDED`, or `SESSION_LOCKED`. |
 | `target_aud` *(kw-only, optional)* | `str` | Target audience for the call (defaults to `"local"`). |
 | `normalized_request_sha256` *(kw-only, optional)* | `str \| None` | Normalized HTTP/MCP request digest used for Proof-of-Possession (PoP) binding. |
 | **yields `permit`** | `ExecutionPermit` | Active permit bound to this call; call `await permit.inspect_response(raw_bytes)` to enforce response size limits and post-response zone checks before returning output to the LLM. |
@@ -144,7 +144,8 @@ await dispatch_tool(session, "merge_pr", {"pr": 42})
 
 # 3. ❌ BLOCKED (Stage 1B Confused Deputy): `grant_iam_role` IS allowed on clean sessions,
 #    but reading the untrusted PR adds "untrusted_input" taint to `session`.
-#    Any privileged mutation afterward is non-bypassably denied (even with a signed approval_jws).
+#    Privileged mutations afterward are denied unless cleared once by a single-use human
+#    `approval_jws` AND permitted by Cedar (other Stage 1B invariants can never be overridden).
 await dispatch_tool(session, "read_external_pr", {"pr": 42})
 await dispatch_tool(session, "grant_iam_role", {"role": "admin"})  # -> CONFUSED_DEPUTY_BLOCK
 ```
@@ -360,7 +361,7 @@ headers = await mcp_client.prepare_call_headers(
     subject_agent_id="secops-deployer",
     method="tools/call",
     target="read_logs",
-    params={"name": "read_logs", "arguments": call_args},
+    params=call_args,
 )
 # Downstream server verifies Kest-Lineage, Kest-PoP, and body digest (rejects header/body smuggling)
 method, target, parsed_args, kest_hdrs = verify_mcp_http_request(headers=headers, body_bytes=body_bytes)
@@ -421,7 +422,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
 | Stage | What It Enforces | Key Properties |
 | :--- | :--- | :--- |
 | **Stage 1A — Protocol & Crypto Gate** | JCS canonical payloads, `EdDSA`/`ES256` signatures, `±60s` clock skew, expiry, epoch/token anti-rollback, single-use approvals, closed `QuarantineSchema` subsets | Verified against pinned `TrustBundle` (`BUNDLE_ROLLBACK_DETECTED`, `MANIFEST_SIGNATURE_INVALID`) |
-| **Stage 1B — Hard Non-Bypassable Invariants** | **Lethal Trifecta** (`LETHAL_TRIFECTA_BLOCK`), **Confused Deputy** (`CONFUSED_DEPUTY_BLOCK`), **Chinese Wall** (`CHINESE_WALL_CONFLICT`, `POST_RESPONSE_ZONE_VIOLATION`), **Subagent Quarantine & Attenuation** (`UPWARD_TAINT_REJECTED`, `UNSAFE_QUARANTINE_SCHEMA`, `MANIFEST_CEILING_EXCEEDED`) | Runs before Cedar in fixed precedence; cannot be overridden even by human approval JWS tokens (`APPROVAL_CANNOT_OVERRIDE_INVARIANT`) |
+| **Stage 1B — Hard Non-Bypassable Invariants** | **Lethal Trifecta** (`LETHAL_TRIFECTA_BLOCK`), **Confused Deputy** (`CONFUSED_DEPUTY_BLOCK`), **Chinese Wall** (`CHINESE_WALL_CONFLICT`, `POST_RESPONSE_ZONE_VIOLATION`), **Subagent Quarantine & Attenuation** (`UPWARD_TAINT_REJECTED`, `UNSAFE_QUARANTINE_SCHEMA`, `MANIFEST_CEILING_EXCEEDED`) | Runs before Cedar in fixed precedence; only `CONFUSED_DEPUTY_BLOCK` can be cleared once by a single-use `approval_jws` (all others return `APPROVAL_CANNOT_OVERRIDE_INVARIANT`) |
 | **Stage 2 — Org Cedar 4.15** | Declarative org `permit`/`forbid` rules over `Kest::Agent`, `ToolCall`/`HandoffOut`, `Kest::Tool`, and live session lineage context | Zero-I/O pure-Rust evaluation via PyO3 `abi3-py311` (`< 1 ms p99`) |
 | **SQLite WAL Merkle DAG** | RFC 8785 JCS canonicalization, JWS-signed ledger entries, hash-chained parent lineage & subagent handoffs | Offline single-ledger & peer-witness verification via `kest verify` and `kest explain` |
 
@@ -431,7 +432,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
 
 - **DevSecOps On-Call Agent** ([Blog Walkthrough](https://kest.sh/blog/anatomy-of-a-hardened-devsecops-agent/) · [`examples/devsecops-agent/`](examples/devsecops-agent/)) — Incident-response agent triaging PagerDuty alerts, poisoned external PR comments, SSRF attempts, and human-approved `restart_service` vs. Stage 1B Confused Deputy blocks.
 - **Equity Research Multi-Agent (`DeepAgents`)** ([Blog Walkthrough](https://kest.sh/blog/anatomy-of-a-hardened-research-agent/) · [`examples/research-agent/`](examples/research-agent/)) — Quarantined `filing-reader` subagent, `Lethal Trifecta` exfiltration blocks, and `Chinese Wall` isolation between Client A and Client B deal memos.
-- **5 Focused Integration Demos** ([All Examples on kest.sh](https://kest.sh/examples/overview/) · [`examples/`](examples/)): `minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, and `shadow-to-enforce-rollout`.
+- **6 Focused Integration Demos** ([All Examples on kest.sh](https://kest.sh/examples/overview/) · [`examples/`](examples/)): `minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, and `ci-audit-and-policy-check`.
 
 ---
 
@@ -491,7 +492,7 @@ Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%`
 | [`packages/kest/`](packages/kest/) | Top-level PyPI meta-package (`pip install kest` / `kest[cli]`, re-exporting `kest_runtime`). |
 | [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`), plus `FastAPI`, `HTTPX`, `LangGraph`, and `MCP v2` adapters. |
 | [`packages/kest-devtools/`](packages/kest-devtools/) | `kest` developer CLI, offline verifier/explainer, static & runtime auditors, and 3 bundled skills. |
-| [`examples/`](examples/) | 7 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
+| [`examples/`](examples/) | 8 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
 | [`tests/bdd/`](tests/bdd/) | 32 Outside-In BDD scenarios (`UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, `UJ-M2`). |
 | [`website/`](website/) | Astro + Starlight docs portal, API reference, and Engineering Blog targeting [`https://kest.sh`](https://kest.sh). |
 

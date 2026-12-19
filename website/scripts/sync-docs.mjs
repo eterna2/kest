@@ -27,6 +27,7 @@ const INTERNAL_MAP = {
   'examples/langgraph-fanout/main.py': '/examples/langgraph-fanout/',
   'examples/mcp-server/main.py': '/examples/mcp-server/',
   'examples/shadow-to-enforce-rollout/main.py': '/examples/shadow-to-enforce-rollout/',
+  'examples/ci-audit-and-policy-check/main.py': '/examples/ci-audit-and-policy-check/',
   'examples/research-agent/emulators.py': '/examples/research-agent/',
   'examples/research-agent/app.py': '/examples/research-agent/',
   'examples/research-agent/run_e2e.py': '/examples/research-agent/',
@@ -127,7 +128,7 @@ const SYNC_TARGETS = [
     src: path.join(REPO_ROOT, 'examples', 'README.md'),
     dest: path.join(WEBSITE_ROOT, 'src', 'content', 'docs', 'examples', 'overview.md'),
     title: 'Examples Overview',
-    description: 'Catalog of all 7 runnable offline Kest v2 examples across adapters and threat scenarios.',
+    description: 'Catalog of all 8 runnable offline Kest v2 examples across adapters and threat scenarios.',
   },
 ];
 
@@ -162,10 +163,10 @@ const EXAMPLE_PAGES = [
     slug: 'minimal-quickstart',
     title: 'Minimal Quickstart',
     description:
-      'Bootstrap an offline KestRuntime with ephemeral dev keys, run an authorized tool call, fail closed on an unclassified tool, and verify the SQLite WAL Merkle ledger.',
+      'Bootstrap an offline KestRuntime via the top-level kest package, wire a central dispatch_tool choke point, enforce TOOL_UNCLASSIFIED and CONFUSED_DEPUTY_BLOCK, and verify/explain the SQLite WAL ledger.',
     runCmd: 'proto run uv -- run python examples/minimal-quickstart/main.py',
     summary:
-      'Minimal standalone setup showing `run_dev_keygen`, `KestRuntime.from_bundle`, `SqliteCoalescedStore`, fail-closed `TOOL_UNCLASSIFIED` enforcement, and `verify_ledger_files`.',
+      'Realistic standalone quickstart using `from kest import KestRuntime`: shows a `TOOLS` registry + `dispatch_tool` choke point (`read_logs` allowed, undeclared `merge_pr` blocked with `TOOL_UNCLASSIFIED`, `read_external_pr` → `grant_iam_role` blocked with `CONFUSED_DEPUTY_BLOCK`), followed by offline `verify_ledger_files` and `explain_session`.',
     files: ['examples/minimal-quickstart/main.py'],
   },
   {
@@ -182,10 +183,10 @@ const EXAMPLE_PAGES = [
     slug: 'langgraph-fanout',
     title: 'LangGraph Parallel Fan-Out',
     description:
-      'Execute parallel tool branches via KestToolNode under copy_context() isolation and merge Send() branch lineage with Lineage.merge.',
+      'Compile a real LangGraph StateGraph with Send() parallel fan-out, isolate per-branch denials in KestToolNode, and lock conflicting Chinese Wall branches via Lineage.merge.',
     runCmd: 'proto run uv -- run python examples/langgraph-fanout/main.py',
     summary:
-      'Shows `KestToolNode` dispatching concurrent tool calls under isolated `ExecutionPermit` scopes and `Lineage.merge` deduplicating taints while locking conflicting Chinese Wall branches.',
+      'Builds a real compiled LangGraph `StateGraph` using `Send()` parallel fan-out, `KestToolNode` (`copy_context()` permit isolation and `return_exceptions=True`), and `Annotated[LineageState, Lineage.merge]` to union taints while fail-closed locking conflicting COI branches.',
     files: ['examples/langgraph-fanout/main.py'],
   },
   {
@@ -202,11 +203,21 @@ const EXAMPLE_PAGES = [
     slug: 'shadow-to-enforce-rollout',
     title: 'Shadow Mode, Epoch Rollout & Revocation',
     description:
-      'Audit conflicts with ShadowAllow, fail closed on SHADOW_WINDOW_EXPIRED, upgrade live via reload_bundle, reject rollbacks, and revoke compromised keys.',
+      'Audit conflicts with ShadowAllow, fail closed on SHADOW_WINDOW_EXPIRED, upgrade live via reload_bundle, reject rollbacks, enforce CHINESE_WALL_CONFLICT, and revoke compromised keys.',
     runCmd: 'proto run uv -- run python examples/shadow-to-enforce-rollout/main.py',
     summary:
-      'Exercises the full bundle lifecycle on `BundleRing`: time-bounded `shadow` mode, fail-closed expiry (`SHADOW_WINDOW_EXPIRED`), zero-downtime `reload_bundle`, rollback rejection, and `revocation_epoch` grace-slot clearing.',
+      'Exercises the full bundle lifecycle on `BundleRing`: time-bounded `shadow` mode, fail-closed expiry (`SHADOW_WINDOW_EXPIRED`), zero-downtime `reload_bundle`, rollback rejection, enforced `CHINESE_WALL_CONFLICT` post-upgrade, `revocation_epoch` grace-slot clearing, and offline `verify_ledger_files` / `explain_session`.',
     files: ['examples/shadow-to-enforce-rollout/main.py'],
+  },
+  {
+    slug: 'ci-audit-and-policy-check',
+    title: 'CI Policy Check, Audits & Skills',
+    description:
+      'Run every kest CLI CI gate offline: dev-keygen, manifest verify, policy check regression/widening detection, static bypass scanning, runtime tripwire testing, and bundled skills install.',
+    runCmd: 'proto run uv -- run python examples/ci-audit-and-policy-check/main.py',
+    summary:
+      'Invokes the real `kest` CLI across clean and failing CI cases: `kest dev-keygen`, `kest manifest verify`, `kest policy check` (detecting `widened_cedar_rules` and fixture regressions), `kest audit static` (catching raw `requests` + swallowed exceptions), `kest audit runtime` (trapping unpermitted subprocess egress), and `kest skills install`.',
+    files: ['examples/ci-audit-and-policy-check/main.py'],
   },
   {
     slug: 'research-agent',

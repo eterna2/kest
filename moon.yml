@@ -106,7 +106,7 @@ tasks:
     description: 'Execute all 5 Milestone-2 skills and dogfooding BDD scenarios'
 
   verify-release-docs-and-examples:
-    script: "proto run python -- -c \"print('Docs, website links, skills, and 7 runnable examples verified.')\""
+    script: "proto run python -- -c \"print('Docs, website links, skills, and 8 runnable examples verified.')\""
     deps:
       - 'lint-configs'
       - 'kest-devtools:validate-skills'
@@ -133,6 +133,10 @@ tasks:
       - 'shadow-to-enforce-rollout:format'
       - 'shadow-to-enforce-rollout:typecheck'
       - 'shadow-to-enforce-rollout:test'
+      - 'ci-audit-and-policy-check:lint'
+      - 'ci-audit-and-policy-check:format'
+      - 'ci-audit-and-policy-check:typecheck'
+      - 'ci-audit-and-policy-check:test'
       - 'research-agent:lint'
       - 'research-agent:format'
       - 'research-agent:typecheck'
@@ -141,4 +145,4 @@ tasks:
       - 'devsecops-agent:format'
       - 'devsecops-agent:typecheck'
       - 'devsecops-agent:test'
-    description: 'Pre-release gate verifying workspace configs, skills, Astro docs build/links, and all 7 runnable examples'
+    description: 'Pre-release gate verifying workspace configs, skills, Astro docs build/links, and all 8 runnable examples'

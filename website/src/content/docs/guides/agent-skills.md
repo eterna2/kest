@@ -1,28 +1,40 @@
 ---
 title: Bundled Agent Skills
-description: Install and use Kest's three built-in coding agent skills (kest-ledger-analyze, kest-policy-draft, kest-app-integrate).
+description: Install and verify Kest's three built-in coding agent skills (kest-app-integrate, kest-policy-draft, kest-ledger-analyze) into Antigravity, Claude, Cursor, or Codex.
 ---
 
-`kest-devtools` ships three production agent skills packaged directly inside its Python wheel (`kest_devtools/_bundled_skills`).
+`kest-devtools` ships three portable agent skills packaged directly inside its Python wheel (`kest_devtools/_bundled_skills`). Installing them teaches your coding or SecOps agent how to integrate Kest, draft least-privilege policies, and triage ledgers using Kest's deterministic CLI commands instead of guessing.
 
-## Installing Skills into Your Harness
-
-Install verified skill directories (with SHA-256 checksums) into Antigravity, Claude, Cursor, or Codex:
+## Installing & Verifying Skills
 
 ```bash
 kest skills install --harness antigravity --dest .
-# Other targets: --harness claude | cursor | codex
+# Supported harnesses: antigravity | claude | cursor | codex
 ```
 
-Pass `--force` to overwrite previously installed versions.
+Pass `--force` to overwrite previously installed versions. The installer writes all three skill directories plus `skills-checksums.sha256` so CI or developers can verify integrity offline.
 
-## Included Skills
+## Included Skills & When to Use Them
 
-### 1. `kest-ledger-analyze`
-Trains coding & SecOps agents to inspect `kest.db` ledgers deterministically using `kest verify` and `kest explain --json`, pinpoint `first_untrusted_entry_id`, identify root `DenialCode` triggers, and surface cross-hop witness mismatches.
+| Skill | Use When | Commands It Drives |
+| :--- | :--- | :--- |
+| **`kest-app-integrate`** | Adding Kest to a new or existing FastAPI, HTTPX, LangGraph, DeepAgents, or FastMCP app | `KestRuntime`, adapters, `kest audit static`, `kest audit runtime` |
+| **`kest-policy-draft`** | Authoring or updating `manifest.json` (`tool_registry`, `coi_groups`, `quarantine_schemas`) and `policy.cedar` | `kest manifest verify`, `kest policy check` |
+| **`kest-ledger-analyze`** | Triaging a blocked production session or auditing an incident ledger (`kest.db`) | `kest verify` (+ `--witness-ledger`), `kest explain --json` |
 
-### 2. `kest-policy-draft`
-Guides agents through drafting least-privilege Cedar 4.15 rules, manifest `tool_registry` classifications, `coi_groups`, and strict `quarantine_schemas`, followed by mandatory validation with `kest manifest verify` and `kest policy check`.
+### Typical Developer Workflows
 
-### 3. `kest-app-integrate`
-Provides a step-by-step playbook for wrapping FastAPI (`KestMiddleware`), HTTPX (`create_kest_async_client`), LangGraph (`KestToolNode`), and MCP v2 (`wrap_fastmcp_server`) apps with `KestRuntime`, ending with `kest audit static` and `kest audit runtime` verification.
+1. **Onboarding an agent repo:** Run `kest skills install --harness cursor --dest .`, then ask your coding agent to apply `kest-app-integrate`. It wraps egress/MCP boundaries and validates zero bypasses via `kest audit static` and `kest audit runtime`.
+2. **Tightening a policy change:** Invoke `kest-policy-draft` to add a tool classification or Cedar rule, add negative golden fixtures in `fixtures.json`, and run `kest policy check` before opening a PR.
+3. **3 AM incident triage:** Give `kest-ledger-analyze` the session ID and read-only `kest.db` + `trust_bundle.json`. It verifies integrity with `kest verify` and extracts `first_untrusted_entry_id` and `denial_code` with `kest explain --json`.
+
+## Common Pitfalls
+
+- **Installing skills without `kest[cli]`:** Bundled skills live in `kest-devtools`. Ensure `uv add "kest[cli]"` or `pip install kest-devtools` is installed locally (keep it out of production containers).
+- **Passing a nonexistent `--dest` directory:** Create the destination repository directory before invoking `kest skills install --dest <DIR>` (otherwise it exits `2`).
+- **Skipping `--force` on upgrades:** Existing skill directories won't be overwritten unless `--force` is passed.
+
+## Runnable Example & Next Steps
+
+- **Automated `kest skills install` verification checking all 3 skills + `skills-checksums.sha256`:** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
+- **Next:** [End-to-End Examples](/guides/examples/)
