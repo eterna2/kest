@@ -9,7 +9,7 @@ Store session coordinates inside your LangGraph `TypedDict` state and use `Linea
 ```python
 import operator
 from typing import Annotated, Any, TypedDict
-from kest import KestDeniedError
+from kest import DenialCode, KestDeniedError
 from kest_runtime.adapters.langgraph import KestToolNode, Lineage, LineageState
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
@@ -32,8 +32,15 @@ class ResearchGraphState(TypedDict):
 Always replace raw `langgraph.prebuilt.ToolNode` with `KestToolNode(runtime, tools)` (**`runtime` first, `tools` sequence second**):
 
 ```python
-def build_graph(runtime, session):
-    tool_node = KestToolNode(runtime, tools=[read_public_feed, write_internal_draft])
+def build_graph(runtime, store, session, now: int):
+    tool_node = KestToolNode(
+        runtime,
+        tools=[read_public_feed, read_client_a_memo, read_client_b_memo],
+    )
+    zone_tools = {
+        "Client_A": "read_client_a_memo",
+        "Client_B": "read_client_b_memo",
+    }
 
     def fan_out(state: ResearchGraphState) -> list[Send]:
         return [
@@ -55,7 +62,7 @@ def build_graph(runtime, session):
             {
                 "tool_calls": [
                     {"name": "read_public_feed", "args": {"q": zone}},
-                    {"name": "write_internal_draft", "args": {"title": f"memo-{zone}"}},
+                    {"name": zone_tools[zone], "args": {"doc": f"memo-{zone}"}},
                 ]
             },
             session=session,
@@ -64,14 +71,23 @@ def build_graph(runtime, session):
             item.llm_message if isinstance(item, KestDeniedError) else str(item)
             for item in out["tool_results"]
         ]
+        saw_conflict = any(
+            isinstance(item, KestDeniedError) and item.code is DenialCode.CHINESE_WALL_CONFLICT
+            for item in out["tool_results"]
+        )
+        snapshot = await store.get_snapshot(session.session_id, session.scope_id, now)
         return {
             "lineage": LineageState(
                 session_id=state["session_id"],
-                scope_id="root",
-                coi_locks={"clients": zone},
-                taints=["untrusted_input"],
-                state_version=1,
-                is_locked=False,
+                scope_id=session.scope_id,
+                coi_locks=dict(snapshot.coi_locks) if snapshot is not None else {},
+                taints=(
+                    sorted(snapshot.scope_taints.get(session.scope_id, {}).keys())
+                    if snapshot is not None
+                    else []
+                ),
+                state_version=snapshot.state_version if snapshot is not None else 0,
+                is_locked=(snapshot.is_locked if snapshot is not None else False) or saw_conflict,
             ),
             "branch_outputs": safe_outputs,
         }

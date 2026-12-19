@@ -30,8 +30,12 @@ async def read_public_feed(q: str) -> str:
     return f"feed:{q}"
 
 
-async def write_internal_draft(title: str) -> str:
-    return f"draft:{title}"
+async def read_client_a_memo(doc: str) -> str:
+    return f"memo-a:{doc}"
+
+
+async def read_client_b_memo(doc: str) -> str:
+    return f"memo-b:{doc}"
 
 
 class ResearchGraphState(TypedDict):
@@ -41,8 +45,20 @@ class ResearchGraphState(TypedDict):
     branch_outputs: Annotated[list[str], operator.add]
 
 
-def _make_graph(runtime: KestRuntime, session: KestSession) -> Any:
-    tool_node = KestToolNode(runtime, tools=[read_public_feed, write_internal_draft])
+def _make_graph(
+    runtime: KestRuntime,
+    store: SqliteCoalescedStore,
+    session: KestSession,
+    now: int,
+) -> Any:
+    tool_node = KestToolNode(
+        runtime,
+        tools=[read_public_feed, read_client_a_memo, read_client_b_memo],
+    )
+    zone_tools = {
+        "Client_A": "read_client_a_memo",
+        "Client_B": "read_client_b_memo",
+    }
 
     def fan_out(state: ResearchGraphState) -> list[Send]:
         return [
@@ -60,28 +76,41 @@ def _make_graph(runtime: KestRuntime, session: KestSession) -> Any:
 
     async def worker(state: ResearchGraphState) -> dict[str, Any]:
         zone = state["coi_zones"][0]
-        # Each parallel Send() branch dispatches guarded tools through KestToolNode
-        # under isolated copy_context() ExecutionPermits.
+        # Each parallel Send() branch dispatches zone-specific tools through
+        # KestToolNode under isolated copy_context() ExecutionPermits.
         out = await tool_node.ainvoke(
             {
                 "tool_calls": [
                     {"name": "read_public_feed", "args": {"q": zone}},
-                    {"name": "write_internal_draft", "args": {"title": f"memo-{zone}"}},
+                    {"name": zone_tools[zone], "args": {"doc": f"memo-{zone}"}},
                 ]
             },
             session=session,
         )
+        safe_outputs = [
+            item.llm_message if isinstance(item, KestDeniedError) else str(item)
+            for item in out["tool_results"]
+        ]
+        saw_conflict = any(
+            isinstance(item, KestDeniedError) and item.code is DenialCode.CHINESE_WALL_CONFLICT
+            for item in out["tool_results"]
+        )
+        snapshot = await store.get_snapshot(session.session_id, session.scope_id, now)
         branch_lineage = LineageState(
             session_id=state["session_id"],
-            scope_id="root",
-            coi_locks={"clients": zone},
-            taints=["untrusted_input"],
-            state_version=1,
-            is_locked=False,
+            scope_id=session.scope_id,
+            coi_locks=dict(snapshot.coi_locks) if snapshot is not None else {},
+            taints=(
+                sorted(snapshot.scope_taints.get(session.scope_id, {}).keys())
+                if snapshot is not None
+                else []
+            ),
+            state_version=snapshot.state_version if snapshot is not None else 0,
+            is_locked=(snapshot.is_locked if snapshot is not None else False) or saw_conflict,
         )
         return {
             "lineage": branch_lineage,
-            "branch_outputs": [str(item) for item in out["tool_results"]],
+            "branch_outputs": safe_outputs,
         }
 
     builder = StateGraph(ResearchGraphState)
@@ -136,7 +165,7 @@ async def main() -> None:
 
             # 1. Compiled StateGraph + Send() fan-out on the same COI zone stays unlocked
             ok_session = runtime.new_session("sess-langgraph-ok")
-            graph_ok = _make_graph(runtime, ok_session)
+            graph_ok = _make_graph(runtime, store, ok_session, now)
             res_ok = await graph_ok.ainvoke(
                 {
                     "session_id": "sess-langgraph-ok",
@@ -145,7 +174,7 @@ async def main() -> None:
                         session_id="sess-langgraph-ok",
                         scope_id="root",
                         coi_locks={},
-                        taints=["sensitive_data"],
+                        taints=[],
                         state_version=0,
                         is_locked=False,
                     ),
@@ -154,12 +183,15 @@ async def main() -> None:
             )
             assert res_ok["lineage"]["is_locked"] is False
             assert res_ok["lineage"]["coi_locks"] == {"clients": "Client_A"}
-            assert sorted(res_ok["lineage"]["taints"]) == ["sensitive_data", "untrusted_input"]
+            assert "sensitive_data" in res_ok["lineage"]["taints"]
             assert "feed:Client_A" in res_ok["branch_outputs"]
-            assert "draft:memo-Client_A" in res_ok["branch_outputs"]
+            assert "memo-a:memo-Client_A" in res_ok["branch_outputs"]
 
             # 2. KestToolNode isolates per-branch denials (return_exceptions=True)
-            tool_node = KestToolNode(runtime, tools=[read_public_feed, write_internal_draft])
+            tool_node = KestToolNode(
+                runtime,
+                tools=[read_public_feed, read_client_a_memo, read_client_b_memo],
+            )
             deny_session = runtime.new_session("sess-langgraph-deny")
             mixed = await tool_node.ainvoke(
                 {
@@ -173,10 +205,11 @@ async def main() -> None:
             assert mixed["tool_results"][0] == "feed:macro"
             assert isinstance(mixed["tool_results"][1], KestDeniedError)
             assert mixed["tool_results"][1].code is DenialCode.TOOL_UNCLASSIFIED
+            assert mixed["tool_results"][1].llm_message == "CAPABILITY_UNAVAILABLE"
 
-            # 3. Conflicting Chinese Wall Send() branches lock merged state fail-closed
+            # 3. Conflicting Chinese Wall Send() branches trigger real runtime denial
             conflict_session = runtime.new_session("sess-langgraph-conflict")
-            graph_conflict = _make_graph(runtime, conflict_session)
+            graph_conflict = _make_graph(runtime, store, conflict_session, now)
             res_conflict = await graph_conflict.ainvoke(
                 {
                     "session_id": "sess-langgraph-conflict",
@@ -193,6 +226,10 @@ async def main() -> None:
                 }
             )
             assert res_conflict["lineage"]["is_locked"] is True
+            assert "CAPABILITY_UNAVAILABLE" in res_conflict["branch_outputs"]
+            conflict_snap = await store.get_snapshot("sess-langgraph-conflict", "root", now)
+            assert conflict_snap is not None
+            assert conflict_snap.coi_locks["clients"] in {"Client_A", "Client_B"}
         finally:
             await store.close()
 

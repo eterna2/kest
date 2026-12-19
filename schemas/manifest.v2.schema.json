@@ -461,10 +461,28 @@
             "required": ["type"]
           },
           "then": {
-            "required": ["additionalProperties"],
+            "required": ["additionalProperties", "properties"],
             "properties": {
               "additionalProperties": { "const": false }
             }
+          }
+        },
+        {
+          "if": {
+            "properties": { "type": { "const": "string" } },
+            "required": ["type"]
+          },
+          "then": {
+            "oneOf": [
+              {
+                "required": ["enum"],
+                "not": { "required": ["pattern"] }
+              },
+              {
+                "required": ["pattern"],
+                "not": { "required": ["enum"] }
+              }
+            ]
           }
         },
         {

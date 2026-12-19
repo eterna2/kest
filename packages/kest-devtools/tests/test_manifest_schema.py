@@ -80,6 +80,28 @@ def test_manifest_schema_rejects_invalid_patterns() -> None:
     bad_obj["quarantine_schemas"]["open_obj"] = {"type": "object", "properties": {}}
     assert list(validator.iter_errors(bad_obj))
 
+    # 5. Object quarantine schema missing properties must fail
+    bad_obj_no_props = copy.deepcopy(base)
+    bad_obj_no_props["quarantine_schemas"]["no_props"] = {
+        "type": "object",
+        "additionalProperties": False,
+    }
+    assert list(validator.iter_errors(bad_obj_no_props))
+
+    # 6. String quarantine schema missing both enum and pattern must fail
+    bad_str_empty = copy.deepcopy(base)
+    bad_str_empty["quarantine_schemas"]["bare_str"] = {"type": "string"}
+    assert list(validator.iter_errors(bad_str_empty))
+
+    # 7. String quarantine schema mixing enum and pattern must fail
+    bad_str_both = copy.deepcopy(base)
+    bad_str_both["quarantine_schemas"]["both_str"] = {
+        "type": "string",
+        "enum": ["A"],
+        "pattern": "^[A-Z]$",
+    }
+    assert list(validator.iter_errors(bad_str_both))
+
 
 def test_manifest_with_dollar_schema_signs_verifies_and_audits_clean(tmp_path: Path) -> None:
     src_dir = tmp_path / "bundle-src"
