@@ -24,7 +24,7 @@ from kest_runtime import (
 from kest_runtime.adapters.fastapi import KestMiddleware
 from kest_runtime.adapters.httpx_transport import create_kest_async_client
 from kest_runtime.adapters.mcp_v2 import verify_mcp_http_request, wrap_fastmcp_server
-from kest_runtime.coordinator import _extract_unverified_jws_payload
+from kest_runtime.stores._engine import _extract_unverified_jws_payload
 from langchain_core.messages import AIMessage, ToolMessage
 from mcp.server.mcpserver import MCPServer
 
