@@ -11,6 +11,10 @@ description: >-
 
 Use this skill to author least-privilege manifest updates, narrowed `@id("org:...")` Cedar rules, and deterministic regression fixtures before human security sign-off and CI JWS signing.
 
+## Coding & Policy Pattern References
+
+- [Manifest, Cedar & Fixture Patterns](references/manifest-and-cedar-patterns.md) — `tool_registry` fields, exact Cedar 4.15 vocabulary & 4 rule patterns, `quarantine_schemas` safety checklist (all 10 forbidden keywords & bounds), complete `fixtures.json` required fields, and shadow-to-enforce rotation rules.
+
 ## Security & Signing Guardrails
 
 - **Unsigned Drafts Only (`manifest.json`, `policy.cedar`, `fixtures.json`):** NEVER read, request, copy, or generate organization private signing keys (`*_priv.pem`). CI or a human security signer signs the reviewed draft and increments `bundle_epoch` / `revocation_epoch`.

@@ -455,10 +455,22 @@ Kest publishes **4 separate Python distributions** so production containers stay
 - **LangGraph** (`kest_runtime.adapters.langgraph`): `KestToolNode`, `LineageState`, `Lineage.merge`
 - **MCP v2** (`kest_runtime.adapters.mcp_v2`): `wrap_fastmcp_server`, `KestMcpClient`, `verify_mcp_http_request`
 
-**Bundled agent skills** (`kest skills install --harness <antigravity|claude|cursor|codex> --dest <DIR>`):
-- **`kest-ledger-analyze`** — Inspect `kest.db`, run `kest verify`, and trace cross-hop violations via `kest explain`.
-- **`kest-policy-draft`** — Author least-privilege Cedar 4.15 policies, zones, and quarantine schemas tested with `kest policy check`.
-- **`kest-app-integrate`** — Wire FastAPI, HTTPX, LangGraph, or FastMCP apps with `KestRuntime` and verify zero bypasses via `kest audit`.
+**Bundled agent skills** (install via [`skills.sh`](https://skills.sh) or offline via `kest[cli]`):
+
+```bash
+# Via skills.sh (npx skills — installs only the 3 public Kest skills, no Python required):
+npx skills add https://github.com/eterna2/kest/tree/main/packages/kest-devtools/skills
+
+# Or pick individual skills by name:
+npx skills add eterna2/kest --skill kest-app-integrate --skill kest-policy-draft --skill kest-ledger-analyze
+
+# Offline wheel install with SHA-256 checksums (requires kest[cli]):
+kest skills install --harness <antigravity|claude|cursor|codex> --dest .
+```
+
+- **`kest-app-integrate`** — Coding-pattern references for central `dispatch_tool` & approvals, FastAPI/HTTPX, LangGraph `StateGraph`/`Send()`, DeepAgents & quarantined subagents, MCP v2 (`params=call_args`), and shadow-to-enforce `BundleRing` rollouts.
+- **`kest-policy-draft`** — Least-privilege Cedar 4.15 patterns, `tool_registry` fields, `quarantine_schemas` safety checklist, and complete `fixtures.json` templates tested with `kest policy check`.
+- **`kest-ledger-analyze`** — Offline `kest verify` (+ bidirectional `--witness-ledger`), payload-free `kest explain`, CLI JSON contracts, Stage 1B precedence & Approval Override Matrix, and CI audit triage rules.
 
 ---
 

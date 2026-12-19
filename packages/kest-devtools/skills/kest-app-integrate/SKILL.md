@@ -2,20 +2,24 @@
 name: kest-app-integrate
 description: >-
   Integrate Kest v2 fail-closed runtime guardrails into existing Python agent repositories
-  using FastAPI, HTTPX, LangGraph, or MCP v2. Use when wrapping inbound/outbound dispatchers
-  with KestMiddleware, create_kest_async_client, wrap_fastmcp_server, or KestToolNode,
-  and verifying integration via kest audit static, kest audit runtime, and kest-inventory.json.
+  using the top-level kest SDK, FastAPI, HTTPX, LangGraph, DeepAgents, or MCP v2. Use when
+  wrapping dispatchers with KestRuntime.guard, KestMiddleware, create_kest_async_client,
+  wrap_fastmcp_server, KestToolNode, or quarantined CompiledSubAgents, and verifying via
+  kest audit static, kest audit runtime, and kest-inventory.json.
 ---
 
 # Kest App Integrate — 3-Tier Repository Adoption & Verification
 
 Use this skill to wrap existing Python agent dispatchers with `kest_runtime`, eliminate fail-open anti-patterns and raw egress bypasses, verify static/runtime gates, and generate `kest-inventory.json` for human security sign-off.
 
-## Framework References
+## Coding Pattern & Framework References
 
-- [FastAPI & HTTPX Reference](references/fastapi-httpx.md) — `KestMiddleware`, `get_current_session()`, `create_kest_async_client()`, HTTP request SHA-256 binding, and SSRF pinning.
-- [LangGraph Reference](references/langgraph.md) — `LineageState`, `Lineage.merge`, `KestToolNode(runtime, tools)`, `copy_context()` fan-out, and persistent multi-turn sessions.
-- [MCP v2 Reference](references/mcp-v2.md) — `wrap_fastmcp_server()`, `KestMcpClient`, `verify_mcp_http_request()`, `_meta` header parity, and `handoff_out`/`handoff_in`.
+- [Core Dispatcher, Guard & Approvals Reference](references/core-dispatcher-and-approvals.md) — `from kest import ...`, central `TOOLS` + `dispatch_tool` choke point, `guard()` contract, two-phase response scanning, Turn-1 tool freezing, and single-use `approval_jws`.
+- [FastAPI & HTTPX Reference](references/fastapi-httpx.md) — `KestMiddleware`, upstream `handoff_out` + `sign_pop`, `get_current_session()`, `create_kest_async_client()`, HTTP request SHA-256 binding, and SSRF pinning.
+- [LangGraph Reference](references/langgraph.md) — Compiled `StateGraph` + `Send()` fan-out, `LineageState`, `Lineage.merge`, `KestToolNode(runtime, tools)` (`return_exceptions=True`), and persistent multi-turn sessions.
+- [DeepAgents & Subagents Reference](references/deepagents-and-subagents.md) — `create_deep_agent` + `ContextVar` binding, quarantined `CompiledSubAgent`, `handoff_out` → `handoff_in` → `result_return`, shared-store requirement, and strict `quarantine_schemas`.
+- [MCP v2 Reference](references/mcp-v2.md) — `wrap_fastmcp_server()` with `ContextVar`, `KestMcpClient` (`params=call_args`), `verify_mcp_http_request()`, `_meta` header parity, and `handoff_out`/`handoff_in`.
+- [Shadow Mode, Rollout & BundleRing Reference](references/rollout-and-bundle-ring.md) — Time-bounded `shadow` mode, `SHADOW_WINDOW_EXPIRED`, zero-downtime `reload_bundle`, anti-rollback, enforced `CHINESE_WALL_CONFLICT`, and `revocation_epoch` key revocation.
 
 ## Hard Anti-Reward-Hacking Guardrails
 
@@ -27,13 +31,14 @@ Use this skill to wrap existing Python agent dispatchers with `kest_runtime`, el
 
 ### Tier 1 — Wrap All Inbound, Tool, and Outbound Dispatchers
 
-1. Initialize `KestRuntime.from_bundle(...)` once at application startup with signed `trust_bundle.json`, `manifest.jws`, `policy.jws`, `SignerConfig` (`EdDSA`/`ES256`), and `CoalescedCommitCoordinator(SqliteCoalescedStore(...))`.
+1. Initialize `KestRuntime.from_bundle(...)` once at application startup (`from kest import ...`) with signed `trust_bundle.json`, `manifest.jws`, `policy.jws`, `SignerConfig` (`EdDSA`/`ES256`), and `CoalescedCommitCoordinator(SqliteCoalescedStore(...))`.
 2. Wrap every boundary cleanly:
    - **FastAPI / ASGI:** Attach `app.add_middleware(KestMiddleware, runtime=runtime)` and resolve sessions via `session_resolver` or `get_current_session()`.
    - **HTTPX Egress:** Replace all `httpx.AsyncClient(...)`, `urllib.request`, `requests`, `aiohttp`, `http.client`, `socket`, and `asyncio.open_connection` calls with `create_kest_async_client(runtime)` invoked inside `async with runtime.guard(session, tool_id, args, normalized_request_sha256=...)`.
    - **MCP v2 Servers (`mcp >= 2.0`):** Call `wrap_fastmcp_server(server, runtime, session_getter=...)` on every `MCPServer`/`FastMCP` instance.
-   - **LangGraph:** Replace raw `ToolNode` with `KestToolNode(runtime, tools)` and reduce parallel branches with `LineageState` + `Lineage.merge`.
-   - **Standalone Tools (`tools.py`, `*_tools.py`, `tools/*.py`):** Execute body inside a single top-level `async with runtime.guard(session, "<literal_tool_id>", args):` block matching the registered `tool_id`.
+   - **LangGraph:** Replace raw `ToolNode` with `KestToolNode(runtime, tools)` and reduce parallel `Send()` branches with `Annotated[LineageState, Lineage.merge]`.
+   - **DeepAgents:** Bind sessions in `ContextVar` (reset in `finally`), wrap `StructuredTool` functions with `runtime.guard(...)`, and isolate untrusted subagents with `handoff_out` → `handoff_in` → `result_return`.
+   - **Standalone Tools (`tools.py`, `*_tools.py`, `tools/*.py`):** Route dynamic tool calls through a central `dispatch_tool` choke point executing inside `async with runtime.guard(session, tool_name, tool_args) as permit:` and call `await permit.inspect_response(raw_bytes)`.
 
 ### Tier 2 — Run Deterministic Verification Gates (`kest audit static` + `runtime`)
 
