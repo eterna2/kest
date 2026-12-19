@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-20
+
 ### Added
 
 - **SQLite Ledger Lifecycle — Phase A (Rotation, Durability & Bounded Disk)**:
@@ -18,13 +20,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **SQLite Ledger Lifecycle — Phase B (Second-Level SIEM Streaming)**:
   - Optional detached background `asyncio.Task` tailer over `(generation, rowid)` (`LedgerLogSink`) delivering committed signed JWS decisions with `trace_id` correlation, closing read transactions before network I/O, and decoupling cursor acknowledgment from local segment deletion.
   - Built-in OTLP adapters: `OtlpHttpJsonLogSink` (direct HTTP/JSON) and `OtelLogExporterSink` (OpenTelemetry `LogExporter` bridge), without adding `opentelemetry-sdk` or cloud storage SDKs to `kest-runtime` dependencies.
-- **Operations Documentation**: Added the `guides/sqlite-ledger-operations` guide covering PVC/StatefulSet deployment, rotation, archival, online backup, `/readyz` health probes, multi-segment verification, and SIEM export.
+- **Shared-Store Subagent Opt-In (`bind_store_identity`)**: Added keyword-only `bind_store_identity: bool = True` to `KestRuntime.__init__` and `KestRuntime.from_bundle` so in-process child subagent runtimes can explicitly share a parent's already-bound `SqliteCoalescedStore` without relaxing single-owner enforcement by default.
+- **Operations Documentation & Runnable Example**: Added the `guides/sqlite-ledger-operations` guide covering PVC/StatefulSet deployment, rotation, archival, online backup, `/readyz` health probes, multi-segment verification, and SIEM export; added the 9th offline runnable example [`examples/sqlite-ledger-lifecycle/`](examples/sqlite-ledger-lifecycle/main.py) synced verbatim to `kest.sh`; and updated all 16 developer guides and 6 API reference pages.
 
 ### Changed
 
 - **SQLite Schema Migrations (Non-Breaking)**: Added `session_state.root_hash` persistence (fixing `seq = 0` rotation fallback), `unpersisted_handoff_heads`, `epoch_watermarks.max_pruned_created_utc`, `session_tombstones`, `segment_meta`, `tailer_cursor`, and unsigned `ledger_entries.trace_id` correlation column.
-- **Breaking — Single-`agent_id` Store Enforcement**: `SqliteCoalescedStore` now enforces a single persistent `agent_id` per store stream (failing closed on mismatch against persisted store identity) to prevent cross-agent segment collisions and misattributed archives/SIEM events.
+- **Breaking — Single-`agent_id` Store Enforcement**: `SqliteCoalescedStore` now enforces a single persistent `agent_id` per store stream (failing closed on mismatch against persisted store identity) to prevent cross-agent segment collisions and misattributed archives/SIEM events. In-process child subagent runtimes sharing a parent store must pass `bind_store_identity=False`.
 - **Breaking — `SessionStateStore.get_snapshot` Optional Kwargs**: Updated the `SessionStateStore.get_snapshot` protocol signature with optional keyword arguments (affecting custom external implementations or strict test doubles that implement the protocol without accepting them).
+- **Internal Package Version Floors**: Raised workspace inter-package dependency bounds (`kest` → `kest-runtime` / `kest-devtools`, `kest-devtools` → `kest-runtime`, `kest-runtime` → `kest-kernel`) to `>=2.1.0,<3.0.0`.
 
 ## [2.0.1] - 2026-12-19
 

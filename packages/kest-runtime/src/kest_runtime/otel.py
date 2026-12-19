@@ -23,12 +23,12 @@ class KestTelemetry:
         with internal_io_scope():
             self._tracer: Tracer = trace.get_tracer(
                 "kest.runtime",
-                "2.0.1",
+                "2.1.0",
                 tracer_provider=tracer_provider,
             )
             meter: Meter = metrics.get_meter(
                 "kest.runtime",
-                "2.0.1",
+                "2.1.0",
                 meter_provider=meter_provider,
             )
             self._kernel_eval_ms = meter.create_histogram(
