@@ -97,7 +97,7 @@ Excerpt from `packages/kest-devtools/src/kest_devtools/templates/research/manife
 | Field | Values | Effect at Runtime |
 | :--- | :--- | :--- |
 | `sensitivity` | `"public"` \| `"internal"` \| `"sensitive"` | Classification metadata in the manifest. *(Not exposed as a Cedar attribute on `Kest::Tool`; add `"sensitive_data"` to `adds_taints` to trigger Lethal Trifecta protection.)* |
-| `adds_taints` | `list[str]` (e.g. `["untrusted_input"]`, `["sensitive_data"]`) | Added to the active scope on `Allow` before execution (`engine.rs`). |
+| `adds_taints` | `list[str]` (e.g. `["untrusted_input"]`, `["sensitive_data"]`) | Added to the active scope on `Allow` and `ShadowAllow` before execution (and on clean/`ShadowAllow` two-phase `ToolResponseInspect`) (`engine.rs`). |
 | `egress_class` | `"none"` \| `"implicit_egress"` \| `"explicit_egress"` | Non-`"none"` tools participate in Lethal Trifecta checks and agent `allowed_egress_classes` ceilings. |
 | `mutation_class` | `"none"` \| `"privileged_mutation"` | `"privileged_mutation"` triggers `CONFUSED_DEPUTY_BLOCK` when the session holds `"untrusted_input"`. |
 | `allow_private_egress` | `bool` (default `false`) | Allows RFC1918 private IPs inside `KestAsyncTransport`. Loopback, link-local (`169.254.169.254`), `0.0.0.0/8`, CGNAT (`100.64.0.0/10`), and IPv4-mapped IPv6 (`::ffff:*`) remain unconditionally blocked. |

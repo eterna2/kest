@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 from collections.abc import Callable
+from dataclasses import replace
 from typing import Any, TypeVar
 
 from kest_kernel import KernelEffect
@@ -10,6 +11,9 @@ from kest_kernel import KernelEffect
 from kest_runtime.stores._engine import (
     StoredSessionState,
     TxBackend,
+    _extract_unverified_jws_payload,
+    _normalize_trace_id,
+    parse_generated_session_created_utc,
     tx_commit_handoff_or_return,
     tx_commit_post_response,
     tx_commit_precall_reservation,
@@ -30,6 +34,22 @@ class _MemoryTxBackend(TxBackend):
     def __init__(self, store: InMemoryCoalescedStore) -> None:
         self._s = store
 
+    @property
+    def session_ttl_seconds(self) -> int:
+        return self._s.session_ttl_seconds
+
+    @property
+    def custom_tombstone_ttl_seconds(self) -> int:
+        return self._s.custom_tombstone_ttl_seconds
+
+    @property
+    def max_unpersisted_handoff_heads(self) -> int:
+        return self._s.max_unpersisted_handoff_heads
+
+    @property
+    def max_tombstone_rows(self) -> int:
+        return self._s.max_tombstone_rows
+
     def get_epoch_watermarks(self) -> tuple[int, int]:
         return (self._s._max_bundle_epoch, self._s._max_revocation_epoch)
 
@@ -45,6 +65,7 @@ class _MemoryTxBackend(TxBackend):
 
     def upsert_session(self, state: StoredSessionState) -> None:
         self._s._sessions[state.session_id] = copy.deepcopy(state)
+        self._s._unpersisted_handoff_heads.pop(state.session_id, None)
 
     def get_inflight(self, session_id: str) -> list[InflightIntentRecord]:
         items = [r for r in self._s._inflight.values() if r.session_id == session_id]
@@ -81,6 +102,24 @@ class _MemoryTxBackend(TxBackend):
         expired_jtis = [k for k, (_, exp) in self._s._consumed_jtis.items() if exp < now_utc]
         for k in expired_jtis:
             self._s._consumed_jtis.pop(k, None)
+
+        # 1. Delete expired session_tombstones first.
+        expired_tombstones = [
+            sid for sid, (_sealed, exp) in self._s._session_tombstones.items() if exp < now_utc
+        ]
+        for sid in expired_tombstones:
+            self._s._session_tombstones.pop(sid, None)
+
+        # 2. Delete expired unpersisted_handoff_heads without tombstoning or advancing watermark.
+        expired_heads = [
+            sid
+            for sid, (_root, _seq, _tip, exp) in self._s._unpersisted_handoff_heads.items()
+            if exp < now_utc
+        ]
+        for sid in expired_heads:
+            self._s._unpersisted_handoff_heads.pop(sid, None)
+
+        # 3. Prune expired authenticated session_state rows into tombstones + watermark.
         expired_sessions = [
             sid
             for sid, st in self._s._sessions.items()
@@ -88,11 +127,24 @@ class _MemoryTxBackend(TxBackend):
             and not any(r.session_id == sid for r in self._s._inflight.values())
         ]
         for sid in expired_sessions:
+            created_utc = parse_generated_session_created_utc(sid)
+            if created_utc is not None:
+                tombstone_exp = now_utc + 2 * self.session_ttl_seconds
+                if created_utc <= now_utc:
+                    self.update_max_pruned_created_utc(created_utc)
+            else:
+                tombstone_exp = now_utc + self.custom_tombstone_ttl_seconds
+            self.insert_session_tombstone(sid, now_utc, tombstone_exp)
             self._s._sessions.pop(sid, None)
 
     def get_root_hash(self, session_id: str) -> str | None:
         entries = self._s._ledger.get(session_id, [])
-        return entries[0].entry_sha256 if entries else None
+        if not entries:
+            return None
+        for rec in entries:
+            if rec.seq == 0:
+                return rec.entry_sha256
+        return None
 
     def get_ledger_head(self, session_id: str) -> tuple[int, str | None]:
         entries = self._s._ledger.get(session_id, [])
@@ -102,7 +154,72 @@ class _MemoryTxBackend(TxBackend):
         return (last.seq + 1, last.entry_sha256)
 
     def append_ledger(self, record: LedgerRecord) -> None:
+        norm_trace = _normalize_trace_id(record.trace_id)
+        if norm_trace != record.trace_id:
+            record = replace(record, trace_id=norm_trace)
         self._s._ledger.setdefault(record.session_id, []).append(record)
+
+    def is_session_tombstoned(self, session_id: str, now_utc: int) -> bool:
+        entry = self._s._session_tombstones.get(session_id)
+        return entry is not None and entry[1] >= now_utc
+
+    def count_session_tombstones(self) -> int:
+        return len(self._s._session_tombstones)
+
+    def insert_session_tombstone(
+        self, session_id: str, sealed_at_utc: int, expires_at_utc: int
+    ) -> None:
+        self._s._session_tombstones[session_id] = (sealed_at_utc, expires_at_utc)
+
+    def get_unpersisted_handoff_head(self, session_id: str) -> tuple[str, int, str] | None:
+        entry = self._s._unpersisted_handoff_heads.get(session_id)
+        if entry is None:
+            return None
+        root_hash, next_seq, tip_hash, _expires_at = entry
+        return (root_hash, next_seq, tip_hash)
+
+    def count_unpersisted_handoff_heads(self) -> int:
+        return len(self._s._unpersisted_handoff_heads)
+
+    def upsert_unpersisted_handoff_head(
+        self,
+        session_id: str,
+        root_hash: str,
+        next_seq: int,
+        tip_hash: str,
+        expires_at_utc: int,
+    ) -> None:
+        self._s._unpersisted_handoff_heads[session_id] = (
+            root_hash,
+            next_seq,
+            tip_hash,
+            expires_at_utc,
+        )
+
+    def delete_unpersisted_handoff_head(self, session_id: str) -> None:
+        self._s._unpersisted_handoff_heads.pop(session_id, None)
+
+    def get_max_pruned_created_utc(self) -> int:
+        return self._s._max_pruned_created_utc
+
+    def update_max_pruned_created_utc(self, created_utc: int) -> None:
+        self._s._max_pruned_created_utc = max(self._s._max_pruned_created_utc, created_utc)
+
+    def has_only_unpersisted_handoff_denies(self, session_id: str) -> bool:
+        entries = self._s._ledger.get(session_id, [])
+        if not entries:
+            return False
+        if any(rec.event_kind != "DENY" for rec in entries):
+            return False
+        for rec in entries:
+            claims = _extract_unverified_jws_payload(rec.jws_compact)
+            if (
+                not isinstance(claims, dict)
+                or claims.get("event_kind") != "DENY"
+                or claims.get("action_kind") != "HandoffIn"
+            ):
+                return False
+        return True
 
 
 class InMemoryCoalescedStore:
@@ -114,10 +231,16 @@ class InMemoryCoalescedStore:
         worker_instance_id: str = "mem-worker",
         session_ttl_seconds: int = 86_400,
         lease_ttl_seconds: int = 30,
+        custom_tombstone_ttl_seconds: int = 604_800,
+        max_unpersisted_handoff_heads: int = 10_000,
+        max_tombstone_rows: int = 100_000,
     ) -> None:
         self.worker_instance_id = worker_instance_id
         self.session_ttl_seconds = session_ttl_seconds
         self.lease_ttl_seconds = lease_ttl_seconds
+        self.custom_tombstone_ttl_seconds = custom_tombstone_ttl_seconds
+        self.max_unpersisted_handoff_heads = max_unpersisted_handoff_heads
+        self.max_tombstone_rows = max_tombstone_rows
         self._lock = asyncio.Lock()
         self._sessions: dict[str, StoredSessionState] = {}
         self._inflight: dict[str, InflightIntentRecord] = {}
@@ -125,6 +248,9 @@ class InMemoryCoalescedStore:
         self._ledger: dict[str, list[LedgerRecord]] = {}
         self._max_bundle_epoch = 0
         self._max_revocation_epoch = 0
+        self._session_tombstones: dict[str, tuple[int, int]] = {}
+        self._unpersisted_handoff_heads: dict[str, tuple[str, int, str, int]] = {}
+        self._max_pruned_created_utc = 0
 
     def _snapshot_state(self) -> tuple[Any, ...]:
         return (
@@ -134,6 +260,9 @@ class InMemoryCoalescedStore:
             copy.deepcopy(self._ledger),
             self._max_bundle_epoch,
             self._max_revocation_epoch,
+            copy.deepcopy(self._session_tombstones),
+            copy.deepcopy(self._unpersisted_handoff_heads),
+            self._max_pruned_created_utc,
         )
 
     def _restore_state(self, snap: tuple[Any, ...]) -> None:
@@ -144,6 +273,9 @@ class InMemoryCoalescedStore:
             self._ledger,
             self._max_bundle_epoch,
             self._max_revocation_epoch,
+            self._session_tombstones,
+            self._unpersisted_handoff_heads,
+            self._max_pruned_created_utc,
         ) = snap
 
     async def _run_in_tx(self, fn: Callable[[_MemoryTxBackend], _T]) -> _T:
@@ -160,9 +292,18 @@ class InMemoryCoalescedStore:
         session_id: str,
         scope_id: str,
         now_utc: int,
+        session_ttl_seconds: int | None = None,
+        allow_unseen_handoff: bool = False,
     ) -> SessionSnapshotData | None:
         async with self._lock:
-            return tx_read_snapshot(_MemoryTxBackend(self), session_id, scope_id, now_utc)
+            return tx_read_snapshot(
+                _MemoryTxBackend(self),
+                session_id,
+                scope_id,
+                now_utc,
+                session_ttl_seconds=session_ttl_seconds,
+                allow_unseen_handoff=allow_unseen_handoff,
+            )
 
     async def get_epoch_watermarks(self) -> tuple[int, int]:
         async with self._lock:
@@ -318,6 +459,9 @@ class InMemoryCoalescedStore:
 
     async def append_entry(self, record: LedgerRecord) -> None:
         async with self._lock:
+            norm_trace = _normalize_trace_id(record.trace_id)
+            if norm_trace != record.trace_id:
+                record = replace(record, trace_id=norm_trace)
             self._ledger.setdefault(record.session_id, []).append(record)
 
     async def read_session_entries(

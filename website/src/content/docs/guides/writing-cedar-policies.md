@@ -15,7 +15,7 @@ Stage 2 authorization in Kest runs **Cedar `4.15`** compiled directly inside `cr
 | **`Kest::Tool` attributes** | `tool_id`, `egress_class`, `mutation_class`, `zone_id`, `coi_group` | All strings (unscoped tools use `""`). `sensitivity` is **not** exposed on `Kest::Tool`. |
 | **`Kest::Agent` attribute** | `agent_id` | String matching the target agent ID. |
 | **Shared `context` fields** | `context.session.taints` (`Set<String>`), `context.session.is_locked` (`Bool`) | Available on both `ToolCall` and `HandoffOut`. |
-| **`ToolCall`-only `context`** | `context.has_valid_approval` (`Bool`) | `true` only when a verified single-use `application/kest-approval+jws` receipt matches `(session_id, agent_id, tool_id, args_sha256, jti)`. |
+| **`ToolCall`-only `context`** | `context.has_valid_approval` (`Bool`) | `true` only when an unexpired, verified single-use `application/kest-approval+jws` receipt matches `(session_id, agent_id, tool_id, args_sha256)` with an unconsumed `jti`. |
 | **`HandoffOut`-only `context`** | `context.remaining_depth` (`Long`) | Decrements on every hop; must be `> 0` to hand off. |
 
 ## 4 Practical Policy Patterns

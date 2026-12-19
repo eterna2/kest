@@ -33,6 +33,13 @@ For completed releases, see [`CHANGELOG.md`](CHANGELOG.md).
   misconfigurations.
 - Improved Shadow-to-Enforce analytics (aggregated denial-code histograms and
   readiness reports derived from SQLite WAL ledgers).
+- SQLite ledger lifecycle, durability & SIEM export: **Phase A** Whole-DB
+  Generation Rotation (`gen-NNNNNN.db` + `CURRENT`), signed `segment_meta`
+  continuity chains, O(1) expired-session sealing, two-stage disk caps with
+  drain headroom, cloud-SDK-free `ArchiveSink` / `backup_live_state()`, and
+  multi-segment `kest verify` / `kest explain`; **Phase B** detached
+  second-level SIEM tailer with `OtlpHttpJsonLogSink` and
+  `OtelLogExporterSink`.
 
 ### `v2.2` — Operational Scale & Multi-Process Ledger Backends (2027 Q2 – Q3)
 - Reference pluggable `SessionStateStore` / `LineageStore` backends beyond

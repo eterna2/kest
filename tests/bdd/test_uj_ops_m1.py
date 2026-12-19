@@ -323,6 +323,7 @@ async def test_UJ_OPS_04_cross_service_anti_spoofing_pop_expiry_skew(
             coordinator=CoalescedCommitCoordinator(store),
             clock=clock,
             telemetry=telemetry_capture.telemetry,
+            bind_store_identity=False,
         )
 
         # Cross-service hops verify PoP via EdDSA / ES256 and enforce ±60s clock skew + exp
@@ -412,6 +413,7 @@ async def test_UJ_OPS_04_cross_service_anti_spoofing_pop_expiry_skew(
                 coordinator=CoalescedCommitCoordinator(store),
                 clock=clock,
                 telemetry=telemetry_capture.telemetry,
+                bind_store_identity=False,
             )
         assert exc_exp.value.code == DenialCode.MANIFEST_EXPIRED
         assert side_effects.count == 0
@@ -455,6 +457,7 @@ async def test_UJ_OPS_05_clean_token_t0_rollback_replay_attack(
             coordinator=CoalescedCommitCoordinator(store),
             clock=clock,
             telemetry=telemetry_capture.telemetry,
+            bind_store_identity=False,
         )
         s1 = rt_lead.new_session("sess-ops-05")
         # Mint clean token T0 at state_version == 1 BEFORE session reads untrusted input
@@ -655,7 +658,14 @@ async def test_UJ_OPS_07_store_outage_fail_closed_and_indeterminate_recovery(
     try:
         # Case 1: Store outage blocks pre-dispatch (SESSION_STORE_UNAVAILABLE) with side_effects == 0
         class BrokenStore(SqliteCoalescedStore):
-            async def get_snapshot(self, session_id: str, scope_id: str, now_utc: int) -> Any:
+            async def get_snapshot(
+                self,
+                session_id: str,
+                scope_id: str,
+                now_utc: int,
+                session_ttl_seconds: int | None = None,
+                allow_unseen_handoff: bool = False,
+            ) -> Any:
                 raise OSError("disk full")
 
         broken_rt = KestRuntime.from_bundle(

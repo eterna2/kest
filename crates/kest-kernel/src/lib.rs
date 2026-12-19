@@ -17,7 +17,7 @@ pub use jcs::{
     canonicalize_jcs, canonicalize_value, compute_http_request_sha256, compute_mcp_request_sha256,
     sha256_hex, verify_jcs_canonical_bytes,
 };
-pub use ledger::verify_ledger_chain;
+pub use ledger::{verify_ledger_chain, verify_ledger_chain_with_options, verify_segment_meta};
 pub use manifest::verify_manifest_only;
 pub use quarantine::{
     CompiledQuarantineSchema, compile_quarantine_schema, validate_quarantine_value,

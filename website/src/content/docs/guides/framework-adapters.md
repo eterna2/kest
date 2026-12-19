@@ -27,7 +27,7 @@ Kest keeps core policy evaluation in a pure-Rust kernel (`kest-kernel`) and ship
 ## Common Pitfalls
 
 - **Mixing raw `httpx.AsyncClient` with guarded tools:** Always replace raw `httpx.AsyncClient(...)` with `create_kest_async_client(runtime)`. `kest audit static` flags raw HTTP imports (`TID251`) and `kest audit runtime` traps unpermitted socket calls.
-- **Forgetting to bind a session on MCP/HTTP entry:** Unbound `wrap_fastmcp_server` calls fail closed immediately with `CAPABILITY_UNAVAILABLE`.
+- **Forgetting to bind a session on MCP entry:** Unbound `wrap_fastmcp_server` calls fail closed immediately with `CAPABILITY_UNAVAILABLE`.
 - **Sharing a single `ContextVar` across parallel branches without `copy_context()`:** `KestToolNode` handles this automatically; custom `asyncio.gather` fan-outs should copy context explicitly.
 
 ## Next Steps

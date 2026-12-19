@@ -93,7 +93,12 @@ def dev_keygen_cmd(
 @app.command("verify")
 def verify_cmd(
     ledger: Annotated[
-        Path, typer.Option(..., "--ledger", help="Path to primary Kest SQLite ledger (.db).")
+        list[Path],
+        typer.Option(
+            ...,
+            "--ledger",
+            help="Path(s) to primary Kest SQLite ledger (.db) file(s) or rotated directory.",
+        ),
     ],
     trust_bundle: Annotated[
         Path, typer.Option(..., "--trust-bundle", help="Path to TrustBundle JSON.")
@@ -102,9 +107,16 @@ def verify_cmd(
         list[Path] | None,
         typer.Option(
             "--witness-ledger",
-            help="Optional peer SQLite ledger(s) for cross-service tail-truncation verification.",
+            help="Optional peer SQLite ledger(s) or directories for cross-service tail-truncation verification.",
         ),
     ] = None,
+    allow_archived_prefix: Annotated[
+        bool,
+        typer.Option(
+            "--allow-archived-prefix",
+            help="Allow verification when earlier generations (including gen-000001) were archived and unlinked.",
+        ),
+    ] = False,
     json_out: Annotated[
         bool,
         typer.Option("--json", help="Emit machine-readable verification summary on stdout."),
@@ -113,9 +125,10 @@ def verify_cmd(
     """Verify SQLite ledger JWS signatures, per-session Merkle DAGs, and peer witness tails offline."""
     try:
         report, exit_code = verify_ledger_files(
-            ledger_path=ledger,
+            ledger_path=ledger[0] if len(ledger) == 1 else ledger,
             trust_bundle_path=trust_bundle,
             witness_paths=witness_ledger or [],
+            allow_archived_prefix=allow_archived_prefix,
         )
     except DevtoolsUsageError as exc:
         _abort_usage(exc)
@@ -127,7 +140,8 @@ def verify_cmd(
         status = "VERIFIED" if report["merkle_verified"] else "FAILED"
         typer.echo(
             f"ledger {status}: entries={report['verified_entries']} "
-            f"sessions={report['sessions_verified']} failures={len(report['failures'])}"
+            f"sessions={report['sessions_verified']} segments={report['segments_verified']} "
+            f"failures={len(report['failures'])}"
         )
     raise typer.Exit(code=exit_code)
 
@@ -135,7 +149,12 @@ def verify_cmd(
 @app.command("explain")
 def explain_cmd(
     ledger: Annotated[
-        Path, typer.Option(..., "--ledger", help="Path to Kest SQLite ledger (.db).")
+        list[Path],
+        typer.Option(
+            ...,
+            "--ledger",
+            help="Path(s) to Kest SQLite ledger (.db) file(s) or rotated directory.",
+        ),
     ],
     session_id: Annotated[
         str, typer.Option(..., "--session-id", help="Session identifier to explain.")
@@ -147,6 +166,13 @@ def explain_cmd(
         int | None,
         typer.Option("--limit", help="Maximum number of events to emit in the JSON events list."),
     ] = None,
+    allow_archived_prefix: Annotated[
+        bool,
+        typer.Option(
+            "--allow-archived-prefix",
+            help="Allow explanation when earlier generations (including gen-000001) were archived and unlinked.",
+        ),
+    ] = False,
     json_out: Annotated[
         bool,
         typer.Option("--json", help="Emit bounded payload-free causal summary on stdout."),
@@ -155,10 +181,11 @@ def explain_cmd(
     """Reconstruct an offline payload-free causal timeline for a Kest session."""
     try:
         payload, exit_code = explain_session(
-            ledger_path=ledger,
+            ledger_path=ledger[0] if len(ledger) == 1 else ledger,
             session_id=session_id,
             trust_bundle_path=trust_bundle,
             limit=limit,
+            allow_archived_prefix=allow_archived_prefix,
         )
     except DevtoolsUsageError as exc:
         _abort_usage(exc)

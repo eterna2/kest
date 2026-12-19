@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Protocol
@@ -18,6 +20,9 @@ from kest_runtime.stores.base import (
     SessionSnapshotData,
 )
 
+MAX_FUTURE_CLOCK_SKEW_SECONDS = 300
+_GENERATED_SESSION_ID_RE = re.compile(r"\Asess-([0-9]{10})-[0-9a-f]{32}\Z")
+
 
 def sha256_hex(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
@@ -25,6 +30,34 @@ def sha256_hex(data: bytes) -> str:
 
 def genesis_tip_hash(session_id: str) -> str:
     return sha256_hex(f"kest:genesis:{session_id}".encode())
+
+
+def parse_generated_session_created_utc(session_id: str) -> int | None:
+    if not isinstance(session_id, str):
+        return None
+    match = _GENERATED_SESSION_ID_RE.fullmatch(session_id)
+    if match is None:
+        return None
+    return int(match.group(1))
+
+
+def _extract_unverified_jws_payload(jws: str) -> dict[str, Any] | None:
+    parts = jws.split(".")
+    if len(parts) != 3:
+        return None
+    pad = "=" * ((4 - len(parts[1]) % 4) % 4)
+    try:
+        raw = base64.urlsafe_b64decode((parts[1] + pad).encode("ascii"))
+        obj = json.loads(raw.decode("utf-8"))
+        return obj if isinstance(obj, dict) else None
+    except (ValueError, UnicodeDecodeError):
+        return None
+
+
+def _normalize_trace_id(trace_id: str | None) -> str | None:
+    if not trace_id or trace_id == "0" * 32:
+        return None
+    return trace_id
 
 
 @dataclass
@@ -46,10 +79,17 @@ class StoredSessionState:
     quarantined_returns: int = 0
     quarantined_return_bytes: int = 0
     expires_at_utc: int = 0
+    root_hash: str = ""
 
 
 class TxBackend(Protocol):
     """Low-level synchronous transaction primitives for SQLite WAL and in-memory stores."""
+
+    @property
+    def session_ttl_seconds(self) -> int: ...
+
+    @property
+    def custom_tombstone_ttl_seconds(self) -> int: ...
 
     def get_epoch_watermarks(self) -> tuple[int, int]: ...
     def set_epoch_watermarks(
@@ -69,6 +109,133 @@ class TxBackend(Protocol):
     def get_root_hash(self, session_id: str) -> str | None: ...
     def get_ledger_head(self, session_id: str) -> tuple[int, str | None]: ...
     def append_ledger(self, record: LedgerRecord) -> None: ...
+    def is_session_tombstoned(self, session_id: str, now_utc: int) -> bool: ...
+    def count_session_tombstones(self) -> int: ...
+    def insert_session_tombstone(
+        self, session_id: str, sealed_at_utc: int, expires_at_utc: int
+    ) -> None: ...
+    def get_unpersisted_handoff_head(self, session_id: str) -> tuple[str, int, str] | None: ...
+    def count_unpersisted_handoff_heads(self) -> int: ...
+    def upsert_unpersisted_handoff_head(
+        self,
+        session_id: str,
+        root_hash: str,
+        next_seq: int,
+        tip_hash: str,
+        expires_at_utc: int,
+    ) -> None: ...
+    def delete_unpersisted_handoff_head(self, session_id: str) -> None: ...
+    def get_max_pruned_created_utc(self) -> int: ...
+    def update_max_pruned_created_utc(self, created_utc: int) -> None: ...
+    def has_only_unpersisted_handoff_denies(self, session_id: str) -> bool: ...
+
+
+def _backend_max_unpersisted_handoff_heads(backend: TxBackend) -> int:
+    for attr in ("max_unpersisted_handoff_heads", "_max_unpersisted_handoff_heads"):
+        val = getattr(backend, attr, None)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    for owner_attr in ("_s", "_store", "store"):
+        owner = getattr(backend, owner_attr, None)
+        if owner is not None:
+            val = getattr(owner, "max_unpersisted_handoff_heads", None)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return val
+    return 10_000
+
+
+def _backend_max_tombstone_rows(backend: TxBackend) -> int:
+    for attr in ("max_tombstone_rows", "_max_tombstone_rows"):
+        val = getattr(backend, attr, None)
+        if isinstance(val, int) and not isinstance(val, bool):
+            return val
+    for owner_attr in ("_s", "_store", "store"):
+        owner = getattr(backend, owner_attr, None)
+        if owner is not None:
+            val = getattr(owner, "max_tombstone_rows", None)
+            if isinstance(val, int) and not isinstance(val, bool):
+                return val
+    return 100_000
+
+
+def _validate_unseen_session_admission(
+    backend: TxBackend,
+    session_id: str,
+    now_utc: int,
+    *,
+    session_ttl_seconds: int,
+    allow_unseen_handoff: bool,
+    entry_id: str,
+    trace_id: str,
+) -> None:
+    if backend.is_session_tombstoned(session_id, now_utc):
+        raise KestDeniedError(
+            DenialCode.SESSION_LOCKED,
+            entry_id,
+            trace_id,
+            "session expired and sealed",
+        )
+    created_utc = parse_generated_session_created_utc(session_id)
+    if created_utc is not None:
+        if created_utc > now_utc + MAX_FUTURE_CLOCK_SKEW_SECONDS:
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session creation timestamp exceeds allowed future skew",
+            )
+        if not allow_unseen_handoff and (
+            created_utc <= backend.get_max_pruned_created_utc()
+            or created_utc < now_utc - session_ttl_seconds
+        ):
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session expired and sealed",
+            )
+        if allow_unseen_handoff and created_utc < now_utc - 2 * session_ttl_seconds:
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session expired and sealed",
+            )
+
+
+def _hydrate_new_stored_session(
+    backend: TxBackend,
+    snapshot: SessionSnapshotData,
+    *,
+    session_ttl_seconds: int,
+    now_utc: int,
+    entry_id: str,
+    trace_id: str,
+) -> tuple[StoredSessionState, tuple[str, int, str] | None, tuple[int, str | None]]:
+    state = _snapshot_to_stored(snapshot, session_ttl_seconds, now_utc)
+    unpersisted_head = backend.get_unpersisted_handoff_head(snapshot.session_id)
+    ledger_head: tuple[int, str | None] = (0, None)
+    if unpersisted_head is not None:
+        uh_root_hash, uh_next_seq, uh_tip_hash = unpersisted_head
+        state.root_hash = uh_root_hash
+        state.next_seq = uh_next_seq
+        state.tip_hash = uh_tip_hash
+    else:
+        ledger_head = backend.get_ledger_head(snapshot.session_id)
+        next_seq, ledger_tip = ledger_head
+        if next_seq > 0 and ledger_tip is not None:
+            if backend.has_only_unpersisted_handoff_denies(snapshot.session_id):
+                state.next_seq = next_seq
+                state.tip_hash = ledger_tip
+                state.root_hash = backend.get_root_hash(snapshot.session_id) or ""
+            else:
+                raise KestDeniedError(
+                    DenialCode.SESSION_LOCKED,
+                    entry_id,
+                    trace_id,
+                    "prior session state missing or pruned",
+                )
+    return state, unpersisted_head, ledger_head
 
 
 def _snapshot_to_stored(
@@ -182,7 +349,19 @@ def _commit_signed_entry_record(
     entry_sha256: str,
     seq: int,
     parent_hashes: list[str],
+    trace_id: str | None = "",
 ) -> tuple[str, str]:
+    if seq == 0:
+        root_hash = entry_sha256
+    else:
+        root_hash = state.root_hash or (backend.get_root_hash(state.session_id) or "")
+        if not root_hash:
+            raise KestDeniedError(
+                DenialCode.LEDGER_WRITE_FAILED,
+                entry_id,
+                trace_id or "",
+                "missing root_hash for existing session chain",
+            )
     backend.append_ledger(
         LedgerRecord(
             entry_id=entry_id,
@@ -194,13 +373,12 @@ def _commit_signed_entry_record(
             entry_sha256=entry_sha256,
             jws_compact=jws,
             created_at_utc=now_utc,
+            trace_id=_normalize_trace_id(trace_id),
         )
     )
+    state.root_hash = root_hash
     state.next_seq = seq + 1
     state.tip_hash = entry_sha256
-    root_hash = (
-        entry_sha256 if seq == 0 else (backend.get_root_hash(state.session_id) or entry_sha256)
-    )
     return entry_sha256, root_hash
 
 
@@ -226,6 +404,7 @@ def _append_signed_entry(
     witnessed_peer: dict[str, str] | None,
     now_utc: int,
     extra_parent_hashes: list[str] | None = None,
+    trace_id: str | None = "",
 ) -> tuple[str, str]:
     jws, entry_sha256, seq, parent_hashes = _sign_entry_jws(
         state,
@@ -259,6 +438,7 @@ def _append_signed_entry(
         entry_sha256=entry_sha256,
         seq=seq,
         parent_hashes=parent_hashes,
+        trace_id=trace_id,
     )
 
 
@@ -325,10 +505,37 @@ def _apply_expired_lease_recovery(
             approver_kid=None,
             witnessed_peer=None,
             now_utc=now_utc,
+            trace_id=None,
         )
         backend.delete_inflight(rec.entry_id)
 
     return active
+
+
+def tx_recover_expired_leases_only(
+    backend: TxBackend,
+    session_id: str,
+    entry_signer: EntrySigner,
+    now_utc: int,
+    *,
+    zone_to_coi: dict[str, str],
+) -> bool:
+    state = backend.get_session(session_id)
+    if state is None:
+        return False
+    inflight_all = backend.get_inflight(session_id)
+    if not any(now_utc > rec.lease_expires_at_utc for rec in inflight_all):
+        return False
+    _apply_expired_lease_recovery(
+        backend,
+        state,
+        entry_signer,
+        now_utc=now_utc,
+        zone_to_coi=zone_to_coi,
+    )
+    backend.upsert_session(state)
+    backend.delete_unpersisted_handoff_head(state.session_id)
+    return True
 
 
 def tx_read_snapshot(
@@ -336,14 +543,33 @@ def tx_read_snapshot(
     session_id: str,
     scope_id: str,
     now_utc: int,
+    session_ttl_seconds: int | None = None,
+    allow_unseen_handoff: bool = False,
 ) -> SessionSnapshotData | None:
+    ttl_seconds = (
+        backend.session_ttl_seconds if session_ttl_seconds is None else session_ttl_seconds
+    )
     max_be, max_re = backend.get_epoch_watermarks()
     state = backend.get_session(session_id)
     if state is None:
+        _validate_unseen_session_admission(
+            backend,
+            session_id,
+            now_utc,
+            session_ttl_seconds=ttl_seconds,
+            allow_unseen_handoff=allow_unseen_handoff,
+            entry_id="",
+            trace_id="",
+        )
         return None
     inflight_all = backend.get_inflight(session_id)
     if now_utc > state.expires_at_utc and not inflight_all:
-        return None
+        raise KestDeniedError(
+            DenialCode.SESSION_LOCKED,
+            "",
+            "",
+            "session expired and sealed",
+        )
     active = [r for r in inflight_all if now_utc <= r.lease_expires_at_utc]
     expired = [r for r in inflight_all if now_utc > r.lease_expires_at_utc]
     pop_jtis, app_jtis = backend.get_active_jtis(session_id, now_utc)
@@ -478,12 +704,41 @@ def tx_commit_precall_reservation(
     backend.lazy_prune(now_utc)
     state = backend.get_session(snapshot.session_id)
     if state is None:
-        state = _snapshot_to_stored(snapshot, session_ttl_seconds, now_utc)
-        next_seq, ledger_tip = backend.get_ledger_head(snapshot.session_id)
-        if next_seq > 0 and ledger_tip is not None:
-            state.next_seq = next_seq
-            state.tip_hash = ledger_tip
+        _validate_unseen_session_admission(
+            backend,
+            snapshot.session_id,
+            now_utc,
+            session_ttl_seconds=session_ttl_seconds,
+            allow_unseen_handoff=False,
+            entry_id=entry_id,
+            trace_id=trace_id,
+        )
+        state, _, _ = _hydrate_new_stored_session(
+            backend,
+            snapshot,
+            session_ttl_seconds=session_ttl_seconds,
+            now_utc=now_utc,
+            entry_id=entry_id,
+            trace_id=trace_id,
+        )
+        if parse_generated_session_created_utc(
+            snapshot.session_id
+        ) is None and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend):
+            raise KestDeniedError(
+                DenialCode.LEDGER_WRITE_FAILED,
+                entry_id,
+                trace_id,
+                "session tombstones table saturated",
+            )
     else:
+        inflight_all = backend.get_inflight(snapshot.session_id)
+        if now_utc > state.expires_at_utc and not inflight_all:
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session expired and sealed",
+            )
         state.expires_at_utc = now_utc + session_ttl_seconds
 
     active_inflight = _apply_expired_lease_recovery(
@@ -511,6 +766,7 @@ def tx_commit_precall_reservation(
             rule_ids=[f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     if effect.decision == "Deny":
@@ -536,6 +792,7 @@ def tx_commit_precall_reservation(
             rule_ids=matched_rules,
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     # Post-recovery lock check aborts ALLOW / ShadowAllow cleanly
@@ -556,6 +813,7 @@ def tx_commit_precall_reservation(
             rule_ids=[f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     # Atomically verify single-use approval_jti wasn't consumed concurrently
@@ -578,6 +836,7 @@ def tx_commit_precall_reservation(
                 rule_ids=[f"kest:invariant:{DenialCode.APPROVAL_REPLAYED.value}"],
                 payload_sha256=payload_sha256,
                 now_utc=now_utc,
+                trace_id=trace_id,
             )
 
     added_coi = dict(mutations.get("added_coi_locks", {}))
@@ -605,6 +864,7 @@ def tx_commit_precall_reservation(
             rule_ids=[f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     # Retry kernel eval ONLY if ancestor/scope taints for egress/mutation grew since Step 1 read
@@ -665,6 +925,7 @@ def tx_commit_precall_reservation(
         approver_kid=approver_kid,
         witnessed_peer=None,
         now_utc=now_utc,
+        trace_id=trace_id,
     )
 
     backend.insert_inflight(
@@ -682,6 +943,7 @@ def tx_commit_precall_reservation(
         )
     )
     backend.upsert_session(state)
+    backend.delete_unpersisted_handoff_head(state.session_id)
     return CommitResult(
         entry_id=entry_id,
         seq=state.next_seq - 1,
@@ -692,6 +954,53 @@ def tx_commit_precall_reservation(
         decision=effect.decision,
         denial_code=denial_str,
     )
+
+
+def _guard_unpersisted_handoff_deny(
+    backend: TxBackend,
+    state: StoredSessionState,
+    *,
+    is_new_unseen_chain: bool,
+    session_ttl_seconds: int,
+    now_utc: int,
+    entry_id: str,
+    trace_id: str,
+) -> None:
+    if is_new_unseen_chain:
+        if backend.is_session_tombstoned(state.session_id, now_utc):
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session expired and sealed",
+            )
+        created_utc = parse_generated_session_created_utc(state.session_id)
+        if created_utc is not None:
+            if created_utc > now_utc + MAX_FUTURE_CLOCK_SKEW_SECONDS:
+                raise KestDeniedError(
+                    DenialCode.SESSION_LOCKED,
+                    entry_id,
+                    trace_id,
+                    "session creation timestamp exceeds allowed future skew",
+                )
+            if created_utc < now_utc - 2 * session_ttl_seconds:
+                raise KestDeniedError(
+                    DenialCode.SESSION_LOCKED,
+                    entry_id,
+                    trace_id,
+                    "session expired and sealed",
+                )
+    if (
+        backend.get_unpersisted_handoff_head(state.session_id) is None
+        and backend.count_unpersisted_handoff_heads()
+        >= _backend_max_unpersisted_handoff_heads(backend)
+    ):
+        raise KestDeniedError(
+            DenialCode.SESSION_LOCKED,
+            entry_id,
+            trace_id,
+            "unpersisted handoff heads table saturated",
+        )
 
 
 def _append_deny_and_upsert(
@@ -712,7 +1021,23 @@ def _append_deny_and_upsert(
     payload_sha256: str,
     now_utc: int,
     persist_session: bool = True,
+    is_new_unseen_chain: bool = False,
+    session_ttl_seconds: int | None = None,
+    trace_id: str | None = "",
 ) -> CommitResult:
+    if not persist_session:
+        ttl_seconds = (
+            backend.session_ttl_seconds if session_ttl_seconds is None else session_ttl_seconds
+        )
+        _guard_unpersisted_handoff_deny(
+            backend,
+            state,
+            is_new_unseen_chain=is_new_unseen_chain,
+            session_ttl_seconds=ttl_seconds,
+            now_utc=now_utc,
+            entry_id=entry_id,
+            trace_id=trace_id or "",
+        )
     _, root_hash = _append_signed_entry(
         backend,
         state,
@@ -733,9 +1058,19 @@ def _append_deny_and_upsert(
         approver_kid=None,
         witnessed_peer=None,
         now_utc=now_utc,
+        trace_id=trace_id,
     )
     if persist_session:
         backend.upsert_session(state)
+        backend.delete_unpersisted_handoff_head(state.session_id)
+    else:
+        backend.upsert_unpersisted_handoff_head(
+            state.session_id,
+            root_hash,
+            state.next_seq,
+            state.tip_hash,
+            state.expires_at_utc,
+        )
     return CommitResult(
         entry_id=entry_id,
         seq=state.next_seq - 1,
@@ -800,6 +1135,7 @@ def tx_commit_post_response(
             rule_ids=matched_rules,
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     if state.is_locked:
@@ -819,6 +1155,7 @@ def tx_commit_post_response(
             rule_ids=[f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     # Enforce conflict-only lock check before committing discovered Phase-2 COI lock
@@ -851,6 +1188,7 @@ def tx_commit_post_response(
             rule_ids=[f"kest:invariant:{DenialCode.POST_RESPONSE_ZONE_VIOLATION.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            trace_id=trace_id,
         )
 
     state.state_version += 1
@@ -877,8 +1215,10 @@ def tx_commit_post_response(
         approver_kid=None,
         witnessed_peer=None,
         now_utc=now_utc,
+        trace_id=trace_id,
     )
     backend.upsert_session(state)
+    backend.delete_unpersisted_handoff_head(state.session_id)
     return CommitResult(
         entry_id=outcome_entry_id,
         seq=state.next_seq - 1,
@@ -915,19 +1255,54 @@ def tx_commit_handoff_or_return(
     max_quarantined_return_bytes: int | None = None,
     lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
 ) -> tuple[CommitResult, StoredSessionState, str | None]:
+    allow_unseen_handoff = action_kind == "HandoffIn"
     backend.lazy_prune(now_utc)
     state = backend.get_session(snapshot.session_id)
     is_new_session = state is None
+    unpersisted_head: tuple[str, int, str] | None = None
+    ledger_head: tuple[int, str | None] = (0, None)
     if state is None:
-        state = _snapshot_to_stored(snapshot, session_ttl_seconds, now_utc)
-        next_seq, ledger_tip = backend.get_ledger_head(snapshot.session_id)
-        if next_seq > 0 and ledger_tip is not None:
-            state.next_seq = next_seq
-            state.tip_hash = ledger_tip
+        _validate_unseen_session_admission(
+            backend,
+            snapshot.session_id,
+            now_utc,
+            session_ttl_seconds=session_ttl_seconds,
+            allow_unseen_handoff=allow_unseen_handoff,
+            entry_id=entry_id,
+            trace_id=trace_id,
+        )
+        state, unpersisted_head, ledger_head = _hydrate_new_stored_session(
+            backend,
+            snapshot,
+            session_ttl_seconds=session_ttl_seconds,
+            now_utc=now_utc,
+            entry_id=entry_id,
+            trace_id=trace_id,
+        )
+        if (
+            action_kind != "HandoffIn"
+            and parse_generated_session_created_utc(snapshot.session_id) is None
+            and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
+        ):
+            raise KestDeniedError(
+                DenialCode.LEDGER_WRITE_FAILED,
+                entry_id,
+                trace_id,
+                "session tombstones table saturated",
+            )
     else:
+        inflight_all = backend.get_inflight(snapshot.session_id)
+        if now_utc > state.expires_at_utc and not inflight_all:
+            raise KestDeniedError(
+                DenialCode.SESSION_LOCKED,
+                entry_id,
+                trace_id,
+                "session expired and sealed",
+            )
         state.expires_at_utc = now_utc + session_ttl_seconds
 
     persist_deny = not (is_new_session and action_kind == "HandoffIn")
+    is_new_unseen_chain = is_new_session and unpersisted_head is None and ledger_head == (0, None)
     active_inflight = _apply_expired_lease_recovery(
         backend, state, entry_signer, now_utc=now_utc, zone_to_coi=zone_to_coi
     )
@@ -954,6 +1329,9 @@ def tx_commit_handoff_or_return(
                 payload_sha256=payload_sha256,
                 now_utc=now_utc,
                 persist_session=persist_deny,
+                is_new_unseen_chain=is_new_unseen_chain,
+                session_ttl_seconds=session_ttl_seconds,
+                trace_id=trace_id,
             ),
             state,
             None,
@@ -984,6 +1362,9 @@ def tx_commit_handoff_or_return(
                 payload_sha256=payload_sha256,
                 now_utc=now_utc,
                 persist_session=persist_deny,
+                is_new_unseen_chain=is_new_unseen_chain,
+                session_ttl_seconds=session_ttl_seconds,
+                trace_id=trace_id,
             ),
             state,
             None,
@@ -1008,6 +1389,9 @@ def tx_commit_handoff_or_return(
                 payload_sha256=payload_sha256,
                 now_utc=now_utc,
                 persist_session=persist_deny,
+                is_new_unseen_chain=is_new_unseen_chain,
+                session_ttl_seconds=session_ttl_seconds,
+                trace_id=trace_id,
             ),
             state,
             None,
@@ -1039,6 +1423,9 @@ def tx_commit_handoff_or_return(
                             payload_sha256=payload_sha256,
                             now_utc=now_utc,
                             persist_session=persist_deny,
+                            is_new_unseen_chain=is_new_unseen_chain,
+                            session_ttl_seconds=session_ttl_seconds,
+                            trace_id=trace_id,
                         ),
                         state,
                         None,
@@ -1069,6 +1456,9 @@ def tx_commit_handoff_or_return(
                     payload_sha256=payload_sha256,
                     now_utc=now_utc,
                     persist_session=persist_deny,
+                    is_new_unseen_chain=is_new_unseen_chain,
+                    session_ttl_seconds=session_ttl_seconds,
+                    trace_id=trace_id,
                 ),
                 state,
                 None,
@@ -1101,6 +1491,7 @@ def tx_commit_handoff_or_return(
                     rule_ids=[f"kest:invariant:{DenialCode.UPWARD_TAINT_REJECTED.value}"],
                     payload_sha256=payload_sha256,
                     now_utc=now_utc,
+                    trace_id=trace_id,
                 ),
                 state,
                 None,
@@ -1127,11 +1518,36 @@ def tx_commit_handoff_or_return(
                     payload_sha256=payload_sha256,
                     now_utc=now_utc,
                     persist_session=persist_deny,
+                    is_new_unseen_chain=is_new_unseen_chain,
+                    session_ttl_seconds=session_ttl_seconds,
+                    trace_id=trace_id,
                 ),
                 state,
                 None,
             )
+        if (
+            is_new_session
+            and parse_generated_session_created_utc(snapshot.session_id) is None
+            and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
+        ):
+            raise KestDeniedError(
+                DenialCode.LEDGER_WRITE_FAILED,
+                entry_id,
+                trace_id,
+                "session tombstones table saturated",
+            )
         backend.insert_consumed_jti("pop", jti_str, state.session_id, jti_exp + 60)
+    elif (
+        is_new_session
+        and parse_generated_session_created_utc(snapshot.session_id) is None
+        and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
+    ):
+        raise KestDeniedError(
+            DenialCode.LEDGER_WRITE_FAILED,
+            entry_id,
+            trace_id,
+            "session tombstones table saturated",
+        )
 
     jws, outcome_sha256, seq, parent_hashes = _sign_entry_jws(
         state,
@@ -1195,6 +1611,7 @@ def tx_commit_handoff_or_return(
                     rule_ids=[f"kest:invariant:{DenialCode.MANIFEST_CEILING_EXCEEDED.value}"],
                     payload_sha256=payload_sha256,
                     now_utc=now_utc,
+                    trace_id=trace_id,
                 ),
                 state,
                 None,
@@ -1218,8 +1635,10 @@ def tx_commit_handoff_or_return(
         entry_sha256=outcome_sha256,
         seq=seq,
         parent_hashes=parent_hashes,
+        trace_id=trace_id,
     )
     backend.upsert_session(state)
+    backend.delete_unpersisted_handoff_head(state.session_id)
     res = CommitResult(
         entry_id=entry_id,
         seq=state.next_seq - 1,

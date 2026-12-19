@@ -12,6 +12,7 @@ __all__ = [
     "sign_jws_jcs",
     "verify_ledger_chain",
     "verify_manifest_only",
+    "verify_segment_meta",
 ]
 
 @final
@@ -154,4 +155,9 @@ def verify_ledger_chain(
     trust_bundle_json: str,
     ledger_entries_jws: list[str],
     witness_entries_jws: list[list[str]],
+    allow_archived_prefix: bool = False,
+) -> str: ...
+def verify_segment_meta(
+    trust_bundle_json: str,
+    segment_meta_jws: str,
 ) -> str: ...

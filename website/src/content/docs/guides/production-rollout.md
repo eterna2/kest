@@ -70,10 +70,12 @@ Clearing `runtime.ring.previous` guarantees no in-flight session can continue au
 ## Common Pitfalls
 
 - **Leaving `shadow_expires_at` unmonitored:** Treat `shadow_expires_at` like a TLS certificate expiry — alert before expiry and promote to `enforce` well ahead of the deadline so production doesn't hit `SHADOW_WINDOW_EXPIRED`.
+- **Session TTL shorter than your shadow-window test:** Expired sessions are permanently sealed with `DenialCode.SESSION_LOCKED` (default `session_ttl_seconds=86_400`). In long-window tests that jump past `shadow_expires_at` on the same session, pass a matching `session_ttl_seconds` (e.g., `session_ttl_seconds=30 * 86_400`, as in `examples/shadow-to-enforce-rollout/main.py`).
 - **Trying to "roll back" by re-deploying epoch `1`:** Rollback is blocked by design (`BUNDLE_ROLLBACK_DETECTED`). To revert a bad policy rule, **roll forward** with a higher `bundle_epoch` containing the fixed policy.
 - **Pre-seeding `previous_*_jws` on restart:** Passing only one of `previous_manifest_jws` / `previous_policy_jws` to `KestRuntime.from_bundle(...)` fails closed with `BUNDLE_ROLLBACK_DETECTED`.
 
 ## Runnable Example & Next Steps
 
 - **Full Shadow → Expired → Reload → Rollback Block → Enforced `CHINESE_WALL_CONFLICT` → Revocation → `explain_session`:** [Shadow Mode, Epoch Rollout & Revocation](/examples/shadow-to-enforce-rollout/)
+- **Long-running pod storage, rotation & SIEM tailing:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
 - **Next:** [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/)

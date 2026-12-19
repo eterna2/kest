@@ -92,7 +92,7 @@ Tools in `tool_registry` declare either:
 
 - Unregistered ephemeral subagents fail with `SUBAGENT_UNCHARTERED` unless `allow_ephemeral_children: true` and `remaining_depth > 0`.
 - Child charters cannot exceed parent depth (`MAX_DEPTH_EXCEEDED`) or parent allowed tools/zones (`MANIFEST_CEILING_EXCEEDED`).
-- Untrusted children cannot return unquarantined free text to a privileged parent (`UPWARD_TAINT_REJECTED`).
+- When `require_quarantined_return: true` is set on the parent or child charter, unquarantined returns (`quarantine_schema_id=None`) fail closed with `UPWARD_TAINT_REJECTED`; otherwise raw returns propagate the child's taints upward into the parent scope.
 - Quarantine schemas missing `additionalProperties: false` on `object` nodes, using any of the 10 forbidden keywords (`$ref`, `$defs`, `definitions`, `oneOf`, `anyOf`, `allOf`, `not`, `patternProperties`, `unevaluatedProperties`, `additionalItems`), nesting deeper than 4, or allowing unconstrained string/array/number fields fail bundle validation with `UNSAFE_QUARANTINE_SCHEMA`.
 
 ## Runnable Examples & Next Steps

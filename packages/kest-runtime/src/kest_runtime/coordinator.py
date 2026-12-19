@@ -5,7 +5,7 @@ import json
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 import kest_kernel
 from kest_kernel import CompiledBundle, DenialCode, KernelEffect
@@ -14,12 +14,17 @@ from kest_runtime.errors import KestDeniedError, parse_kernel_value_error
 from kest_runtime.otel import KestTelemetry
 from kest_runtime.permit import ExecutionPermit, ResponseInspector
 from kest_runtime.session import KestSession, SignerConfig
-from kest_runtime.stores._engine import NeedRetryEvalError, genesis_tip_hash
+from kest_runtime.stores._engine import (
+    NeedRetryEvalError,
+    _extract_unverified_jws_payload,
+    genesis_tip_hash,
+)
 from kest_runtime.stores.base import (
     CommitResult,
     EntrySigner,
     LedgerSignInput,
     ResponseGateResult,
+    SegmentSigner,
     SessionSnapshotData,
     SessionStateStore,
     ToolCallPermitContext,
@@ -73,6 +78,28 @@ def make_entry_signer(ledger_signer: SignerConfig) -> EntrySigner:
     return _sign
 
 
+def make_segment_signer(ledger_signer: SignerConfig) -> SegmentSigner:
+    """Create a JWS-JCS segment_meta SegmentSigner for rotated SQLite generations."""
+    issuer_id = ledger_signer.issuer_id or "kest-svc"
+
+    def _sign(claims: dict[str, Any]) -> str:
+        payload = {
+            **claims,
+            "schema_version": "1.0",
+            "kid": ledger_signer.kid,
+            "issuer_id": issuer_id,
+        }
+        return kest_kernel.sign_jws_jcs(
+            "application/kest-segment-meta+jws",
+            ledger_signer.kid,
+            ledger_signer.alg,
+            ledger_signer.private_pkcs8_pem,
+            json.dumps(payload),
+        )
+
+    return _sign
+
+
 @dataclass(frozen=True)
 class BundleMetadata:
     zone_to_coi: dict[str, str]
@@ -92,21 +119,6 @@ def _extract_unverified_jws_header(jws: str) -> dict[str, Any] | None:
     pad = "=" * ((4 - len(parts[0]) % 4) % 4)
     try:
         raw = base64.urlsafe_b64decode((parts[0] + pad).encode("ascii"))
-        obj = json.loads(raw.decode("utf-8"))
-        return obj if isinstance(obj, dict) else None
-    except (ValueError, UnicodeDecodeError):
-        return None
-
-
-def _extract_unverified_jws_payload(jws: str) -> dict[str, Any] | None:
-    import base64
-
-    parts = jws.split(".")
-    if len(parts) != 3:
-        return None
-    pad = "=" * ((4 - len(parts[1]) % 4) % 4)
-    try:
-        raw = base64.urlsafe_b64decode((parts[1] + pad).encode("ascii"))
         obj = json.loads(raw.decode("utf-8"))
         return obj if isinstance(obj, dict) else None
     except (ValueError, UnicodeDecodeError):
@@ -408,6 +420,45 @@ class CoalescedCommitCoordinator:
             )
             raise KestDeniedError(code, commit_res.entry_id, trace_id)
 
+    @staticmethod
+    def _handle_store_denied(
+        tel: KestTelemetry,
+        span: Any,
+        denied: KestDeniedError,
+        *,
+        store_name: str,
+        fallback_entry_id: str,
+        fallback_trace_id: str,
+        event_kind: str,
+        direction: str,
+        enforcement_mode: str,
+        manifest_id: str,
+        bundle_epoch: int,
+    ) -> NoReturn:
+        if denied.code in (
+            DenialCode.LEDGER_WRITE_FAILED,
+            DenialCode.SESSION_STORE_UNAVAILABLE,
+        ):
+            tel.record_store_error(store_name)
+        resolved_entry_id = denied.entry_id or fallback_entry_id
+        resolved_trace_id = denied.trace_id or fallback_trace_id
+        tel.annotate_aborted_eval_span(
+            span,
+            entry_id=resolved_entry_id,
+            denial_code=denied.code.value,
+            event_kind=event_kind,
+            direction=direction,
+            enforcement_mode=enforcement_mode,
+            manifest_id=manifest_id,
+            bundle_epoch=bundle_epoch,
+        )
+        raise KestDeniedError(
+            denied.code,
+            resolved_entry_id,
+            resolved_trace_id,
+            denied.detail,
+        ) from denied
+
     async def execute_tool_call(
         self,
         ring: BundleRing,
@@ -453,6 +504,22 @@ class CoalescedCommitCoordinator:
                         session.session_id, session.scope_id, now_utc
                     )
                     max_be, max_re = await self.store.get_epoch_watermarks()
+                except KestDeniedError as denied:
+                    self._handle_store_denied(
+                        tel,
+                        span,
+                        denied,
+                        store_name="session_state",
+                        fallback_entry_id=entry_id,
+                        fallback_trace_id=trace_id,
+                        event_kind="ToolCall",
+                        direction="outbound",
+                        enforcement_mode=ring.current_meta.agent_enforcement.get(
+                            local_agent_id, "enforce"
+                        ),
+                        manifest_id=ring.current.manifest_digest,
+                        bundle_epoch=ring.current.bundle_epoch,
+                    )
                 except Exception as exc:
                     tel.record_store_error("session_state")
                     raise KestDeniedError(
@@ -536,6 +603,20 @@ class CoalescedCommitCoordinator:
                     )
                 except NeedRetryEvalError:
                     continue
+                except KestDeniedError as denied:
+                    self._handle_store_denied(
+                        tel,
+                        span,
+                        denied,
+                        store_name="sqlite",
+                        fallback_entry_id=entry_id,
+                        fallback_trace_id=trace_id,
+                        event_kind="ToolCall",
+                        direction="outbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                    )
                 except Exception as exc:
                     tel.record_store_error("sqlite")
                     raise KestDeniedError(
@@ -630,10 +711,27 @@ class CoalescedCommitCoordinator:
         with tel.start_eval_span() as (span, trace_id):
             outcome_entry_id = f"ent-{uuid.uuid4().hex[:24]}"
             payload_sha = _sha256_hex(response_bytes)
+            tool_spec = meta.tool_specs.get(tool_id, {})
+            is_two_phase = tool_spec.get("zone_mode", {}).get("kind") == "two_phase"
+            action_kind = "ToolResponseInspect" if is_two_phase else "ToolCall"
             t_eval0 = time.perf_counter()
             try:
                 existing = await self.store.get_snapshot(
                     session.session_id, session.scope_id, now_utc
+                )
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="session_state",
+                    fallback_entry_id=outcome_entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind=action_kind,
+                    direction="inbound",
+                    enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
                 )
             except Exception as exc:
                 tel.record_store_error("session_state")
@@ -660,9 +758,6 @@ class CoalescedCommitCoordinator:
                 .get("effective_limits", {})
                 .get("enforcement_mode", "enforce")
             )
-            tool_spec = meta.tool_specs.get(tool_id, {})
-            is_two_phase = tool_spec.get("zone_mode", {}).get("kind") == "two_phase"
-            action_kind = "ToolResponseInspect" if is_two_phase else "ToolCall"
 
             if len(response_bytes) > permit.spec.max_response_bytes:
                 # Avoid shipping oversized buffer into PyO3; kernel still enforces size too
@@ -702,8 +797,20 @@ class CoalescedCommitCoordinator:
                     zone_to_coi=meta.zone_to_coi,
                     trace_id=trace_id,
                 )
-            except KestDeniedError:
-                raise
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="sqlite",
+                    fallback_entry_id=outcome_entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind=action_kind,
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("sqlite")
                 raise KestDeniedError(
@@ -761,6 +868,22 @@ class CoalescedCommitCoordinator:
                     session.session_id, session.scope_id, now_utc
                 )
                 max_be, max_re = await self.store.get_epoch_watermarks()
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="session_state",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="HandoffOut",
+                    direction="outbound",
+                    enforcement_mode=ring.current_meta.agent_enforcement.get(
+                        local_agent_id, "enforce"
+                    ),
+                    manifest_id=ring.current.manifest_digest,
+                    bundle_epoch=ring.current.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
@@ -851,8 +974,20 @@ class CoalescedCommitCoordinator:
                         else None
                     ),
                 )
-            except KestDeniedError:
-                raise
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="sqlite",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="HandoffOut",
+                    direction="outbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("sqlite")
                 raise KestDeniedError(
@@ -925,8 +1060,24 @@ class CoalescedCommitCoordinator:
             bundle, meta = matched
             payload_sha = _sha256_hex(lineage_jws.encode("utf-8"))
             try:
-                existing = await self.store.get_snapshot(session_id, scope_id, now_utc)
+                existing = await self.store.get_snapshot(
+                    session_id, scope_id, now_utc, allow_unseen_handoff=True
+                )
                 max_be, max_re = await self.store.get_epoch_watermarks()
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="session_state",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="HandoffIn",
+                    direction="inbound",
+                    enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
@@ -1026,8 +1177,20 @@ class CoalescedCommitCoordinator:
                     witnessed_peer=witnessed_peer,
                     trace_id=trace_id,
                 )
-            except KestDeniedError:
-                raise
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="sqlite",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="HandoffIn",
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("sqlite")
                 raise KestDeniedError(
@@ -1072,6 +1235,22 @@ class CoalescedCommitCoordinator:
                 existing = await self.store.get_snapshot(
                     session.session_id, session.scope_id, now_utc
                 )
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="session_state",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="ResultReturn",
+                    direction="inbound",
+                    enforcement_mode=ring.current_meta.agent_enforcement.get(
+                        local_agent_id, "enforce"
+                    ),
+                    manifest_id=ring.current.manifest_digest,
+                    bundle_epoch=ring.current.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
@@ -1081,6 +1260,22 @@ class CoalescedCommitCoordinator:
                 raise KestDeniedError(DenialCode.MANIFEST_CEILING_EXCEEDED, entry_id, trace_id)
             try:
                 max_be, max_re = await self.store.get_epoch_watermarks()
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="session_state",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="ResultReturn",
+                    direction="inbound",
+                    enforcement_mode=ring.current_meta.agent_enforcement.get(
+                        local_agent_id, "enforce"
+                    ),
+                    manifest_id=ring.current.manifest_digest,
+                    bundle_epoch=ring.current.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
@@ -1154,8 +1349,20 @@ class CoalescedCommitCoordinator:
                     max_quarantined_returns=max_q_ret,
                     max_quarantined_return_bytes=max_q_bytes,
                 )
-            except KestDeniedError:
-                raise
+            except KestDeniedError as denied:
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    denied,
+                    store_name="sqlite",
+                    fallback_entry_id=entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind="ResultReturn",
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                )
             except Exception as exc:
                 tel.record_store_error("sqlite")
                 raise KestDeniedError(

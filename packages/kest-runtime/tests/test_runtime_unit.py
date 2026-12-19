@@ -20,11 +20,12 @@ from kest_runtime import (
     get_active_permit,
 )
 from kest_runtime._internal_io import _KEST_INTERNAL_IO, internal_io_scope
-from kest_runtime.coordinator import _extract_unverified_jws_payload, parse_bundle_metadata
+from kest_runtime.coordinator import parse_bundle_metadata
 from kest_runtime.errors import parse_kernel_value_error
 from kest_runtime.identity.pop import LocalKeyPopVerifier
 from kest_runtime.otel import KestTelemetry
 from kest_runtime.permit import active_permit_scope
+from kest_runtime.stores._engine import _extract_unverified_jws_payload
 from opentelemetry.sdk.metrics import MeterProvider
 from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import TracerProvider
@@ -538,8 +539,21 @@ async def test_bundle_ring_rotation_eviction_and_pop_verifier() -> None:
     arm_barrier = False
 
     class RacyReturnStore(InMemoryCoalescedStore):
-        async def get_snapshot(self, session_id: str, scope_id: str, now_utc: int) -> Any:
-            snap = await super().get_snapshot(session_id, scope_id, now_utc)
+        async def get_snapshot(
+            self,
+            session_id: str,
+            scope_id: str,
+            now_utc: int,
+            session_ttl_seconds: int | None = None,
+            allow_unseen_handoff: bool = False,
+        ) -> Any:
+            snap = await super().get_snapshot(
+                session_id,
+                scope_id,
+                now_utc,
+                session_ttl_seconds=session_ttl_seconds,
+                allow_unseen_handoff=allow_unseen_handoff,
+            )
             if (
                 arm_barrier
                 and scope_id == "hop-1"

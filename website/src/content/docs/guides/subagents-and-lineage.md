@@ -65,17 +65,18 @@ Kest rejects loose schemas at bundle load time with `DenialCode.UNSAFE_QUARANTIN
 - String constraints: either `enum` (1–64 entries, 1–64 bytes each; cannot mix with `pattern`) **or** anchored `pattern` (`^...$`, ≤ 64 chars, no top-level `|`, no trivial wildcards; runtime value cap 256 bytes).
 - Array/numeric bounds: `array` requires homogeneous `items` and `maxItems` (1–32); `integer`/`number` require finite `minimum`/`maximum`.
 
-Returning `quarantine_schema_id=None` or a payload failing schema validation from a tainted child fails closed with `DenialCode.UPWARD_TAINT_REJECTED`.
+Returning `quarantine_schema_id=None` from a child when `require_quarantined_return` is `true` on either the parent or child (otherwise it allows the return and propagates the child's taints to `parent_scope_id`), or returning a payload failing schema validation, fails closed with `DenialCode.UPWARD_TAINT_REJECTED`.
 
 ## Shared Store Requirement for `result_return`
 
-> **Important:** `result_return` updates the parent scope inside the active `SessionStateStore`. When `child_runtime` calls `result_return(..., parent_scope_id="root")`, it **must share the store** containing `parent_scope_id` (as shown in `examples/research-agent/run_e2e.py`). Calling `result_return` against an isolated store populated only via `handoff_in` fails closed with `MANIFEST_CEILING_EXCEEDED` because the parent scope tree is absent.
+> **Important:** `result_return` updates the parent scope inside the active `SessionStateStore`. When `child_runtime` calls `result_return(..., parent_scope_id="root")`, it **must share the store** containing `parent_scope_id` (as shown in `examples/research-agent/app.py`). When sharing a `SqliteCoalescedStore`, pass **`bind_store_identity=False`** on the child's `KestRuntime.from_bundle(...)` call so `segment_meta.agent_id` and `segment_signer` stay bound to the parent workload (otherwise `configure_identity()` raises `ValueError`). Calling `result_return` against an isolated store populated only via `handoff_in` fails closed with `MANIFEST_CEILING_EXCEEDED` because the parent scope tree is absent.
 
 For cross-service HTTP hops where you do not return upward into an in-process parent scope (e.g., `secops-triage` → `secops-deployer` via FastAPI), use separate SQLite ledgers on each service and cross-verify them offline with `kest verify --witness-ledger`.
 
 ## Common Pitfalls
 
 - **Exceeding parent `max_depth`:** Set parent `max_depth >= 1` and leaf worker `max_depth: 0` so leaf workers cannot spawn runaway chains (`MAX_DEPTH_EXCEEDED`).
+- **Forgetting `bind_store_identity=False` on shared `SqliteCoalescedStore` children:** Binding a second distinct `agent_id` to an already-configured `SqliteCoalescedStore` raises `ValueError` by default; pass `bind_store_identity=False` on in-process child runtimes.
 - **Passing extra keys in `payload`:** With `additionalProperties: false`, even one unexpected field triggers `UPWARD_TAINT_REJECTED`.
 - **Calling `handoff_in` with a mismatched `request_sha256`:** Any drift in method, URL, tool name, or JSON body causes `MANIFEST_POP_FAILED`.
 
