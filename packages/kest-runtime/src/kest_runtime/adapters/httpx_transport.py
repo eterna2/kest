@@ -276,7 +276,8 @@ class KestAsyncTransport(httpx.AsyncBaseTransport):
                         if permit.spec.allow_private_egress
                         else self._public_pool
                     )
-                    assert pool is not None
+                    if pool is None:
+                        raise RuntimeError("KestAsyncTransport HTTP pool is not initialized")
                     req = httpcore.Request(
                         method=request.method.encode("ascii"),
                         url=httpcore.URL(

@@ -1,4 +1,3 @@
 name: "Kest v2 CodeQL Configuration"
 paths-ignore:
-  - archived
   - .agents/plugins

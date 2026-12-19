@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "kest-kernel"
-version = "2.0.0"
+version = "2.0.1"
 description = "PyO3 FFI bindings for the Kest v2 pure-data Rust kernel"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"

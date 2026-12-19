@@ -8,6 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import kest_kernel
+from kest import (
+    CoalescedCommitCoordinator,
+    DenialCode,
+    KestDeniedError,
+    KestRuntime,
+    SignerConfig,
+    SqliteCoalescedStore,
+)
+from kest_devtools.explain import explain_session
 from kest_devtools.keygen import (
     APPROVAL_DEV_KID,
     CANONICAL_CEDAR_SCHEMA_SHA256,
@@ -17,14 +26,7 @@ from kest_devtools.keygen import (
     POLICY_DEV_KID,
     WORKLOAD_DEV_KID,
 )
-from kest_kernel import DenialCode
-from kest_runtime import (
-    CoalescedCommitCoordinator,
-    KestDeniedError,
-    KestRuntime,
-    SignerConfig,
-    SqliteCoalescedStore,
-)
+from kest_devtools.verify import verify_ledger_files
 
 
 def _sign_manifest_and_policy(
@@ -160,7 +162,12 @@ async def main() -> None:
     )
 
     with tempfile.TemporaryDirectory() as tmp:
-        store = SqliteCoalescedStore(Path(tmp) / "rollout.db", synchronous="FULL")
+        tmp_path = Path(tmp)
+        db_path = tmp_path / "rollout.db"
+        trust_bundle_path = tmp_path / "trust_bundle.json"
+        trust_bundle_path.write_text(trust_bundle_json, encoding="utf-8")
+
+        store = SqliteCoalescedStore(db_path, synchronous="FULL")
         await store.initialize()
         try:
             runtime = KestRuntime.from_bundle(
@@ -197,7 +204,8 @@ async def main() -> None:
             except KestDeniedError as exc:
                 assert exc.code == DenialCode.SHADOW_WINDOW_EXPIRED
 
-            # 3. Live zero-downtime upgrade to bundle_epoch=2 (enforce) retains previous grace slot until revocation_epoch bumps
+            # 3. Live zero-downtime upgrade to bundle_epoch=2 (enforce) retains previous grace slot
+            #    until revocation_epoch bumps
             m2_jws, p2_jws = _sign_manifest_and_policy(
                 base_manifest=base_manifest,
                 policy_cedar=policy_cedar,
@@ -214,12 +222,23 @@ async def main() -> None:
             assert runtime.ring.current.bundle_epoch == 2
             assert runtime.ring.previous is not None
 
-            # 4. Rollback attempt to epoch=1 is rejected
+            # 4a. Rollback attempt to epoch=1 is rejected
             try:
                 runtime.reload_bundle(m1_jws, p1_jws)
                 raise AssertionError("rollback must fail closed")
             except KestDeniedError as exc:
                 assert exc.code == DenialCode.BUNDLE_ROLLBACK_DETECTED
+
+            # 4b. Prove the previously shadow-allowed COI conflict is now hard-denied in enforce mode
+            enforce_sess = runtime.new_session("sess-enforce-001")
+            async with runtime.guard(enforce_sess, "read_client_a_memo", {"doc": "a"}):
+                pass
+            now[0] += 1
+            try:
+                async with runtime.guard(enforce_sess, "read_client_b_memo", {"doc": "b"}):
+                    raise AssertionError("conflicting COI read must deny in enforce mode")
+            except KestDeniedError as exc:
+                assert exc.code == DenialCode.CHINESE_WALL_CONFLICT
 
             # 5. Emergency revocation bump clears grace-window previous bundle immediately
             m3_jws, p3_jws = _sign_manifest_and_policy(
@@ -239,6 +258,30 @@ async def main() -> None:
             assert runtime.ring.previous is None
         finally:
             await store.close()
+
+        # 6. Verify ledger integrity and inspect both shadow and enforced sessions offline
+        verify_report, verify_exit = verify_ledger_files(
+            ledger_path=db_path,
+            trust_bundle_path=trust_bundle_path,
+        )
+        assert verify_exit == 0
+        assert verify_report["merkle_verified"] is True
+
+        explain_shadow, shadow_exit = explain_session(
+            ledger_path=db_path,
+            session_id="sess-rollout-001",
+            trust_bundle_path=trust_bundle_path,
+        )
+        assert shadow_exit == 0
+        assert explain_shadow["causal_summary"]["denial_code"] == "SHADOW_WINDOW_EXPIRED"
+
+        explain_enforce, enforce_exit = explain_session(
+            ledger_path=db_path,
+            session_id="sess-enforce-001",
+            trust_bundle_path=trust_bundle_path,
+        )
+        assert enforce_exit == 0
+        assert explain_enforce["causal_summary"]["denial_code"] == "CHINESE_WALL_CONFLICT"
 
     print("Shadow-to-enforce rollout example passed cleanly.")
 

@@ -1,0 +1,19 @@
+---
+import Default from '@astrojs/starlight/components/SocialIcons.astro';
+---
+
+<a class="sl-blog-link" href="/blog/">Blog</a>
+<Default />
+
+<style>
+	.sl-blog-link {
+		color: var(--sl-color-gray-2);
+		font-size: var(--sl-text-sm);
+		font-weight: 500;
+		text-decoration: none;
+		white-space: nowrap;
+	}
+	.sl-blog-link:hover {
+		color: var(--sl-color-white);
+	}
+</style>

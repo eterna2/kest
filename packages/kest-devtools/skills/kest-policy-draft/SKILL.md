@@ -11,6 +11,11 @@ description: >-
 
 Use this skill to author least-privilege manifest updates, narrowed `@id("org:...")` Cedar rules, and deterministic regression fixtures before human security sign-off and CI JWS signing.
 
+## Coding & Policy Pattern References
+
+- [Manifest, Cedar & Fixture Patterns](references/manifest-and-cedar-patterns.md) — `tool_registry` fields, exact Cedar 4.15 vocabulary & 4 rule patterns, `quarantine_schemas` safety checklist (all 10 forbidden keywords & bounds), complete `fixtures.json` required fields, and shadow-to-enforce rotation rules.
+- [Manifest v2 JSON Schema](references/manifest.v2.schema.json) — Bundled offline Draft 2020-12 JSON Schema (`https://kest.sh/schemas/manifest.v2.schema.json`) for validating unsigned `manifest.json` drafts before running `kest policy check`.
+
 ## Security & Signing Guardrails
 
 - **Unsigned Drafts Only (`manifest.json`, `policy.cedar`, `fixtures.json`):** NEVER read, request, copy, or generate organization private signing keys (`*_priv.pem`). CI or a human security signer signs the reviewed draft and increments `bundle_epoch` / `revocation_epoch`.
@@ -27,6 +32,7 @@ Use this skill to author least-privilege manifest updates, narrowed `@id("org:..
    Confirm whether the block came from `CEDAR_DEFAULT_DENY` (no org `permit` rule matched a safe tool), an unclassified tool (`TOOL_UNCLASSIFIED`), or an intentional Stage 1B invariant (`LETHAL_TRIFECTA_BLOCK`, `CONFUSED_DEPUTY_BLOCK`, `CHINESE_WALL_CONFLICT`). Never draft policy rules to override Stage 1B invariants.
 
 2. **Edit Unsigned `manifest.json` and `policy.cedar` in Candidate Directory**
+   - Include `"$schema": "https://kest.sh/schemas/manifest.v2.schema.json"` at the top of `manifest.json` (safely ignored by `kest-kernel`) and validate your draft offline against the bundled [Manifest v2 JSON Schema](references/manifest.v2.schema.json) before running `kest policy check`.
    - Bump `bundle_epoch` monotonically (`base_bundle_epoch + 1`) without reducing `revocation_epoch`, shrinking `coi_groups`, downgrading existing `adds_taints` / `egress_class` / `mutation_class` / `zone_mode`, or extending `shadow_expires_at` / flipping `enforce` -> `shadow`.
    - Classify newly added tools conservatively in `tool_registry` and add them to the specific `agents.<agent_id>.allowed_tools` list.
    - Author narrowed Cedar `@id("org:...")` `permit` rules matching ONLY safe `when { ... }` disjuncts accepted by static policy audits:

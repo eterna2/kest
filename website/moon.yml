@@ -23,12 +23,14 @@ tasks:
       - "/docs/designs/kest-v2-architecture.md"
       - "/docs/designs/kest-v2-user-journeys.md"
       - "/examples/**/*"
+      - "/schemas/**/*"
     outputs:
       - "src/content/docs/architecture/specification.md"
       - "src/content/docs/architecture/user-journeys.md"
       - "src/content/docs/architecture/changelog.md"
       - "src/content/docs/examples"
-    description: "Sync architecture docs, changelog, and runnable examples into Starlight content"
+      - "public/schemas"
+    description: "Sync architecture docs, changelog, schemas, and runnable examples into Starlight content"
 
   typecheck:
     command: "bun run astro:check"
@@ -66,6 +68,7 @@ tasks:
       - "/docs/designs/kest-v2-architecture.md"
       - "/docs/designs/kest-v2-user-journeys.md"
       - "/examples/**/*"
+      - "/schemas/**/*"
     outputs:
       - "dist"
     description: "Build static Astro export into dist/ from synced docs and examples"

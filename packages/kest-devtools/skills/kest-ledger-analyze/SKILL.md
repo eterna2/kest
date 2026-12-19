@@ -11,6 +11,10 @@ description: >-
 
 Use this skill to investigate blocked calls, trace causal taint/zone sequences, and verify cryptographic ledger integrity completely offline.
 
+## Forensics & Triage Pattern References
+
+- [Forensics, Witness & CI Triage Patterns](references/forensics-and-ci-patterns.md) — Exact CLI JSON output contracts, bidirectional `--witness-ledger` verification, Stage 1B precedence & Approval Override Matrix, and `kest audit static`/`runtime` triage rules.
+
 ## Security & Privacy Guardrails
 
 - **Read-Only Offline Inspection:** Only run `kest verify`, `kest explain`, and `kest manifest verify` against existing ledger databases, `trust_bundle.json`, and signed bundles. Never request or read private signing keys (`*_priv.pem`).

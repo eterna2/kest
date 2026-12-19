@@ -6,9 +6,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.1] - 2026-12-19
+
+### Added
+
+- **Manifest v2 JSON Schema**: Published the canonical Draft 2020-12 schema at `schemas/manifest.v2.schema.json` (synced to `https://kest.sh/schemas/manifest.v2.schema.json`), human-readable reference docs at `/reference/manifest-schema/`, bundled copy inside `kest-policy-draft`, and parity validation tests.
+- **Agent Skills Coding Patterns & `npx skills add` Support**: Added coding-pattern reference guides across all three bundled Kest skills (`kest-app-integrate`, `kest-policy-draft`, `kest-ledger-analyze`), documented `npx skills add` installation alongside `kest skills install`, and added internal repository curation guidelines (`website-curation`).
+- **Developer Guides & Runnable Examples**: Expanded the website Developer Guide to 15 pages across 3 progressive groups, linked the Engineering Blog across Starlight navigation, and added the 8th runnable example `examples/ci-audit-and-policy-check`.
+- **Security & Supply-Chain Tooling**: Added Google OSV-Scanner CI gate (`.osv-scanner.toml`), Ruff `S` (`flake8-bandit`) linting, `crates/kest-kernel/fuzz/` `cargo-fuzz` harness, Syft CycloneDX SBOMs (`sbom-*.cdx.json`) with `.intoto.jsonl` provenance bundles and immutable GitHub Release automation, and `.greptile/config.json`.
+
+### Changed
+
+- **Dependency Upgrades**: Upgraded Rust (`base64 0.23.1`, `sha2 0.11.3`, `serde_json_canonicalizer 0.4.1`), Python (`uv.lock`), and Website (`css-what >=8.1.0`) dependencies.
+- **Runtime & CLI Hardening**: Replaced production `assert` checks with explicit `RuntimeError` in `kest-runtime` (`coordinator.py`, `httpx_transport.py`) and `kest-devtools` (`cli.py`, `static_scan.py`), and updated `HarnessName` to `StrEnum`.
+- **Repository & Security Governance**: Reorganized `README.md`, switched Dependabot to monthly batched updates (ignoring incompatible `typescript >=7.0.0` in `website/`), and updated `SECURITY.md` with private vulnerability reporting links.
+
+### Fixed
+
+- Corrected `KestMcpClient.prepare_call_headers(..., params=call_args)` usage across `examples/mcp-server/main.py`, `README.md`, and `website/src/content/docs/guides/mcp-v2.md`.
+- Fixed `packages/kest-devtools/scripts/validate_skills.py` to strip fenced code blocks and inline code before matching Markdown links.
+
+### Removed
+
+- Removed legacy `archived/v0.3/` directory from active branches (preserved at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)), clearing 300 legacy Dependabot alerts and 284/285 Scorecard OSV findings.
+
 ## [2.0.0] - 2026-12-18
 
-Complete clean-slate redesign and implementation of Kest as an embedded enterprise AI agent security kernel and verifiable execution lineage platform (replacing legacy `v0.3.x`, which is preserved read-only under [`archived/v0.3/`](archived/v0.3/)).
+Complete clean-slate redesign and implementation of Kest as an embedded enterprise AI agent security kernel and verifiable execution lineage platform (replacing legacy `v0.3.x`, preserved at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)).
 
 ### Added
 

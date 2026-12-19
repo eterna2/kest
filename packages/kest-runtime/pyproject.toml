@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kest-runtime"
-version = "2.0.0"
+version = "2.0.1"
 description = "Kest v2 Python backend SDK, SQLite WAL state/ledger store, and framework boundary adapters"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"

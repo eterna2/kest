@@ -17,6 +17,9 @@ export default defineConfig({
       description:
         'Enterprise runtime security & cryptographic lineage for Python AI agents. Pure-Rust policy kernel (Cedar 4.15 + Stage 1B invariants), signed manifests (EdDSA/ES256), and SQLite WAL Merkle DAGs.',
       customCss: ['./src/styles/theme.css'],
+      components: {
+        SocialIcons: './src/components/StarlightSocialIcons.astro',
+      },
       social: [
         { icon: 'github', label: 'GitHub', href: 'https://github.com/eterna2/kest' },
       ],
@@ -52,17 +55,38 @@ export default defineConfig({
       ],
       sidebar: [
         {
-          label: 'Guides',
+          label: 'Developer Guides',
           items: [
-            { label: 'Getting Started', slug: 'guides/getting-started' },
-            { label: 'Signed Manifests & TrustBundles', slug: 'guides/manifests-and-trust-bundles' },
-            { label: 'Writing Cedar 4.15 Policies', slug: 'guides/writing-cedar-policies' },
-            { label: 'Stage 1B Security Invariants', slug: 'guides/stage-1b-invariants' },
-            { label: 'Framework Adapters', slug: 'guides/framework-adapters' },
-            { label: 'Subagents & Cross-Hop Lineage', slug: 'guides/subagents-and-lineage' },
-            { label: 'Auditing & Offline Forensics', slug: 'guides/auditing-and-forensics' },
-            { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
-            { label: 'End-to-End Examples', slug: 'guides/examples' },
+            {
+              label: 'Core Workflow',
+              items: [
+                { label: '1. Getting Started', slug: 'guides/getting-started' },
+                { label: '2. Guarding Tools & Responses', slug: 'guides/guarding-tools-and-responses' },
+                { label: '3. Signed Manifests & TrustBundles', slug: 'guides/manifests-and-trust-bundles' },
+                { label: '4. Writing Cedar 4.15 Policies', slug: 'guides/writing-cedar-policies' },
+                { label: '5. Stage 1B Invariants & Approvals', slug: 'guides/stage-1b-invariants' },
+              ],
+            },
+            {
+              label: 'Integrations & Multi-Agent',
+              items: [
+                { label: 'Framework Adapters Overview', slug: 'guides/framework-adapters' },
+                { label: 'HTTPX SSRF-Safe Egress', slug: 'guides/httpx-egress' },
+                { label: 'FastAPI Services & PoP Handoff', slug: 'guides/fastapi-services' },
+                { label: 'LangGraph & DeepAgents', slug: 'guides/langgraph-and-deepagents' },
+                { label: 'FastMCP & MCP v2', slug: 'guides/mcp-v2' },
+                { label: 'Subagents & Quarantined Returns', slug: 'guides/subagents-and-lineage' },
+              ],
+            },
+            {
+              label: 'Production, CI & Operations',
+              items: [
+                { label: 'Shadow Mode, Rollout & Revocation', slug: 'guides/production-rollout' },
+                { label: 'Auditing, CI Gates & Forensics', slug: 'guides/auditing-and-forensics' },
+                { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
+                { label: 'End-to-End Examples', slug: 'guides/examples' },
+              ],
+            },
           ],
         },
         {
@@ -74,6 +98,7 @@ export default defineConfig({
             { label: 'LangGraph Parallel Fan-Out', slug: 'examples/langgraph-fanout' },
             { label: 'MCP v2 Server & Client Proofs', slug: 'examples/mcp-server' },
             { label: 'Shadow Mode, Epoch Rollout & Revocation', slug: 'examples/shadow-to-enforce-rollout' },
+            { label: 'CI Policy Check, Audits & Skills', slug: 'examples/ci-audit-and-policy-check' },
             { label: 'Enterprise Research Agent (E2E)', slug: 'examples/research-agent' },
             { label: 'Enterprise DevSecOps Agent (E2E)', slug: 'examples/devsecops-agent' },
           ],
@@ -84,6 +109,7 @@ export default defineConfig({
             { label: 'Python SDK (kest_runtime)', slug: 'reference/python-sdk' },
             { label: 'Framework Adapters', slug: 'reference/adapters' },
             { label: 'Rust Kernel FFI (kest_kernel)', slug: 'reference/rust-kernel-ffi' },
+            { label: 'Manifest JSON Schema (v2.0)', slug: 'reference/manifest-schema' },
             { label: 'Denial Codes (30 Variants)', slug: 'reference/denial-codes' },
             { label: 'kest CLI Reference', slug: 'reference/cli' },
           ],
@@ -95,6 +121,19 @@ export default defineConfig({
             { label: 'Normative Specification (v2.0)', slug: 'architecture/specification' },
             { label: 'User Journeys & BDD Scenarios', slug: 'architecture/user-journeys' },
             { label: 'Changelog', slug: 'architecture/changelog' },
+          ],
+        },
+        {
+          label: 'Engineering Blog',
+          collapsed: true,
+          items: [
+            { label: 'All Articles', link: '/blog/' },
+            { label: 'Anatomy of a Hardened DevSecOps Agent', link: '/blog/anatomy-of-a-hardened-devsecops-agent/' },
+            { label: 'Anatomy of a Hardened Research Agent', link: '/blog/anatomy-of-a-hardened-research-agent/' },
+            { label: 'Defeating the Lethal Trifecta at Runtime', link: '/blog/defeating-the-lethal-trifecta-at-runtime/' },
+            { label: 'Hardening MCP & Multi-Agent Handoffs', link: '/blog/hardening-mcp-and-multi-agent-handoffs/' },
+            { label: 'Tamper-Evident Forensics with Merkle DAGs', link: '/blog/tamper-evident-agent-forensics-merkle-dags/' },
+            { label: 'Why We Built a Zero-IO Rust Kernel', link: '/blog/why-we-built-a-zero-io-rust-kernel/' },
           ],
         },
       ],

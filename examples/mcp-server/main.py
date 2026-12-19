@@ -101,7 +101,7 @@ async def main() -> None:
                 subject_agent_id="secops-deployer",
                 method="tools/call",
                 target="read_logs",
-                params={"name": "read_logs", "arguments": call_args},
+                params=call_args,
             )
             body = json.dumps(
                 {

@@ -12,6 +12,8 @@ MAX_HARD_LINES = 500
 MAX_DESCRIPTION_CHARS = 1024
 
 _FRONTMATTER_RE = re.compile(r"\A---\r?\n(.*?)\r?\n---(?:\r?\n|\Z)", re.DOTALL)
+_FENCED_CODE_RE = re.compile(r"```.*?```", re.DOTALL)
+_INLINE_CODE_RE = re.compile(r"`[^`\r\n]*`")
 _LINK_RE = re.compile(r"\[[^\]]+\]\(([^)#]+)(?:#[^)]*)?\)")
 
 
@@ -140,7 +142,8 @@ def validate_skills_dir(skills_dir: Path, warnings: list[str] | None = None) -> 
         resolved_skill_root = skill_dir.resolve()
         for md_path in md_files:
             md_text = md_path.read_text(encoding="utf-8")
-            for target in _LINK_RE.findall(md_text):
+            prose_text = _INLINE_CODE_RE.sub("", _FENCED_CODE_RE.sub("", md_text))
+            for target in _LINK_RE.findall(prose_text):
                 if target.startswith(("http://", "https://", "mailto:")):
                     continue
                 if target.startswith("/"):
