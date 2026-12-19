@@ -2,7 +2,7 @@
 
 **Give Python AI agents autonomy without unbounded blast radius.**
 
-Kest (`v2.0.0`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
+Kest (`v2.0.1`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
 
 [Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [8 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
 
@@ -32,7 +32,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 - **Security, Platform & DevSecOps Teams** — Signed `AgentManifest` charters, non-bypassable Stage 1B invariants, Cedar 4.15 policies, CI policy checks, and static/runtime bypass audits.
 - **Compliance, Risk & Incident Response** — Tamper-evident SQLite WAL Merkle DAG ledgers (`kest.db`) with offline signature verification (`kest verify`) and causal explanations (`kest explain`).
 
-| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.0.0`)** |
+| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.0.1`)** |
 | :--- | :--- | :--- | :--- |
 | **Determinism** | Probabilistic; vulnerable to jailbreaks & formatting tricks | Deterministic on per-request identity only | **Deterministic fail-closed Rust kernel** with closed `DenialCode` taxonomy |
 | **Session-Aware Taint & Lineage** | Blind to prior tool hops & subagent trees | Stateless across tool calls | **Tracks full session lineage, taints, COI zones & parent→child attenuation** |
@@ -488,9 +488,10 @@ kest skills install --harness <antigravity|claude|cursor|codex> --dest .
 [![Gitleaks](https://img.shields.io/badge/Secrets-Gitleaks-F59E0B)](.github/workflows/security.yml)
 [![Actions Lint](https://img.shields.io/badge/Workflows-actionlint%20%7C%20zizmor-7C3AED)](.github/workflows/security.yml)
 [![Release Provenance](https://img.shields.io/badge/Release-SLSA%20%2B%20SBOM%20%2B%20PyPI%20OIDC-059669)](.github/workflows/release.yml)
+[![OpenSSF Best Practices Progress](https://img.shields.io/cii/percentage/12453?label=OpenSSF%20Best%20Practices)](https://www.bestpractices.dev/projects/12453)
 [![Coded with Google Antigravity](https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white)](https://antigravity.google/)
 
-Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%` Rust kernel and `>= 85%` Python runtime line-coverage gates, OpenSSF Scorecard & Best Practices (`#12453`), `Semgrep`, `CodeQL`, `OSV-Scanner`, `cargo-audit`, `cargo-deny`, `pip-audit`, `bun audit`, `Ruff S` (Bandit rules), `Gitleaks`, `actionlint`, and `zizmor`. Releases are built via PyPI OIDC Trusted Publishing with Sigstore SLSA Build Provenance (`*.intoto.jsonl`), Syft CycloneDX SBOMs, and GitHub Immutable Releases. Built and audited with [Google Antigravity](https://antigravity.google/); full portal at [https://kest.sh](https://kest.sh).
+Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%` Rust kernel and `>= 85%` Python runtime line-coverage gates, OpenSSF Scorecard & Best Practices (`#12453`), `Semgrep`, `CodeQL`, `OSV-Scanner`, `cargo-audit`, `cargo-deny`, `pip-audit`, `bun audit`, `Ruff S` (Bandit rules), `Gitleaks`, `actionlint`, and `zizmor`. Releases are built via PyPI OIDC Trusted Publishing with Sigstore SLSA Build Provenance (`*.intoto.jsonl`), Syft CycloneDX SBOMs, and GitHub Immutable Releases — see [`SECURITY.md`](SECURITY.md#verifying-releases--supply-chain-provenance) to verify any release. Built and audited with [Google Antigravity](https://antigravity.google/); full portal at [https://kest.sh](https://kest.sh).
 
 > Legacy `v0.3.x` code, docs, and assets remain preserved read-only at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1).
 
@@ -521,4 +522,4 @@ proto run moon -- ci
 proto run uv -- run pytest tests/bdd -v
 ```
 
-**Docs & Community:** [https://kest.sh](https://kest.sh) · [Architecture Spec](docs/designs/kest-v2-architecture.md) · [User Journeys](docs/designs/kest-v2-user-journeys.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Legacy `v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)
+**Docs & Community:** [https://kest.sh](https://kest.sh) · [Architecture Spec](docs/designs/kest-v2-architecture.md) · [User Journeys](docs/designs/kest-v2-user-journeys.md) · [Assurance Case](docs/security/assurance-case.md) · [Roadmap](ROADMAP.md) · [Governance](GOVERNANCE.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Contributing](CONTRIBUTING.md) · [Security Policy](SECURITY.md) · [Changelog](CHANGELOG.md) · [Legacy `v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)
