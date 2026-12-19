@@ -40,6 +40,12 @@ tasks:
       - 'moon.yml'
     description: 'Fail if crates/kest-kernel links forbidden FFI or I/O crates'
 
+  security-audit:
+    script: 'proto run python -- -c "import os, shutil, subprocess, sys, tempfile; req = os.path.join(tempfile.gettempdir(), ''kest-requirements-audit.txt''); subprocess.run([''proto'', ''run'', ''uv'', ''--'', ''export'', ''--locked'', ''--all-packages'', ''--all-extras'', ''--no-emit-workspace'', ''--no-emit-project'', ''-o'', req], check=True); r1 = subprocess.run([''proto'', ''run'', ''uv'', ''--'', ''tool'', ''run'', ''--python'', ''3.12'', ''pip-audit'', ''-r'', req, ''--disable-pip'', ''--require-hashes'', ''--strict'', ''--desc'']).returncode; os.path.exists(req) and os.remove(req); r2 = subprocess.run([''proto'', ''run'', ''bun'', ''--'', ''audit'', ''--audit-level=high''], cwd=''website'').returncode; r3 = subprocess.run([''osv-scanner'', ''scan'', ''--config'', ''.osv-scanner.toml'', ''--recursive'', ''.'']).returncode if shutil.which(''osv-scanner'') else (print(''Tip: install osv-scanner (https://google.github.io/osv-scanner/) to scan Cargo.lock, uv.lock, and website/bun.lock locally.'') or 0); sys.exit(1 if (r1 or r2 or r3) else 0)"'
+    deps:
+      - 'check-kernel-no-io'
+    description: 'Run local security audits (kernel no-I/O check, strict pip-audit, bun audit, and optional osv-scanner)'
+
   bdd-m1:
     command: 'proto run uv -- run --no-sync pytest tests/bdd/test_uj_dev_m1.py tests/bdd/test_uj_sec_m1.py tests/bdd/test_uj_res_m1.py tests/bdd/test_uj_ops_m1.py tests/bdd/test_uj_aud_m1.py -v'
     deps:

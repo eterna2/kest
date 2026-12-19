@@ -23,7 +23,7 @@ Enterprise teams deploying autonomous agents in regulated or privileged workflow
     *   **Confused-Deputy Integrity Attacks:** Combining untrusted input + privileged internal mutations (`grant_iam_role`, `rotate_prod_secret`, `merge_pr`) with zero external egress.
 2.  **Conflict-of-interest boundaries break under multi-tenant tools and parallel fan-out:** In regulated research and advisory teams, once a run reads `Client_A` data, it must not read competing `Client_B` data or mix zones (Chinese Wall / Brewer-Nash isolation). Multi-tenant tools (`crm_search`, SQL, RAG) often reveal the tenant only in the response payload, and concurrent sub-agent fan-outs (`asyncio.gather` / LangGraph `Send()`) can race into competing zones simultaneously if state is tracked only in stateless wire tokens.
 3.  **Sub-agents and cross-service hops launder taint and spoof identity:** Without bidirectional propagation and cryptographic identity binding, a restricted or tainted parent can spawn a more privileged sub-agent, have a clean parent delegate untrusted reading to a sub-agent that returns raw poisoned text upward, replay an earlier clean wire token (`T0`) after reading untrusted data, or impersonate another `agent_id` across service boundaries.
-4.  **Legacy Kest `v0.3`/`v0.4` failed on both security and architecture:** Auditing [`archived/v0.3/`](../../archived/v0.3/) exposed seven security defects (`SEC-01`..`SEC-07`, cataloged in [`docs/redesign/KEST-V2-REQUIREMENTS.md`](../redesign/KEST-V2-REQUIREMENTS.md) and [`docs/redesign/ACTOR-CRITIC-LOG.md`](../redesign/ACTOR-CRITIC-LOG.md)):
+4.  **Legacy Kest `v0.3`/`v0.4` failed on both security and architecture:** Auditing [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) exposed seven security defects (`SEC-01`..`SEC-07`, cataloged in [`docs/redesign/KEST-V2-REQUIREMENTS.md`](../redesign/KEST-V2-REQUIREMENTS.md) and [`docs/redesign/ACTOR-CRITIC-LOG.md`](../redesign/ACTOR-CRITIC-LOG.md)):
     *   `SEC-01` unenforced enterprise/platform/app policy tiers;
     *   `SEC-02` incomplete policy cache keys omitting taints, origin, and scope;
     *   `SEC-03` unsigned identity claims in mutable W3C Baggage;
@@ -610,7 +610,7 @@ Handoff / Return: - HandoffOut, HandoffIn, and ResultReturn execute inside the s
 *   [`docs/designs/kest-v2-user-journeys.md`](./kest-v2-user-journeys.md) — 32 Given-When-Then behavior scenarios (`UJ-DEV-01`..`UJ-AUD-04`) driving Outside-In BDD/TDD across Research Agent and DevSecOps Agent domains.
 *   [`docs/redesign/ACTOR-CRITIC-LOG.md`](../redesign/ACTOR-CRITIC-LOG.md) — Traceability log of `SEC-01`..`SEC-07` and upstream architecture reviews.
 *   [`docs/research/agent-harness-integrations.md`](../research/agent-harness-integrations.md) & [`docs/research/antigravity-autonomous-setup.md`](../research/antigravity-autonomous-setup.md) — Harness architecture, MCP v2, and open Agent Skills specification research.
-*   [`archived/v0.3/`](../../archived/v0.3/) — Read-only legacy codebase archive (`ORIGIN_TRUST_MAP` legacy v0.3 host-origin trust map, `serde_json_canonicalizer`, Starlette eager init, frozen `#[pyclass]` lessons).
+*   [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) — Read-only legacy codebase git tag (`ORIGIN_TRUST_MAP` legacy v0.3 host-origin trust map, `serde_json_canonicalizer`, Starlette eager init, frozen `#[pyclass]` lessons).
 
 ---
 
@@ -629,7 +629,7 @@ Implementation executes in one sequence following **Outside-In BDD -> Red-Green-
 *   **Milestone 1 (`Phases 1A–1D`):** Builds `crates/kest-kernel`, `crates/kest-py`, `packages/kest-runtime`, `packages/kest-devtools` (CLI `--json`, unsigned starter templates, skills validator, and `kest-ledger-analyze`), 2 offline E2E suites, and 27 `UJ-*` acceptance tests before freezing Milestone 1 APIs.
 *   **Milestone 2 (`Phases 2A–2B`):** Builds `kest policy check`, `kest audit static`, `kest audit runtime`, `kest-policy-draft`, `kest-app-integrate`, and the final 5 `UJ-*` tests against frozen Milestone 1 APIs prior to tagging `v2.0.0`.
 
-This section pins engineering contracts not already stated in the Architecture sections above (validation edge cases, two-action Org Cedar schema, FFI signatures, Python SDK protocols, CLI schemas, and per-phase write allowlists). Every normative constraint in [`.agents/rules/security.md`](../../.agents/rules/security.md), [`.agents/rules/testing.md`](../../.agents/rules/testing.md), and [`.agents/skills/tdd-verification/SKILL.md`](../../.agents/skills/tdd-verification/SKILL.md) applies, and [`archived/v0.3/`](../../archived/v0.3/) remains unmodified.
+This section pins engineering contracts not already stated in the Architecture sections above (validation edge cases, two-action Org Cedar schema, FFI signatures, Python SDK protocols, CLI schemas, and per-phase write allowlists). Every normative constraint in [`.agents/rules/security.md`](../../.agents/rules/security.md), [`.agents/rules/testing.md`](../../.agents/rules/testing.md), and [`.agents/skills/tdd-verification/SKILL.md`](../../.agents/skills/tdd-verification/SKILL.md) applies, and historical `v0.3` remains preserved at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1).
 
 ### Pre-Determined Contracts (Normative Reference)
 

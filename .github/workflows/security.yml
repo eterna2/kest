@@ -217,3 +217,23 @@ jobs:
           persona: regular
           advanced-security: "false"
           annotations: "true"
+
+  osv-scanner:
+    name: OSV-Scanner Lockfile Audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Run Google OSV-Scanner v2 across all lockfiles
+        uses: google/osv-scanner-action/osv-scanner-action@a2b667c3c1f146327c5e3ec33cc24173895ae77e # v2.8.0
+        with:
+          scan-args: |-
+            --config=.osv-scanner.toml
+            --recursive
+            ./

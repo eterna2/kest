@@ -1,0 +1,20 @@
+{
+  "excludeAuthors": [
+    "eterna2",
+    "dependabot[bot]",
+    "dependabot",
+    "renovate[bot]",
+    "github-actions[bot]",
+    "pre-commit-ci[bot]",
+    "codecov[bot]",
+    "greptile-apps[bot]",
+    "copilot-swe-agent[bot]",
+    "mergify[bot]",
+    "allcontributors[bot]",
+    "kodiak[bot]",
+    "snyk-bot",
+    "*-bot",
+    "*_bot",
+    "*@dependabot.com"
+  ]
+}

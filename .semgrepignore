@@ -11,6 +11,3 @@ website/.astro/
 uv.lock
 Cargo.lock
 website/bun.lock
-
-# Historical read-only v0.3 archive
-archived/

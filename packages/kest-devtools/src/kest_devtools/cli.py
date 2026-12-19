@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
-from enum import Enum
+from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,7 +17,7 @@ from kest_devtools.skills_install import install_skills
 from kest_devtools.verify import verify_ledger_files, verify_manifest_file
 
 
-class HarnessName(str, Enum):
+class HarnessName(StrEnum):
     ANTIGRAVITY = "antigravity"
     CLAUDE = "claude"
     CURSOR = "cursor"
@@ -367,7 +367,7 @@ def audit_runtime_cmd(ctx: typer.Context) -> None:
         "kest_devtools.audit.runtime_tripwire",
         *args_list,
     ]
-    proc = subprocess.run(cmd, check=False)
+    proc = subprocess.run(cmd, check=False)  # noqa: S603 - invokes trusted sys.executable -m pytest
     raise typer.Exit(code=proc.returncode)
 
 

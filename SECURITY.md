@@ -2,12 +2,12 @@
 
 ## Supported Versions
 
-Only the current Kest `v2.x` architecture is actively maintained and receives security patches. Legacy `v0.3.x` code under `archived/v0.3/` is historical and unsupported.
+Only the current Kest `v2.x` architecture is actively maintained and receives security patches. Legacy `v0.3.x` code (preserved at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)) is historical and unsupported.
 
 | Version | Supported |
 | :--- | :--- |
 | `2.0.x` | :white_check_mark: Active security support |
-| `< 2.0.0` (archived `v0.3.x`) | :x: Unsupported / end-of-life |
+| `< 2.0.0` (git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)) | :x: Unsupported / end-of-life |
 
 **CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.0.0:*:*:*:*:*:*:*`
 
@@ -19,7 +19,9 @@ Only the current Kest `v2.x` architecture is actively maintained and receives se
 
 Instead, report vulnerabilities privately via GitHub Security Advisories:
 
-- **GitHub Private Reporting:** <https://github.com/eterna2/kest/security/advisories/new>
+- **GitHub Private Reporting:** [GitHub Private Vulnerability Reporting](https://github.com/eterna2/kest/security/advisories/new)
+- **Email Contact:** [ceilingcat@kest.sh](mailto:ceilingcat@kest.sh)
+- **Documentation & Architecture:** [Kest Documentation](https://kest.sh)
 
 When reporting an issue, please include:
 1. Affected crate, package, or component (`kest-kernel`, `kest-py`, `kest-runtime`, `kest-devtools`, adapter, or workflow).
@@ -49,7 +51,8 @@ Kest is security infrastructure designed with defense-in-depth:
 
 This repository enforces automated security checks in GitHub Actions (`.github/workflows/security.yml`, `.github/workflows/scorecard.yml`, `.github/workflows/release*.yml`):
 
-- **SAST**: Semgrep (language + OWASP + secrets + Actions + custom `.semgrep/kest-security.yml` architectural invariant rules) and GitHub CodeQL (`python`, `rust`, `javascript-typescript`, `actions`).
-- **Dependency & License Auditing**: `cargo-audit` (RustSec), `cargo-deny` (`deny.toml`), `pip-audit` (strict locked export), and `bun audit` (`website/`).
+- **SAST**: Semgrep (language + OWASP + secrets + Actions + custom `.semgrep/kest-security.yml` architectural invariant rules), Ruff `S` (`flake8-bandit`), and GitHub CodeQL (`python`, `rust`, `javascript-typescript`, `actions`).
+- **Dependency & License Auditing**: Google OSV-Scanner v2 (`.osv-scanner.toml`), `cargo-audit` (RustSec), `cargo-deny` (`deny.toml`), `pip-audit` (strict locked export), and `bun audit` (`website/`).
+- **Fuzzing**: Rust `cargo-fuzz` harness (`crates/kest-kernel/fuzz/`) and Python Hypothesis FFI fuzzing (`crates/kest-py/tests/test_ffi_fuzz_and_memory.py`).
 - **Secret Scanning**: Gitleaks across full commit history (`.gitleaks.toml`).
-- **Workflow & Supply-Chain Hardening**: Full 40-char commit SHA pinning on all GitHub Actions, `zizmor`, `actionlint`, OpenSSF Scorecard, OIDC PyPI Trusted Publishing, and SLSA build provenance attestations (`actions/attest-build-provenance`).
+- **Workflow & Supply-Chain Hardening**: Full 40-char commit SHA pinning on all GitHub Actions, `zizmor`, `actionlint`, OpenSSF Scorecard, Syft CycloneDX SBOMs (`sbom-*.cdx.json`), OIDC PyPI Trusted Publishing, GitHub Immutable Releases, and SLSA build provenance attestations (`actions/attest-build-provenance` + `*.intoto.jsonl`).

@@ -539,7 +539,7 @@ def _run_ruff_static(py_files: list[Path], cwd: Path) -> list[dict[str, Any]]:
         tf.write(_RUFF_AUDIT_CONFIG)
         cfg_path = Path(tf.name)
     try:
-        proc = subprocess.run(
+        proc = subprocess.run(  # noqa: S603 - invokes trusted sys.executable -m ruff with fixed args
             [
                 sys.executable,
                 "-m",

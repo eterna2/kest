@@ -31,9 +31,9 @@ proto run moon -- ci
 | `packages/kest-runtime/` | Python runtime SDK, SQLite WAL store, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
 | `packages/kest-devtools/` | `kest` CLI, offline ledger audit tools, bundled skills (`skills/` -> `_bundled_skills`) | Skills must validate cleanly via `proto run moon -- run kest-devtools:validate-skills`. |
 | `examples/` | 5 focused `main.py` examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`) + 2 E2E suites (`research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
-| `tests/bdd/` | 30 Outside-In BDD scenarios across all user journeys (25 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
+| `tests/bdd/` | 32 Outside-In BDD scenarios across all user journeys (27 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
 | `website/` | Astro + Starlight (`kest.sh`) docs portal, API reference & blog | Cross-platform Bun build (`dist/` static export). |
-| `archived/v0.3/` | Historical Kest `v0.3.x` snapshot | **Strictly read-only — never modify files under `archived/`.** |
+| Git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) | Historical Kest `v0.3.x` snapshot | Preserved as an immutable git tag (removed from `main`). |
 
 ---
 
@@ -67,7 +67,6 @@ proto run moon -- run website:install website:typecheck website:build
 2. **Fail-Closed Enforcement**: Never swallow `KestDeniedError`, default missing manifests to permissive mode, or construct `ExecutionPermit` outside `packages/kest-runtime/src/kest_runtime/`.
 3. **Key Hygiene**: Use `kest dev-keygen` exclusively for ephemeral local development or tests generated at runtime. Never commit real private keys, API tokens, or credentials.
 4. **Outside-In TDD**: New capabilities start with user-journey acceptance criteria in `tests/bdd/` and end-to-end verification before claiming completion.
-5. **Immutable Archive**: Never edit, format, or delete files inside `archived/`.
 
 ---
 
@@ -103,9 +102,8 @@ Each published PyPI distribution has its own dedicated GitHub Actions release wo
 
 ## 7. Pull Request Checklist
 
-- [ ] No files touched under `archived/`
 - [ ] `proto run moon -- ci` passes cleanly
-- [ ] `pytest tests/bdd -v` passes all 30 scenarios with `0` skipped
+- [ ] `pytest tests/bdd -v` passes all 32 scenarios with `0` skipped
 - [ ] `ruff check`, `ruff format --check`, `mypy`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings` pass
 - [ ] Rust kernel line coverage `>= 90%`; Python runtime coverage `>= 85%`
 - [ ] Any new CLI flag, adapter, policy rule, or skill is documented in `README.md`, `CHANGELOG.md`, and `website/src/content/`

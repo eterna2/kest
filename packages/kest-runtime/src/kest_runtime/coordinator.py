@@ -555,7 +555,8 @@ class CoalescedCommitCoordinator:
                     kernel_eval_ms=eval_ms,
                     store_commit_ms=commit_ms,
                 )
-                assert effect.permit_spec is not None
+                if effect.permit_spec is None:
+                    raise RuntimeError("Allow effect missing permit_spec")
                 intent_obj = (
                     json.loads(effect.intent_draft_json) if effect.intent_draft_json else {}
                 )
@@ -813,7 +814,8 @@ class CoalescedCommitCoordinator:
                 live_taints: set[str],
                 live_coi_locks: dict[str, str],
             ) -> str:
-                assert effect.lineage_claims_out_json is not None
+                if effect.lineage_claims_out_json is None:
+                    raise RuntimeError("HandoffOut effect missing lineage_claims_out_json")
                 claims = json.loads(effect.lineage_claims_out_json)
                 claims["tip_hash"] = outcome_tip_hash
                 claims["state_version"] = state_version
@@ -866,7 +868,8 @@ class CoalescedCommitCoordinator:
                 enforcement_mode=enf_mode,
                 direction="outbound",
             )
-            assert signed_lineage is not None
+            if signed_lineage is None:
+                raise RuntimeError("HandoffOut commit returned no signed lineage")
             return signed_lineage
 
     async def commit_handoff_in(

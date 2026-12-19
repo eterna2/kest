@@ -8,7 +8,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [2.0.0] - 2026-12-18
 
-Complete clean-slate redesign and implementation of Kest as an embedded enterprise AI agent security kernel and verifiable execution lineage platform (replacing legacy `v0.3.x`, which is preserved read-only under [`archived/v0.3/`](archived/v0.3/)).
+Complete clean-slate redesign and implementation of Kest as an embedded enterprise AI agent security kernel and verifiable execution lineage platform (replacing legacy `v0.3.x`, preserved at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)).
 
 ### Added
 

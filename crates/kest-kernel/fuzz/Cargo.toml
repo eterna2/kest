@@ -1,0 +1,21 @@
+[package]
+name = "kest-kernel-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+
+[dependencies.kest-kernel]
+path = ".."
+
+[[bin]]
+name = "fuzz_jcs_and_manifest"
+path = "fuzz_targets/fuzz_jcs_and_manifest.rs"
+test = false
+doc = false
+bench = false
