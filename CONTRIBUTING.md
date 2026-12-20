@@ -1,6 +1,6 @@
 # Contributing to Kest
 
-Thank you for helping harden AI agent infrastructure. Kest `v2.0.x` uses a polyglot **Rust + Python + Astro/Starlight** monorepo orchestrated by [proto](https://moonrepo.dev/proto) and [moon](https://moonrepo.dev/moon).
+Thank you for helping harden AI agent infrastructure. Kest `v2.x` uses a polyglot **Rust + Python + Astro/Starlight** monorepo orchestrated by [proto](https://moonrepo.dev/proto) and [moon](https://moonrepo.dev/moon).
 
 ---
 
@@ -28,10 +28,10 @@ proto run moon -- ci
 | `crates/kest-kernel/` | Pure-data Rust Cedar 4.15 + Stage 1B invariants + crypto + Merkle DAG verifier | **Zero I/O, zero FFI, zero network.** Enforced by `kest-monorepo:check-kernel-no-io` & Semgrep. Coverage `>= 90%`. |
 | `crates/kest-py/` | PyO3 `abi3-py311` Python extension wrapper (`kest-kernel`) | Releases the GIL during heavy cryptographic/policy calls (`test_bindings.py`). |
 | `packages/kest/` | Top-level PyPI meta-package (`kest`, `[cli]`, `[all]`) re-exporting `kest_runtime` | Base install pulls `kest-runtime` only (no CLI/dev dependencies); verified by `test_kest_meta.py`. |
-| `packages/kest-runtime/` | Python runtime SDK, SQLite WAL store, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
+| `packages/kest-runtime/` | Python runtime SDK, SQLite WAL & PostgreSQL coalesced stores, OTLP SIEM tailer, FastAPI/HTTPX/LangGraph/MCP v2 adapters | **Zero CLI/dev dependencies.** Fail-closed (`KestDeniedError`). Coverage `>= 85%`. |
 | `packages/kest-devtools/` | `kest` CLI, offline ledger audit tools, bundled skills (`skills/` -> `_bundled_skills`) | Skills must validate cleanly via `proto run moon -- run kest-devtools:validate-skills`. |
 | `examples/` | 9 runnable offline examples (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `sqlite-ledger-lifecycle`, `research-agent`, `devsecops-agent`) | Must pass `lint`, `format`, `typecheck`, `test`, and `verify-release-docs-and-examples` before release. |
-| `tests/bdd/` | 32 Outside-In BDD scenarios across all user journeys (27 M1 + 5 M2) | Zero skipped or deselected tests in CI. |
+| `tests/bdd/` | Outside-In BDD scenarios across all user journeys (`bdd-m1`, `bdd-m2`, and live PostgreSQL `bdd-pg`) | Zero skipped or deselected tests in CI. |
 | `website/` | Astro + Starlight (`kest.sh`) docs portal, API reference & blog | Cross-platform Bun build (`dist/` static export). |
 | Git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1) | Historical Kest `v0.3.x` snapshot | Preserved as an immutable git tag (removed from `main`). |
 
@@ -52,7 +52,7 @@ proto run moon -- run kest-runtime:test kest-runtime:lint kest-runtime:typecheck
 proto run uv -- run --with pytest-cov pytest packages/kest-runtime/tests --cov=kest_runtime --cov-fail-under=85
 proto run moon -- run kest-devtools:test kest-devtools:lint kest-devtools:validate-skills
 
-# Outside-In BDD suites (M1 + M2)
+# Outside-In BDD suites (offline M1 + M2; add bdd-pg when KEST_TEST_PG_DSN is configured)
 proto run moon -- run kest-monorepo:bdd-m1 kest-monorepo:bdd-m2
 
 # Documentation website
@@ -73,11 +73,11 @@ proto run moon -- run website:install website:typecheck website:build
 ## 5. Security & CI Expectations
 
 Every pull request runs:
-- Functional & coverage gates in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
+- Functional, coverage & PostgreSQL 14/17 + PgBouncer Transaction Mode gates in [`.github/workflows/ci.yml`](.github/workflows/ci.yml)
 - Security scanning in [`.github/workflows/security.yml`](.github/workflows/security.yml):
   - **Semgrep SAST** (`p/python`, `p/rust`, `p/typescript`, `p/owasp-top-ten`, `p/secrets`, `p/github-actions`, and repo-specific invariants in `.semgrep/kest-security.yml`)
   - **CodeQL** (`python`, `rust`, `javascript-typescript`, `actions`)
-  - **Supply Chain Audits** (`cargo-audit`, `cargo-deny` with `deny.toml`, `pip-audit`, `bun audit`)
+  - **Supply Chain Audits** (`OSV-Scanner`, `cargo-audit`, `cargo-deny` with `deny.toml`, `pip-audit`, `bun audit`)
   - **Secrets & Workflows** (`gitleaks`, `actionlint`, `zizmor`)
 
 ---
@@ -113,7 +113,7 @@ Each published PyPI distribution has its own dedicated GitHub Actions release wo
 ## 8. Pull Request Checklist
 
 - [ ] `proto run moon -- ci` passes cleanly
-- [ ] `pytest tests/bdd -v` passes all 32 scenarios with `0` skipped
+- [ ] `proto run moon -- run kest-monorepo:bdd-m1 kest-monorepo:bdd-m2` (plus `bdd-pg` when touching PostgreSQL paths) passes with `0` skipped
 - [ ] `ruff check`, `ruff format --check`, `mypy`, `cargo fmt --check`, and `cargo clippy --all-targets -- -D warnings` pass
 - [ ] Rust kernel line coverage `>= 90%`; Python runtime coverage `>= 85%`
 - [ ] Any new CLI flag, adapter, policy rule, or skill is documented in `README.md`, `CHANGELOG.md`, and `website/src/content/`
