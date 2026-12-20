@@ -53,6 +53,8 @@ const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = As
     overflow: hidden;
     margin-block: 1.25rem;
     text-align: left;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .kest-term-top {
@@ -71,6 +73,7 @@ const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = As
     align-items: center;
     gap: 0.6rem;
     min-width: 0;
+    flex: 1 1 auto;
   }
 
   .kest-dots {
@@ -103,6 +106,7 @@ const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = As
     display: inline-flex;
     align-items: center;
     gap: 0.35rem;
+    flex-shrink: 0;
   }
 
   .kest-btn {
@@ -130,6 +134,7 @@ const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = As
     background: #1c1b18;
     border-bottom: 1px solid var(--dark-border, #33312d);
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .kest-tab {
@@ -159,7 +164,23 @@ const { defaultTab = 'audit', title = 'kest-cli — interactive terminal' } = As
     padding: 1rem 1.15rem;
     min-height: 295px;
     overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
     background: #141311;
+  }
+
+  @media (max-width: 640px) {
+    .kest-term-body {
+      padding: 0.8rem 0.85rem;
+      min-height: 240px;
+    }
+    .kest-term-pre,
+    .kest-term-pre code {
+      font-size: 0.72rem;
+    }
+    .kest-btn,
+    .kest-tab {
+      min-block-size: 32px;
+    }
   }
 
   .kest-term-pre,

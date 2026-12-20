@@ -1,5 +1,8 @@
 ---
 import KestLogo from './KestLogo.astro';
+import pkg from '../../package.json';
+
+const version = `v${pkg.version}`;
 ---
 <footer class="site-footer">
   <div class="wrap">
@@ -8,7 +11,7 @@ import KestLogo from './KestLogo.astro';
         <a class="site-brand" href="/" style="margin-bottom: 0.75rem; display: inline-flex;">
           <KestLogo size={24} />
           <span class="brand-name">kest</span>
-          <span class="brand-version">v2.0.0</span>
+          <span class="brand-version">{version}</span>
         </a>
         <p style="margin: 0.5rem 0 0; font-size: 0.9rem; color: var(--ink-muted); max-width: 24rem;">
           In-process runtime security and tamper-evident audit SDK for Python AI agents—enforced in pure Rust with zero external proxies.

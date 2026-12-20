@@ -78,13 +78,21 @@
 
 .sl-markdown-content table {
   display: block;
+  max-width: 100%;
   overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
   border-collapse: collapse;
 }
 
 .sl-markdown-content code:not(pre code) {
   border-radius: 4px;
   font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+
+.sl-markdown-content .not-content {
+  max-width: 100%;
+  min-width: 0;
 }
 
 .site-title {

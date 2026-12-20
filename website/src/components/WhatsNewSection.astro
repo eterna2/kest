@@ -1,0 +1,104 @@
+---
+import releasesData from '../data/releases.json';
+
+interface ReleaseHighlight {
+  section: string;
+  title: string;
+  summary: string;
+}
+
+interface ReleaseEntry {
+  version: string;
+  date: string;
+  slug: string;
+  changelogHref: string;
+  releaseUrl: string;
+  sections: string[];
+  highlights: ReleaseHighlight[];
+}
+
+interface ReleasesData {
+  latestVersion: string;
+  releases: ReleaseEntry[];
+}
+
+const data = releasesData as ReleasesData;
+
+function formatDate(isoDate: string): string {
+  const [year, month, day] = isoDate.split('-').map(Number);
+  if (!year || !month || !day) return isoDate;
+  return new Date(Date.UTC(year, month - 1, day)).toLocaleDateString('en-US', {
+    year: 'numeric',
+    month: 'short',
+    day: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+---
+<section class="band band-whats-new" aria-labelledby="whats-new-heading">
+  <div class="wrap">
+    <div class="whats-new-head">
+      <div>
+        <p class="eyebrow" style="margin-bottom: 0.4rem;">What&rsquo;s New &middot; Release Highlights</p>
+        <h2 id="whats-new-heading" class="section-title" style="margin-bottom: 0;">
+          Latest in Kest <em>v{data.latestVersion}</em>
+        </h2>
+      </div>
+      <div class="btn-row" style="margin-bottom: 0;">
+        <a class="btn btn-secondary" href="/architecture/changelog/">Full Changelog &rarr;</a>
+        <a
+          class="btn btn-secondary"
+          href={`https://github.com/eterna2/kest/releases/tag/v${data.latestVersion}`}
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          GitHub Releases<span class="visually-hidden"> (opens in new tab)</span>
+        </a>
+      </div>
+    </div>
+
+    <div class="grid-3">
+      {data.releases.map((rel, idx) => (
+        <article class:list={['card', 'whats-new-card', { 'whats-new-latest': idx === 0 }]}>
+          <div class="whats-new-meta">
+            <span class:list={['pill', idx === 0 ? 'pill-pass' : 'pill-zone']}>v{rel.version}</span>
+            {idx === 0 && <span class="whats-new-badge">Latest</span>}
+            <time datetime={rel.date}>{formatDate(rel.date)}</time>
+            {rel.sections.length > 0 && (
+              <span class="whats-new-sections">{rel.sections.join(' · ')}</span>
+            )}
+          </div>
+
+          <ul class="whats-new-list">
+            {rel.highlights.map((item) => (
+              <li>
+                {item.title && item.summary ? (
+                  <>
+                    <strong>{item.title}: </strong>
+                    {item.summary}
+                  </>
+                ) : item.title ? (
+                  <strong>{item.title}</strong>
+                ) : (
+                  item.summary
+                )}
+              </li>
+            ))}
+          </ul>
+
+          <div class="whats-new-footer">
+            <a class="card-link" href={rel.changelogHref}>Read v{rel.version} notes &rarr;</a>
+            <a
+              class="whats-new-tag-link"
+              href={rel.releaseUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              Tag<span class="visually-hidden"> v{rel.version} on GitHub (opens in new tab)</span>
+            </a>
+          </div>
+        </article>
+      ))}
+    </div>
+  </div>
+</section>

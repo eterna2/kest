@@ -5,6 +5,36 @@ const WEBSITE_ROOT = path.resolve(import.meta.dirname, '..');
 const REPO_ROOT = path.resolve(WEBSITE_ROOT, '..');
 const GITHUB_REPO = 'https://github.com/eterna2/kest';
 
+function verifyVersionParity() {
+  const pkgPath = path.join(WEBSITE_ROOT, 'package.json');
+  const pyprojectPath = path.join(REPO_ROOT, 'pyproject.toml');
+  if (!fs.existsSync(pyprojectPath)) {
+    return;
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const pyproject = normalizeLf(fs.readFileSync(pyprojectPath, 'utf8'));
+  const sections = pyproject.split(/\n(?=\[)/);
+  const projectSection = sections.find((s) => /^\[project\]\s*(?:\n|$)/.test(s));
+  if (!projectSection) {
+    throw new Error(`Could not find [project] section in ${pyprojectPath}`);
+  }
+  const versionMatch = projectSection.match(/^version\s*=\s*"([^"]+)"/m);
+  if (!versionMatch) {
+    throw new Error(`Could not find [project].version in ${pyprojectPath}`);
+  }
+  const repoVersion = versionMatch[1];
+  if (pkg.version !== repoVersion) {
+    throw new Error(
+      `Website version mismatch: website/package.json has "${pkg.version}" but pyproject.toml has "${repoVersion}".`
+    );
+  }
+  console.log(
+    `Verified version parity: website/package.json (${pkg.version}) == pyproject.toml (${repoVersion})`
+  );
+}
+
+verifyVersionParity();
+
 function normalizeLf(text) {
   return text.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
 }
@@ -307,3 +337,142 @@ for (const schemaName of SCHEMA_FILES) {
   fs.copyFileSync(srcSchema, destSchema);
   console.log(`Synced schema -> ${path.relative(REPO_ROOT, destSchema)}`);
 }
+
+function cleanMarkdownInline(text) {
+  return text
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/\*([^*]+)\*/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function truncateAtWord(text, maxLen = 130) {
+  if (text.length <= maxLen) return text;
+  const slice = text.slice(0, maxLen - 1);
+  const lastSpace = slice.lastIndexOf(' ');
+  const trimmed = (lastSpace > maxLen * 0.6 ? slice.slice(0, lastSpace) : slice).replace(
+    /[\s.,;:—-]+$/,
+    ''
+  );
+  return `${trimmed}…`;
+}
+
+function parseBulletHighlight(section, bulletText, firstSubBullet = '') {
+  const boldMatch = bulletText.match(/^\*\*([^*]+)\*\*\s*(?::|—|--|-)?\s*(.*)$/);
+  if (boldMatch) {
+    const title = cleanMarkdownInline(boldMatch[1]).replace(/[:\s]+$/, '');
+    const rawBody = boldMatch[2].trim() || firstSubBullet;
+    const summary = rawBody ? truncateAtWord(cleanMarkdownInline(rawBody), 130) : '';
+    return { section, title, summary };
+  }
+  return {
+    section,
+    title: '',
+    summary: truncateAtWord(cleanMarkdownInline(bulletText), 130),
+  };
+}
+
+function syncReleaseHighlights() {
+  const pkgPath = path.join(WEBSITE_ROOT, 'package.json');
+  const changelogPath = path.join(REPO_ROOT, 'CHANGELOG.md');
+  if (!fs.existsSync(changelogPath)) {
+    throw new Error(`Missing CHANGELOG.md: ${changelogPath}`);
+  }
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+  const raw = normalizeLf(fs.readFileSync(changelogPath, 'utf8'));
+  const lines = raw.split('\n');
+
+  const releaseHeadingRe = /^## \[(\d+\.\d+\.\d+(?:[.-][0-9A-Za-z.-]+)?)\]\s*-\s*(\d{4}-\d{2}-\d{2})\s*$/;
+  const unreleasedHeadingRe = /^## \[Unreleased\]/i;
+  const sectionHeadingRe = /^###\s+(.+?)\s*$/;
+
+  const releases = [];
+  let current = null;
+  let currentSection = '';
+  let lastTopBullet = null;
+
+  for (const line of lines) {
+    const relMatch = line.match(releaseHeadingRe);
+    if (relMatch) {
+      if (current) releases.push(current);
+      const version = relMatch[1];
+      const date = relMatch[2];
+      const slug = `${version.toLowerCase().replace(/[^a-z0-9-]/g, '')}---${date}`;
+      current = {
+        version,
+        date,
+        slug,
+        changelogHref: `/architecture/changelog/#${slug}`,
+        releaseUrl: `https://github.com/eterna2/kest/releases/tag/v${version}`,
+        sections: [],
+        highlights: [],
+        _rawBullets: [],
+      };
+      currentSection = '';
+      lastTopBullet = null;
+      continue;
+    }
+    if (unreleasedHeadingRe.test(line)) {
+      if (current) releases.push(current);
+      current = null;
+      currentSection = '';
+      lastTopBullet = null;
+      continue;
+    }
+    if (!current) continue;
+
+    const secMatch = line.match(sectionHeadingRe);
+    if (secMatch) {
+      currentSection = secMatch[1].trim();
+      if (!current.sections.includes(currentSection)) {
+        current.sections.push(currentSection);
+      }
+      lastTopBullet = null;
+      continue;
+    }
+
+    if (line.startsWith('- ')) {
+      const bullet = {
+        section: currentSection || 'Changes',
+        text: line.slice(2).trim(),
+        firstSub: '',
+      };
+      current._rawBullets.push(bullet);
+      lastTopBullet = bullet;
+    } else if (/^\s{2,}-\s+/.test(line) && lastTopBullet && !lastTopBullet.firstSub) {
+      lastTopBullet.firstSub = line.replace(/^\s+-\s+/, '').trim();
+    }
+  }
+  if (current) releases.push(current);
+
+  if (!releases.some((r) => r.version === pkg.version)) {
+    throw new Error(
+      `CHANGELOG.md is missing a "## [${pkg.version}] - YYYY-MM-DD" entry matching website/package.json (${pkg.version}).`
+    );
+  }
+
+  const formattedReleases = releases.slice(0, 3).map((r) => ({
+    version: r.version,
+    date: r.date,
+    slug: r.slug,
+    changelogHref: r.changelogHref,
+    releaseUrl: r.releaseUrl,
+    sections: r.sections,
+    highlights: r._rawBullets
+      .slice(0, 4)
+      .map((b) => parseBulletHighlight(b.section, b.text, b.firstSub)),
+  }));
+
+  const dest = path.join(WEBSITE_ROOT, 'src', 'data', 'releases.json');
+  fs.mkdirSync(path.dirname(dest), { recursive: true });
+  fs.writeFileSync(
+    dest,
+    `${JSON.stringify({ latestVersion: pkg.version, releases: formattedReleases }, null, 2)}\n`,
+    'utf8'
+  );
+  console.log(`Synced release highlights -> ${path.relative(REPO_ROOT, dest)}`);
+}
+
+syncReleaseHighlights();

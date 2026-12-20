@@ -1,11 +1,13 @@
 ---
 import KestLogo from './KestLogo.astro';
+import pkg from '../../package.json';
 
 interface Props {
   currentPath?: string;
 }
 
 const { currentPath = '/' } = Astro.props;
+const version = `v${pkg.version}`;
 
 const navLinks = [
   { href: '/', label: 'Overview', active: currentPath === '/' },
@@ -21,7 +23,7 @@ const navLinks = [
     <a class="site-brand" href="/">
       <KestLogo size={28} />
       <span class="brand-name">kest</span>
-      <span class="brand-version">v2.0.0</span>
+      <span class="brand-version">{version}</span>
     </a>
 
     <nav class="site-nav" aria-label="Primary">
@@ -32,6 +34,7 @@ const navLinks = [
         popovertargetaction="toggle"
         aria-controls="site-menu"
         aria-expanded="false"
+        aria-label="Toggle navigation menu"
       >
         <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
           <path d="M2.5 4h11M2.5 8h11M2.5 12h11" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
@@ -46,6 +49,14 @@ const navLinks = [
             </a>
           </li>
         ))}
+        <li class="site-menu-mobile-github">
+          <a href="https://github.com/eterna2/kest" target="_blank" rel="noopener noreferrer">
+            GitHub<span class="visually-hidden"> (opens in new tab)</span>
+          </a>
+        </li>
+        <li class="site-menu-mobile-cta">
+          <a class="header-cta" href="/guides/getting-started/">Quick Start</a>
+        </li>
       </ul>
     </nav>
 
@@ -158,5 +169,15 @@ const navLinks = [
   siteMenu?.addEventListener('toggle', (event) => {
     const isOpen = (event as ToggleEvent).newState === 'open';
     menuBtn?.setAttribute('aria-expanded', String(isOpen));
+  });
+
+  siteMenu?.querySelectorAll('a').forEach((link) => {
+    link.addEventListener('click', () => {
+      if (mobileNavMq.matches && typeof siteMenu.hidePopover === 'function') {
+        try {
+          siteMenu.hidePopover();
+        } catch {}
+      }
+    });
   });
 </script>
