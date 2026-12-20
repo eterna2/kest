@@ -6,6 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-20
+
+### Fixed
+
+- **Release Workflow Wheel Metadata Verification**: Updated `.github/workflows/release.yml`, `release-kest-runtime.yml`, and `release-kest-devtools.yml` to accept any `>=2.x.y,<3.0.0` internal dependency floor via regex (fixing the `v2.1.0` wheel verification failures for `kest`, `kest-runtime`, and `kest-devtools` after raising floors to `>=2.1.0,<3.0.0`), enabling a unified 4-package `v2.1.1` PyPI and immutable GitHub Release.
+- Updated the pre-release docs verification step label across all four release workflows to accurately reflect `9` runnable examples.
+
 ## [2.1.0] - 2026-12-20
 
 ### Added

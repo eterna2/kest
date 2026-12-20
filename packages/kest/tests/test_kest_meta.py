@@ -7,7 +7,7 @@ import kest_runtime
 
 
 def test_kest_reexports_all_runtime_symbols() -> None:
-    assert kest.__version__ == "2.1.0"
+    assert kest.__version__ == "2.1.1"
     assert set(kest.__all__) == set(kest_runtime.__all__) | {"__version__"}
 
     for symbol in kest_runtime.__all__:
