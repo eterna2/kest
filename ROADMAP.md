@@ -25,7 +25,7 @@ For completed releases, see [`CHANGELOG.md`](CHANGELOG.md).
   validation, and Merkle DAG verification.
 
 ### `v2.1` — Ledger Lifecycle, Policy Authoring Ergonomics & Adapter Coverage (2026 Q4 – 2027 Q2)
-- **Shipped in `v2.1.0`** — SQLite ledger lifecycle, durability & SIEM export:
+- **Shipped in `v2.1.0` / `v2.1.1`** — SQLite ledger lifecycle, durability & SIEM export:
   **Phase A** Whole-DB Generation Rotation (`gen-NNNNNN.db` + `CURRENT`), signed
   `segment_meta` continuity chains, O(1) expired-session sealing, two-stage disk
   caps with drain headroom, cloud-SDK-free `ArchiveSink` / `backup_live_state()`,
@@ -42,13 +42,12 @@ For completed releases, see [`CHANGELOG.md`](CHANGELOG.md).
 - Improved Shadow-to-Enforce analytics (aggregated denial-code histograms and
   readiness reports derived from SQLite WAL ledgers).
 
-### `v2.2` — Operational Scale & Multi-Process Ledger Backends (2027 Q2 – Q3)
-- Reference pluggable `SessionStateStore` / `LineageStore` backends beyond
-  SQLite WAL (e.g., PostgreSQL) for horizontally scaled multi-worker deployments
-  with strict atomic compare-and-swap lineage commits.
-- Enhanced OpenTelemetry dashboard/alerting templates (Grafana / OTLP recipes)
-  maintaining zero payload/secret leakage.
-- Cross-service MCP v2 delegation tracing and witness-ledger export tooling.
+### `v2.2` — Stateless Cloud-Native Deployments, PostgreSQL Store & MCP Verifier Mode (2027 Q2 – Q3)
+See the high-level design and principles in [`docs/designs/v2.2-stateless-deployments-and-mcp-verifier.md`](docs/designs/v2.2-stateless-deployments-and-mcp-verifier.md):
+- **Three-tier deployment model** separating hot operational security state from cold audit ledgers (`SqliteCoalescedStore` for local/dev/single-host, `PostgresCoalescedStore` for stateless multi-replica agent `Deployment`s, and `KestVerifier` for stateless leaf MCP servers).
+- **Reference `PostgresCoalescedStore`** implementing `SessionStateStore` / `LineageStore` with atomic compare-and-swap lineage commits, cross-pod replay protection, and transactional outbox / partitioned ledger export to S3/SIEM without PVCs or `StatefulSet`s.
+- **Stateless MCP Verifier mode (`KestVerifier`)** backed by a minimal 3-operation `VerifierStateStore` (**Redis/Valkey** or **PostgreSQL**), end-to-end zero-trust `approval_jws` verification with a deployer-enforced durability guardrail, deployer-controlled opt-in sync vs. async signed `WitnessSink` emission, and compact signed `Kest-Receipt` return metadata.
+- Cross-ledger offline verification in `kest verify` linking primary agent ledgers to stateless MCP witness streams, plus enhanced OpenTelemetry dashboard/alerting templates (Grafana / OTLP recipes) maintaining zero payload/secret leakage.
 
 ### `v2.3` — Enterprise Federation & Signer Integrations (2027 Q3 – Q4)
 - Reference KMS / HSM signer integrations (AWS KMS, GCP Cloud KMS, Vault) for
