@@ -178,11 +178,30 @@ jobs:
           proto run uv -- run --python 3.15 --isolated --with "${wheels[0]}" --with mypy stubtest kest_kernel._kest_kernel --ignore-disjoint-bases --mypy-config-file pyproject.toml
 
   python-sdk-and-bdd:
-    name: Python SDK (>=85% Cov), DevTools, 32 BDD & E2E
+    name: Python SDK (>=85% Cov), DevTools, 38 BDD, PG17 & E2E
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
       contents: read
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: kest_admin
+          POSTGRES_PASSWORD: kest_ci_pw
+          POSTGRES_DB: kest_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kest_admin -d kest_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      KEST_TEST_PG_ADMIN_DSN: postgresql://kest_admin:kest_ci_pw@127.0.0.1:5432/kest_test
+      KEST_TEST_PG_DSN: postgresql://kest_runtime_role:kest_runtime_pw@127.0.0.1:5432/kest_test
+      KEST_TEST_PG_VERIFIER_DSN: postgresql://kest_verifier_role:kest_verifier_pw@127.0.0.1:5432/kest_test
+      KEST_CI_REQUIRE_PG: "1"
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -197,6 +216,24 @@ jobs:
 
       - name: Cache Rust build artifacts
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Bootstrap PostgreSQL 17 roles and idle timeout
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y postgresql-client
+          PGPASSWORD=kest_ci_pw psql -h 127.0.0.1 -p 5432 -U kest_admin -d kest_test -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER DATABASE kest_test SET idle_in_transaction_session_timeout = '10s';
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kest_runtime_role') THEN
+              CREATE ROLE kest_runtime_role LOGIN PASSWORD 'kest_runtime_pw';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kest_verifier_role') THEN
+              CREATE ROLE kest_verifier_role LOGIN PASSWORD 'kest_verifier_pw';
+            END IF;
+          END
+          $$;
+          SQL
 
       - name: Verify kest-runtime, >= 85% coverage, and kest-devtools
         run: |
@@ -218,13 +255,14 @@ jobs:
           proto run moon -- run kest:format
           proto run moon -- run kest:typecheck
 
-      - name: Verify 32 Outside-In BDD scenarios & E2E examples
+      - name: Verify 38 Outside-In BDD scenarios & E2E examples
         run: |
           proto run uv -- run --no-sync ruff check tests/bdd tests/fixtures
           proto run uv -- run --no-sync ruff format --check tests/bdd tests/fixtures
           proto run uv -- run --no-sync mypy tests/bdd tests/fixtures --config-file pyproject.toml
           proto run moon -- run kest-monorepo:bdd-m1
           proto run moon -- run kest-monorepo:bdd-m2
+          proto run moon -- run kest-monorepo:bdd-pg
           proto run moon -- run minimal-quickstart:lint
           proto run moon -- run minimal-quickstart:format
           proto run moon -- run minimal-quickstart:typecheck
@@ -253,6 +291,100 @@ jobs:
           proto run moon -- run devsecops-agent:format
           proto run moon -- run devsecops-agent:typecheck
           proto run moon -- run devsecops-agent:test
+
+  postgres-compat-matrix:
+    name: PostgreSQL ${{ matrix.pg_version }} + PgBouncer Transaction Mode
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        pg_version: ["14", "17"]
+    services:
+      postgres:
+        image: postgres:${{ matrix.pg_version }}-alpine
+        env:
+          POSTGRES_USER: kest_admin
+          POSTGRES_PASSWORD: kest_ci_pw
+          POSTGRES_DB: kest_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U kest_admin -d kest_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup proto and pinned toolchain
+        uses: moonrepo/setup-toolchain@966619d7b96f9e64b8b672ae3e1f70dc3aeb6dfc # v0.6.5
+        with:
+          auto-install: true
+
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Bootstrap PostgreSQL roles and PgBouncer transaction pooler
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pgbouncer postgresql-client
+          PGPASSWORD=kest_ci_pw psql -h 127.0.0.1 -p 5432 -U kest_admin -d kest_test -v ON_ERROR_STOP=1 <<'SQL'
+          ALTER DATABASE kest_test SET idle_in_transaction_session_timeout = '10s';
+          DO $$
+          BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kest_runtime_role') THEN
+              CREATE ROLE kest_runtime_role LOGIN PASSWORD 'kest_runtime_pw';
+            END IF;
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'kest_verifier_role') THEN
+              CREATE ROLE kest_verifier_role LOGIN PASSWORD 'kest_verifier_pw';
+            END IF;
+          END
+          $$;
+          SQL
+          cat > /tmp/userlist.txt <<'EOF'
+          "kest_runtime_role" "kest_runtime_pw"
+          "kest_verifier_role" "kest_verifier_pw"
+          EOF
+          cat > /tmp/pgbouncer.ini <<'EOF'
+          [databases]
+          kest_test = host=127.0.0.1 port=5432 dbname=kest_test
+
+          [pgbouncer]
+          listen_addr = 127.0.0.1
+          listen_port = 6432
+          auth_type = plain
+          auth_file = /tmp/userlist.txt
+          pool_mode = transaction
+          max_client_conn = 200
+          default_pool_size = 20
+          pidfile = /tmp/pgbouncer.pid
+          logfile = /tmp/pgbouncer.log
+          EOF
+          pgbouncer -d /tmp/pgbouncer.ini
+          for _ in $(seq 1 20); do
+            pg_isready -h 127.0.0.1 -p 6432 && break
+            sleep 0.5
+          done
+          pg_isready -h 127.0.0.1 -p 6432 || { cat /tmp/pgbouncer.log >&2 || true; exit 1; }
+
+      - name: Verify PostgresCoalescedStore, tripwire, CLI verify, and BDD CUJs via PgBouncer
+        env:
+          KEST_TEST_PG_ADMIN_DSN: postgresql://kest_admin:kest_ci_pw@127.0.0.1:5432/kest_test
+          KEST_TEST_PG_DSN: postgresql://kest_runtime_role:kest_runtime_pw@127.0.0.1:6432/kest_test
+          KEST_TEST_PG_VERIFIER_DSN: postgresql://kest_verifier_role:kest_verifier_pw@127.0.0.1:6432/kest_test
+          KEST_CI_REQUIRE_PG: "1"
+        run: |
+          proto run moon -- run kest-runtime:install kest-devtools:install
+          proto run uv -- run --no-sync pytest packages/kest-runtime/tests/test_postgres_store.py -v
+          proto run uv -- run --no-sync kest audit runtime packages/kest-runtime/tests/test_postgres_store.py
+          proto run uv -- run --no-sync pytest packages/kest-devtools/tests/test_verify_postgres_jsonl.py tests/bdd/test_uj_pg_v22.py -v
 
   website:
     name: Astro Website Build, Typecheck & Links
@@ -284,6 +416,7 @@ jobs:
           test -f dist/blog/index.html
           test -f dist/blog/rss.xml
           test -f dist/guides/getting-started/index.html
+          test -f dist/guides/postgres-deployments/index.html
           test -f dist/architecture/specification/index.html
           test -f dist/architecture/user-journeys/index.html
           test -f dist/architecture/changelog/index.html

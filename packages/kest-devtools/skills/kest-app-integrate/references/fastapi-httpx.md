@@ -22,12 +22,14 @@ app.add_middleware(
     session_resolver=lambda scope: lookup_or_create_persistent_session(deployer_rt, scope),
 )
 
+
 @app.post("/work")
 async def work() -> dict[str, str]:
     sess = get_current_session()
     assert sess is not None
     async with deployer_rt.guard(sess, "write_incident_note", {"note": "verified"}):
         return {"session_id": sess.session_id, "scope_id": sess.scope_id}
+
 
 # --- Upstream caller (secops-triage) ---
 parent_sess = triage_rt.new_session("sess-fastapi-hop")
@@ -67,8 +69,11 @@ from kest_runtime.adapters.httpx_transport import create_kest_async_client
 
 client = create_kest_async_client(runtime)  # follow_redirects=False enforced
 
+
 async def fetch_external(session, url: str) -> bytes:
-    req_sha = kest_kernel.compute_http_request_sha256("GET", "https://api.example.test", "/report", b"")
+    req_sha = kest_kernel.compute_http_request_sha256(
+        "GET", "https://api.example.test", "/report", b""
+    )
     async with runtime.guard(
         session,
         "http_get",

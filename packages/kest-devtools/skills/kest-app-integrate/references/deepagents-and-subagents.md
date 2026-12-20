@@ -19,6 +19,7 @@ from kest import KestDeniedError, KestSession
 session_var: ContextVar[KestSession | None] = ContextVar("kest_session", default=None)
 child_session_var: ContextVar[KestSession | None] = ContextVar("kest_child_session", default=None)
 
+
 async def read_client_a_memo(doc: str = "helios-brief") -> str:
     session = session_var.get()
     if session is None:
@@ -30,6 +31,7 @@ async def read_client_a_memo(doc: str = "helios-brief") -> str:
             return raw
     except KestDeniedError as exc:
         return exc.llm_message
+
 
 async def _run_quarantined_filing_subagent(state: dict) -> dict:
     parent_sess = session_var.get()
@@ -58,14 +60,28 @@ async def _run_quarantined_filing_subagent(state: dict) -> dict:
     # 4. Strictly validate returned JSON against `quarantine_schemas.filing_summary_v1`
     summary = dict(json.loads(str(child_out["messages"][-1].content)))
     await child_runtime.result_return(
-        child_sess, parent_scope_id="root", quarantine_schema_id="filing_summary_v1", payload=summary
+        child_sess,
+        parent_scope_id="root",
+        quarantine_schema_id="filing_summary_v1",
+        payload=summary,
     )
     return {"messages": [AIMessage(content=json.dumps(summary))]}
 
+
 deep_agent = create_deep_agent(
     model=chat_model,
-    tools=[StructuredTool.from_function(coroutine=read_client_a_memo, name="read_client_a_memo", description="Read memo.")],
-    subagents=[CompiledSubAgent(name="filing-reader", description="Quarantined SEC reader", runnable=RunnableLambda(_run_quarantined_filing_subagent))],
+    tools=[
+        StructuredTool.from_function(
+            coroutine=read_client_a_memo, name="read_client_a_memo", description="Read memo."
+        )
+    ],
+    subagents=[
+        CompiledSubAgent(
+            name="filing-reader",
+            description="Quarantined SEC reader",
+            runnable=RunnableLambda(_run_quarantined_filing_subagent),
+        )
+    ],
     name="research-lead",
 )
 ```

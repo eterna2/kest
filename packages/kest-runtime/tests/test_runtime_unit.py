@@ -649,3 +649,244 @@ async def test_bundle_ring_rotation_eviction_and_pop_verifier() -> None:
             s_ec, parent_scope_id="root", quarantine_schema_id="q_v1", payload={"ok": True}
         )
     assert exc_rr_io.value.code == DenialCode.LEDGER_WRITE_FAILED
+
+
+@pytest.mark.asyncio
+async def test_runtime_clock_forwarding_backend_metrics_and_scrub() -> None:
+    from kest_runtime.stores._engine import (
+        check_optional_row_cap_pure,
+        check_unseen_session_admission_pure,
+        hydrate_new_stored_session_pure,
+        plan_expired_lease_recovery_pure,
+    )
+    from kest_runtime.stores._scrub import scrub_store_error
+    from kest_runtime.stores.base import InflightIntentRecord, SessionSnapshotData
+
+    # 1. Credential scrubbing for PostgreSQL DSNs and libpq keys
+    raw = (
+        "connect failed postgres://admin:s3cr3t@db.example:5432/kest?sslmode=require#frag "
+        "postgresql://u:pw@h/d password='secret_pw' passfile=/tmp/.pgpass "
+        "sslpassword=tls_pw sslkey=/etc/client.key"
+    )
+    scrubbed = scrub_store_error(raw)
+    for leaked in ("s3cr3t", "secret_pw", "/tmp/.pgpass", "tls_pw", "/etc/client.key", "u:pw"):
+        assert leaked not in scrubbed
+    assert "postgres://***@" in scrubbed
+    assert "postgresql://***@" in scrubbed
+
+    # 2. Pure _engine.py helpers
+    check_optional_row_cap_pure(999, None, entry_id="e1", trace_id="t1", detail="cap")
+    with pytest.raises(KestDeniedError) as exc_cap:
+        check_optional_row_cap_pure(5, 5, entry_id="e1", trace_id="t1", detail="cap hit")
+    assert exc_cap.value.code == DenialCode.LEDGER_WRITE_FAILED
+
+    with pytest.raises(KestDeniedError) as exc_tomb:
+        check_unseen_session_admission_pure(
+            "sess-1700000000-" + "a" * 32,
+            1_700_000_010,
+            is_tombstoned=True,
+            max_pruned_created_utc=0,
+            session_ttl_seconds=3600,
+            allow_unseen_handoff=False,
+            entry_id="e1",
+            trace_id="t1",
+        )
+    assert exc_tomb.value.code == DenialCode.SESSION_LOCKED
+
+    snap = SessionSnapshotData(
+        local_agent_id="agent-a",
+        session_id="s-pure",
+        scope_id="root",
+        tip_hash="0" * 64,
+        state_version=0,
+        pinned_manifest_digest="m" * 64,
+        pinned_policy_digest="p" * 64,
+        pinned_bundle_epoch=1,
+        is_locked=False,
+        scope_taints={},
+        scope_parents={},
+        scope_limits={},
+        coi_locks={},
+        observed_zones=[],
+        quarantined_returns=0,
+        quarantined_return_bytes=0,
+        max_bundle_epoch=1,
+        max_revocation_epoch=1,
+    )
+    st, uh, lh = hydrate_new_stored_session_pure(
+        snap,
+        session_ttl_seconds=3600,
+        now_utc=1_700_000_000,
+        unpersisted_head=("r" * 64, 2, "t" * 64),
+        ledger_head=(0, None),
+        only_handoff_denies=False,
+        root_hash=None,
+        entry_id="e1",
+        trace_id="t1",
+    )
+    assert st.next_seq == 2 and st.root_hash == "r" * 64 and uh is not None and lh == (0, None)
+
+    env = _make_signed_env()
+    l_signer = env["l_signer"]
+
+    def _dummy_signer(inp: Any) -> str:
+        return kest_kernel.sign_jws_jcs(
+            "application/kest-entry+jws",
+            l_signer.kid,
+            l_signer.alg,
+            l_signer.private_pkcs8_pem,
+            json.dumps(
+                {
+                    "schema_version": "2.0",
+                    "issuer_id": l_signer.issuer_id,
+                    "kid": l_signer.kid,
+                    "entry_id": inp.entry_id,
+                    "session_id": inp.session_id,
+                    "scope_id": inp.scope_id,
+                    "seq": inp.seq,
+                    "parent_hashes": list(inp.parent_hashes),
+                    "event_kind": inp.event_kind,
+                    "action_kind": inp.action_kind,
+                    "denial_code": inp.denial_code,
+                    "tool_id": inp.tool_id,
+                    "zone_id": inp.zone_id,
+                    "bundle_epoch": inp.bundle_epoch,
+                    "manifest_digest": inp.manifest_digest,
+                    "enforcement_mode": inp.enforcement_mode,
+                    "matched_cedar_rule_ids": list(inp.matched_cedar_rule_ids),
+                    "payload_sha256": inp.payload_sha256,
+                    "created_at_utc": inp.created_at_utc,
+                }
+            ),
+        )
+
+    expired = InflightIntentRecord(
+        entry_id="ent-expired",
+        session_id="s-pure",
+        scope_id="root",
+        worker_instance_id="w1",
+        lease_expires_at_utc=1_700_000_000,
+        tool_id="crm_a",
+        payload_sha256="a" * 64,
+        worst_taints=["sensitive_data"],
+        worst_zones=["Client_A"],
+        created_at_utc=1_699_999_900,
+    )
+    active, to_del, indets = plan_expired_lease_recovery_pure(
+        st,
+        [expired],
+        _dummy_signer,
+        now_utc=1_700_000_005,
+        zone_to_coi={"Client_A": "clients"},
+    )
+    assert active == [] and to_del == ["ent-expired"] and len(indets) == 1
+    assert indets[0].event_kind == "INDETERMINATE"
+    assert "sensitive_data" in st.scope_taints["root"]
+    assert st.coi_locks["clients"] == "Client_A"
+
+    # 3. KestRuntime forwards clock=None by default and explicit clock when passed
+    recorded_clocks: list[Any] = []
+    epoch_calls = 0
+
+    class RecordingStore(InMemoryCoalescedStore):
+        backend_name = "memory"
+
+        def configure_identity(
+            self,
+            agent_id: str,
+            worker_instance_id: str | None = None,
+            clock: Any = None,
+        ) -> None:
+            _ = (agent_id, worker_instance_id)
+            recorded_clocks.append(clock)
+
+        async def get_epoch_watermarks(self) -> tuple[int, int]:
+            nonlocal epoch_calls
+            epoch_calls += 1
+            return await super().get_epoch_watermarks()
+
+    rec_store = RecordingStore()
+    KestRuntime.from_bundle(
+        str(env["trust"]),
+        str(env["m_jws"]),
+        str(env["p_jws"]),
+        agent_id="agent-a",
+        workload_signer=env["w_signer"],
+        ledger_signer=env["l_signer"],
+        coordinator=CoalescedCommitCoordinator(rec_store),
+    )
+    assert recorded_clocks == [None]
+
+    def explicit_clock() -> int:
+        return 1_700_000_000
+
+    exp = InMemorySpanExporter()
+    tp = TracerProvider()
+    tp.add_span_processor(SimpleSpanProcessor(exp))
+    mr = InMemoryMetricReader()
+    mp = MeterProvider(metric_readers=[mr])
+    tel = KestTelemetry(tracer_provider=tp, meter_provider=mp)
+
+    rec_store2 = RecordingStore()
+    rt = KestRuntime.from_bundle(
+        str(env["trust"]),
+        str(env["m_jws"]),
+        str(env["p_jws"]),
+        agent_id="agent-a",
+        workload_signer=env["w_signer"],
+        ledger_signer=env["l_signer"],
+        coordinator=CoalescedCommitCoordinator(rec_store2),
+        clock=explicit_clock,
+        telemetry=tel,
+    )
+    assert recorded_clocks == [None, explicit_clock]
+
+    s = rt.new_session("s-coord-skip")
+    async with rt.guard(s, "read_pub", {"q": 1}):
+        pass
+    # Once session exists, second call skips get_epoch_watermarks()
+    calls_after_first = epoch_calls
+    async with rt.guard(s, "read_pub", {"q": 2}):
+        pass
+    assert epoch_calls == calls_after_first
+    spans = exp.get_finished_spans()
+    assert any(
+        sp.attributes is not None and sp.attributes.get("kest.store_backend") == "memory"
+        for sp in spans
+    )
+
+    # 4. Missing snapshot on commit_tool_response -> EXECUTION_PERMIT_MISSING + late-arrival metric
+    class VanishingSnapshotStore(InMemoryCoalescedStore):
+        vanish = False
+
+        async def get_snapshot(self, *args: Any, **kwargs: Any) -> Any:
+            if self.vanish:
+                return None
+            return await super().get_snapshot(*args, **kwargs)
+
+    v_store = VanishingSnapshotStore()
+    rt_v = KestRuntime.from_bundle(
+        str(env["trust"]),
+        str(env["m_jws"]),
+        str(env["p_jws"]),
+        agent_id="agent-a",
+        workload_signer=env["w_signer"],
+        ledger_signer=env["l_signer"],
+        coordinator=CoalescedCommitCoordinator(v_store),
+        clock=explicit_clock,
+        telemetry=tel,
+    )
+    s_v = rt_v.new_session("s-vanish")
+    with pytest.raises(KestDeniedError) as exc_vanish:
+        async with rt_v.guard(s_v, "read_pub", {"q": 1}):
+            v_store.vanish = True
+    assert exc_vanish.value.code == DenialCode.EXECUTION_PERMIT_MISSING
+    data = mr.get_metrics_data()
+    metric_names = {
+        m.name
+        for rm in (data.resource_metrics if data else ())
+        for sm in rm.scope_metrics
+        for m in sm.metrics
+    }
+    assert "kest_lease_reclaimed_late_arrivals_total" in metric_names
+    assert "kest_store_errors_total" not in metric_names

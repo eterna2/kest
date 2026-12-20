@@ -30,7 +30,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 **Who should care:**
 - **AI & Backend Engineers** *(Python, LangGraph, DeepAgents, FastAPI, HTTPX, FastMCP)* — Drop-in guards with sub-ms Rust evaluation and safe Shadow → Enforce rollout.
 - **Security, Platform & DevSecOps Teams** — Signed `AgentManifest` charters, non-bypassable Stage 1B invariants, Cedar 4.15 policies, CI policy checks, and static/runtime bypass audits.
-- **Compliance, Risk & Incident Response** — Tamper-evident SQLite WAL Merkle DAG ledgers (`kest.db`) with offline signature verification (`kest verify`) and causal explanations (`kest explain`).
+- **Compliance, Risk & Incident Response** — Tamper-evident SQLite WAL and PostgreSQL Merkle DAG ledgers with offline/read-only signature verification (`kest verify`) and causal explanations (`kest explain`).
 
 | Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.1.1`)** |
 | :--- | :--- | :--- | :--- |
@@ -53,6 +53,10 @@ uv add "kest[cli]"
 
 # With FastMCP / MCP v2 support (+ CLI)
 uv add "kest[mcp,cli]"
+
+# Stateless multi-replica PostgreSQL store (kest-runtime[postgres])
+uv add "kest[postgres]"
+# or: pip install "kest[postgres]"
 
 # Lean production runtime only (zero CLI/dev dependencies)
 pip install kest
@@ -448,7 +452,7 @@ Kest publishes **4 separate Python distributions** so production containers stay
 | [![PyPI - kest-devtools](https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools)](https://pypi.org/project/kest-devtools/) | `pip install "kest[cli]"` *(or `kest-devtools`)* | **Dev workstations & CI pipelines.** `kest` CLI (`verify`, `explain`, `manifest`, `policy check`, `audit static`/`runtime`, `dev-keygen`, `skills install`) + 3 bundled customer skills. |
 | [![PyPI - kest-kernel](https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel)](https://pypi.org/project/kest-kernel/) | `pip install kest-kernel` *(auto-pulled)* | **Custom low-level runtimes only.** Compiled pure-data Rust/PyO3 `abi3-py311` wheel (`CompiledBundle`, `DenialCode`, JCS/Ed25519/ES256, Cedar 4.15, Merkle verifier) with zero I/O. |
 
-**Optional extras on `kest`:** `kest[fastapi]`, `kest[mcp]`, `kest[langgraph]`, `kest[cli]` (alias `kest[devtools]`), `kest[all]`.
+**Optional extras on `kest`:** `kest[fastapi]`, `kest[mcp]`, `kest[langgraph]`, `kest[postgres]`, `kest[cli]` (alias `kest[devtools]`), `kest[all]`.
 
 **Built-in adapters (`kest_runtime.adapters.*`):**
 - **FastAPI / ASGI** (`kest_runtime.adapters.fastapi`): `KestMiddleware`, `get_current_session`
@@ -477,7 +481,7 @@ kest skills install --harness <antigravity|claude|cursor|codex> --dest .
 
 ## Security, Verification & Provenance
 
-[![BDD Tests](https://img.shields.io/badge/BDD%20Tests-32%20scenarios-16A34A)](tests/bdd/)
+[![BDD Tests](https://img.shields.io/badge/BDD%20Tests-38%20scenarios-16A34A)](tests/bdd/)
 [![kest-kernel coverage](https://img.shields.io/badge/kest--kernel%20cov-%E2%89%A590%25%20CI%20gate-16A34A)](.github/workflows/ci.yml)
 [![kest-runtime coverage](https://img.shields.io/badge/kest--runtime%20cov-%E2%89%A585%25%20CI%20gate-16A34A)](.github/workflows/ci.yml)
 [![Semgrep SAST](https://img.shields.io/badge/SAST-Semgrep-2DD4BF?logo=semgrep&logoColor=white)](.github/workflows/security.yml)
@@ -491,7 +495,7 @@ kest skills install --harness <antigravity|claude|cursor|codex> --dest .
 [![OpenSSF Best Practices Progress](https://img.shields.io/cii/percentage/12453?label=OpenSSF%20Best%20Practices)](https://www.bestpractices.dev/projects/12453)
 [![Coded with Google Antigravity](https://img.shields.io/badge/Coded%20with-Google%20Antigravity-4285F4?logo=google&logoColor=white)](https://antigravity.google/)
 
-Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%` Rust kernel and `>= 85%` Python runtime line-coverage gates, OpenSSF Scorecard & Best Practices (`#12453`), `Semgrep`, `CodeQL`, `OSV-Scanner`, `cargo-audit`, `cargo-deny`, `pip-audit`, `bun audit`, `Ruff S` (Bandit rules), `Gitleaks`, `actionlint`, and `zizmor`. Releases are built via PyPI OIDC Trusted Publishing with Sigstore SLSA Build Provenance (`*.intoto.jsonl`), Syft CycloneDX SBOMs, and GitHub Immutable Releases — see [`SECURITY.md`](SECURITY.md#verifying-releases--supply-chain-provenance) to verify any release. Built and audited with [Google Antigravity](https://antigravity.google/); full portal at [https://kest.sh](https://kest.sh).
+Every PR and release runs `38` Outside-In BDD scenarios (`tests/bdd/`: `32` offline + `6` live PostgreSQL), `>= 90%` Rust kernel and `>= 85%` Python runtime line-coverage gates, OpenSSF Scorecard & Best Practices (`#12453`), `Semgrep`, `CodeQL`, `OSV-Scanner`, `cargo-audit`, `cargo-deny`, `pip-audit`, `bun audit`, `Ruff S` (Bandit rules), `Gitleaks`, `actionlint`, and `zizmor`. Releases are built via PyPI OIDC Trusted Publishing with Sigstore SLSA Build Provenance (`*.intoto.jsonl`), Syft CycloneDX SBOMs, and GitHub Immutable Releases — see [`SECURITY.md`](SECURITY.md#verifying-releases--supply-chain-provenance) to verify any release. Built and audited with [Google Antigravity](https://antigravity.google/); full portal at [https://kest.sh](https://kest.sh).
 
 > Legacy `v0.3.x` code, docs, and assets remain preserved read-only at git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1).
 
@@ -507,7 +511,7 @@ Every PR and release runs `32` Outside-In BDD scenarios (`tests/bdd/`), `>= 90%`
 | [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`), plus `FastAPI`, `HTTPX`, `LangGraph`, and `MCP v2` adapters. |
 | [`packages/kest-devtools/`](packages/kest-devtools/) | `kest` developer CLI, offline verifier/explainer, static & runtime auditors, and 3 bundled skills. |
 | [`examples/`](examples/) | 9 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `sqlite-ledger-lifecycle`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
-| [`tests/bdd/`](tests/bdd/) | 32 Outside-In BDD scenarios (`UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, `UJ-M2`). |
+| [`tests/bdd/`](tests/bdd/) | 38 Outside-In BDD scenarios (`32` offline: `UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, `UJ-M2`; `6` live PostgreSQL: `UJ-PG-01`..`UJ-PG-06`). |
 | [`website/`](website/) | Astro + Starlight docs portal, API reference, and Engineering Blog targeting [`https://kest.sh`](https://kest.sh). |
 
 Kest pins its toolchain (`rust`, `python`, `uv`, `node`, `bun`, `moon`) via [proto](https://moonrepo.dev/proto) in `.prototools`:
@@ -518,7 +522,7 @@ proto install --yes
 proto run moon -- run kest-monorepo:security-audit
 proto run moon -- ci
 
-# Run the 32 Outside-In BDD scenarios directly
+# Run the 38 Outside-In BDD scenarios directly
 proto run uv -- run pytest tests/bdd -v
 ```
 

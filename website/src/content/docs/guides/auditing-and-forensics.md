@@ -85,7 +85,64 @@ kest verify \
   --json
 ```
 
-Verifies every JWS entry signature, SQLite column consistency, signed `segment_meta` generation chains, and per-session Merkle DAG chain completely offline. `--ledger` and `--witness-ledger` are repeatable and accept single `.db` files, flat `<db_path>.segments/` directories, or nested archive trees (`<agent>/<store>/`). Pass `--allow-archived-prefix` when inspecting a live `.segments/` directory whose earlier generations were already archived and unlinked (applied per stream only when `first_generation > 1`). Check `segments_verified` and `segment_chain_verified` (`true` / `false` / `null`) in the JSON output. Exits non-zero if any entry is tampered with, missing, or truncated.
+Verifies every JWS entry signature, SQLite column consistency, signed `segment_meta` generation chains, and per-session Merkle DAG chain completely offline. `--ledger` and `--witness-ledger` are repeatable and accept single `.db` files, flat `<db_path>.segments/` directories, or nested archive trees (`<agent>/<store>/`). Pass `--allow-archived-prefix` when inspecting a live `.segments/` directory whose earlier generations were already archived and unlinked (applied per stream only when `first_generation > 1`). Check `segments_verified`, `segment_chain_verified` (`true` / `false` / `null`), `archived_prefix_sessions`, and `completeness_scope` (`"active_heads_checked"` or `"intra_session_only"`) in the JSON output. Exits non-zero if any entry is tampered with, missing, or truncated.
+
+### PostgreSQL & JSONL Snapshot Verification (`--pg-dsn-env` / `--jsonl`)
+
+For stateless multi-replica deployments using `PostgresCoalescedStore`, verify directly from a read-only `kest_verifier_role` DSN environment variable (executes in a single `REPEATABLE READ READ ONLY` transaction with `prepare_threshold=None`) or from standard JSONL export files:
+
+```bash
+# Direct read-only PostgreSQL verification
+kest verify \
+  --pg-dsn-env KEST_VERIFIER_DSN \
+  --schema kest \
+  --trust-bundle trust_bundle.json \
+  --json
+
+# Cross-mode witness verification (SQLite primary + PostgreSQL or JSONL witness)
+kest verify \
+  --ledger primary.db \
+  --witness-pg-dsn-env KEST_VERIFIER_DSN \
+  --witness-agent-id worker-agent \
+  --trust-bundle trust_bundle.json \
+  --json
+```
+
+To export a consistent snapshot from PostgreSQL (RDS, Aurora, Lakebase, Supabase, Neon, or OSS PostgreSQL) without installing Kest on the database host, export `ledger_entries` (and optionally `session_state` and `unpersisted_handoff_heads`) inside one `REPEATABLE READ READ ONLY` transaction into separate JSONL files:
+
+```sql
+BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
+\t
+\a
+\o ledger.jsonl
+SELECT row_to_json(t) FROM (
+  SELECT created_at_utc, entry_id, agent_id, worker_instance_id, session_id, seq,
+         parent_hashes_json, event_kind, denial_code, entry_sha256, jws_compact, trace_id
+  FROM kest.ledger_entries
+  ORDER BY agent_id, session_id, seq
+) t;
+\o session_state.jsonl
+SELECT row_to_json(t) FROM (
+  SELECT agent_id, session_id, next_seq, tip_hash, expires_at_utc, root_hash,
+         scope_taints_json, coi_locks_json, state_version
+  FROM kest.session_state
+  ORDER BY agent_id, session_id
+) t;
+\o
+COMMIT;
+```
+
+Then verify offline with:
+
+```bash
+kest verify \
+  --jsonl ledger.jsonl \
+  --session-state-jsonl session_state.jsonl \
+  --trust-bundle trust_bundle.json \
+  --json
+```
+
+You can also pass `--unpersisted-heads-jsonl` (requires `--session-state-jsonl`) or `--witness-jsonl snapshot.jsonl` with optional `--witness-agent-id`. Check `completeness_scope` in the JSON output: `"active_heads_checked"` means active `session_state` (and `unpersisted_handoff_heads` when present) were verified without `--since`/`--until` filtering; `"intra_session_only"` indicates session-state completeness was unavailable or time-filtered (`--since`/`--until`, omitted `--session-state-jsonl`, or SQLite primary mode). See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) for full role and partitioning setup.
 
 ### 2. Payload-Free Causal Timeline (`kest explain`)
 
@@ -98,7 +155,7 @@ kest explain \
   --json
 ```
 
-`--ledger` also accepts repeatable `.db` files and rotated directories (with optional `--allow-archived-prefix`). Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `action_kind`, `tool_id`, `zone_id`, `denial_code`, `matched_cedar_rule_ids`, `bundle_epoch`, `approval_jti`) plus `causal_summary`:
+`--ledger` also accepts repeatable `.db` files and rotated directories (with optional `--allow-archived-prefix`), or swap it for `--pg-dsn-env <ENV_VAR>` (`--schema kest`) or `--jsonl <SNAPSHOT_PATH>` (with optional `--session-state-jsonl`, which requires `scope_taints_json`, `coi_locks_json`, and `state_version` in addition to the 6 `kest verify` keys). When multiple `agent_id` partitions share a `session_id` (common after `handoff_in` in PostgreSQL), pass `--agent-id <ID>` to disambiguate. Emits a bounded, payload-free projection (`entry_id`, `seq`, `event_kind`, `action_kind`, `tool_id`, `zone_id`, `denial_code`, `matched_cedar_rule_ids`, `bundle_epoch`, `approval_jti`) plus `causal_summary`:
 
 - `first_untrusted_entry_id`: exact ledger row that first tainted the session.
 - `locked_coi_groups`: active Chinese Wall zone locks.
@@ -117,5 +174,6 @@ kest explain \
 - **Every CLI CI gate end-to-end (`dev-keygen`, `manifest verify`, `policy check`, `audit static`, `audit runtime`, `skills install`):** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
 - **Bidirectional `--witness-ledger` verification + `kest explain` canary check:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/) · [Enterprise Research Agent (E2E)](/examples/research-agent/)
 - **Multi-segment rotation, archival & cold-PVC restore:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
+- **Stateless multi-replica PostgreSQL setup & snapshot exports:** [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
 - **Engineering Deep Dive:** [Tamper-Evident Forensics with Merkle DAGs](/blog/tamper-evident-agent-forensics-merkle-dags/)
 - **Next:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)

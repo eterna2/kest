@@ -67,6 +67,14 @@ assert runtime.ring.previous is None  # grace slot cleared IMMEDIATELY
 
 Clearing `runtime.ring.previous` guarantees no in-flight session can continue authenticating against revoked credentials.
 
+## Stateless Multi-Replica Rollouts (`PostgresCoalescedStore`)
+
+When deploying horizontally scaled replicas against `PostgresCoalescedStore`:
+
+- **Keep clocks synchronized within `±60s`:** Every replica and the PostgreSQL server must run NTP for `bundle.evaluate()` and generated `session_id` timestamps. Store TTLs, leases, JTI expiries, and pruning anchor to PostgreSQL `clock_timestamp()` once per transaction.
+- **Roll `bundle_epoch` / `revocation_epoch` monotonically:** Shared `epoch_watermarks` prevent older replicas from downgrading active epochs during rolling deployments (`BUNDLE_ROLLBACK_DETECTED`). Call `runtime.reload_bundle(...)` on each replica (or roll out new pods with the higher epoch).
+- **Separate schema migration from pod startup:** Apply `kest db schema --backend postgres` via CI/CD or migration Job before deploying pods; runtime pods run zero DDL. See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
+
 ## Common Pitfalls
 
 - **Leaving `shadow_expires_at` unmonitored:** Treat `shadow_expires_at` like a TLS certificate expiry — alert before expiry and promote to `enforce` well ahead of the deadline so production doesn't hit `SHADOW_WINDOW_EXPIRED`.
@@ -78,4 +86,5 @@ Clearing `runtime.ring.previous` guarantees no in-flight session can continue au
 
 - **Full Shadow → Expired → Reload → Rollback Block → Enforced `CHINESE_WALL_CONFLICT` → Revocation → `explain_session`:** [Shadow Mode, Epoch Rollout & Revocation](/examples/shadow-to-enforce-rollout/)
 - **Long-running pod storage, rotation & SIEM tailing:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
+- **Stateless multi-replica PostgreSQL deployments:** [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
 - **Next:** [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/)

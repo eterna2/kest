@@ -99,7 +99,7 @@ class TxBackend(Protocol):
     def upsert_session(self, state: StoredSessionState) -> None: ...
     def get_inflight(self, session_id: str) -> list[InflightIntentRecord]: ...
     def insert_inflight(self, rec: InflightIntentRecord) -> None: ...
-    def delete_inflight(self, entry_id: str) -> None: ...
+    def delete_inflight(self, entry_id: str) -> int: ...
     def is_jti_consumed(self, kind: str, jti: str, now_utc: int) -> bool: ...
     def get_active_jtis(self, session_id: str, now_utc: int) -> tuple[set[str], set[str]]: ...
     def insert_consumed_jti(
@@ -158,17 +158,34 @@ def _backend_max_tombstone_rows(backend: TxBackend) -> int:
     return 100_000
 
 
-def _validate_unseen_session_admission(
-    backend: TxBackend,
+def check_optional_row_cap_pure(
+    current_count: int,
+    max_rows: int | None,
+    *,
+    entry_id: str,
+    trace_id: str,
+    detail: str,
+) -> None:
+    """Enforce a local-store row cap; no-op when ``max_rows is None`` (PostgreSQL)."""
+    if max_rows is None:
+        return
+    if current_count >= max_rows:
+        raise KestDeniedError(DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, detail)
+
+
+def check_unseen_session_admission_pure(
     session_id: str,
     now_utc: int,
     *,
+    is_tombstoned: bool,
+    max_pruned_created_utc: int,
     session_ttl_seconds: int,
     allow_unseen_handoff: bool,
     entry_id: str,
     trace_id: str,
 ) -> None:
-    if backend.is_session_tombstoned(session_id, now_utc):
+    """Validate whether an unseen session ID may be admitted without DB I/O."""
+    if is_tombstoned:
         raise KestDeniedError(
             DenialCode.SESSION_LOCKED,
             entry_id,
@@ -185,8 +202,7 @@ def _validate_unseen_session_admission(
                 "session creation timestamp exceeds allowed future skew",
             )
         if not allow_unseen_handoff and (
-            created_utc <= backend.get_max_pruned_created_utc()
-            or created_utc < now_utc - session_ttl_seconds
+            created_utc <= max_pruned_created_utc or created_utc < now_utc - session_ttl_seconds
         ):
             raise KestDeniedError(
                 DenialCode.SESSION_LOCKED,
@@ -203,6 +219,64 @@ def _validate_unseen_session_admission(
             )
 
 
+def _validate_unseen_session_admission(
+    backend: TxBackend,
+    session_id: str,
+    now_utc: int,
+    *,
+    session_ttl_seconds: int,
+    allow_unseen_handoff: bool,
+    entry_id: str,
+    trace_id: str,
+) -> None:
+    check_unseen_session_admission_pure(
+        session_id,
+        now_utc,
+        is_tombstoned=backend.is_session_tombstoned(session_id, now_utc),
+        max_pruned_created_utc=backend.get_max_pruned_created_utc(),
+        session_ttl_seconds=session_ttl_seconds,
+        allow_unseen_handoff=allow_unseen_handoff,
+        entry_id=entry_id,
+        trace_id=trace_id,
+    )
+
+
+def hydrate_new_stored_session_pure(
+    snapshot: SessionSnapshotData,
+    *,
+    session_ttl_seconds: int,
+    now_utc: int,
+    unpersisted_head: tuple[str, int, str] | None,
+    ledger_head: tuple[int, str | None],
+    only_handoff_denies: bool,
+    root_hash: str | None,
+    entry_id: str,
+    trace_id: str,
+) -> tuple[StoredSessionState, tuple[str, int, str] | None, tuple[int, str | None]]:
+    """Build a ``StoredSessionState`` for an unseen session from pre-fetched rows."""
+    state = _snapshot_to_stored(snapshot, session_ttl_seconds, now_utc)
+    if unpersisted_head is not None:
+        uh_root_hash, uh_next_seq, uh_tip_hash = unpersisted_head
+        state.root_hash = uh_root_hash
+        state.next_seq = uh_next_seq
+        state.tip_hash = uh_tip_hash
+    else:
+        next_seq, ledger_tip = ledger_head
+        if next_seq > 0 and ledger_tip is not None:
+            if only_handoff_denies:
+                state.next_seq = next_seq
+                state.tip_hash = ledger_tip
+                state.root_hash = root_hash or ""
+            else:
+                raise KestDeniedError(
+                    DenialCode.SESSION_LOCKED,
+                    entry_id,
+                    trace_id,
+                    "prior session state missing or pruned",
+                )
+    return state, unpersisted_head, ledger_head
+
+
 def _hydrate_new_stored_session(
     backend: TxBackend,
     snapshot: SessionSnapshotData,
@@ -212,30 +286,28 @@ def _hydrate_new_stored_session(
     entry_id: str,
     trace_id: str,
 ) -> tuple[StoredSessionState, tuple[str, int, str] | None, tuple[int, str | None]]:
-    state = _snapshot_to_stored(snapshot, session_ttl_seconds, now_utc)
     unpersisted_head = backend.get_unpersisted_handoff_head(snapshot.session_id)
     ledger_head: tuple[int, str | None] = (0, None)
-    if unpersisted_head is not None:
-        uh_root_hash, uh_next_seq, uh_tip_hash = unpersisted_head
-        state.root_hash = uh_root_hash
-        state.next_seq = uh_next_seq
-        state.tip_hash = uh_tip_hash
-    else:
+    only_handoff_denies = False
+    root_hash: str | None = None
+    if unpersisted_head is None:
         ledger_head = backend.get_ledger_head(snapshot.session_id)
         next_seq, ledger_tip = ledger_head
         if next_seq > 0 and ledger_tip is not None:
-            if backend.has_only_unpersisted_handoff_denies(snapshot.session_id):
-                state.next_seq = next_seq
-                state.tip_hash = ledger_tip
-                state.root_hash = backend.get_root_hash(snapshot.session_id) or ""
-            else:
-                raise KestDeniedError(
-                    DenialCode.SESSION_LOCKED,
-                    entry_id,
-                    trace_id,
-                    "prior session state missing or pruned",
-                )
-    return state, unpersisted_head, ledger_head
+            only_handoff_denies = backend.has_only_unpersisted_handoff_denies(snapshot.session_id)
+            if only_handoff_denies:
+                root_hash = backend.get_root_hash(snapshot.session_id)
+    return hydrate_new_stored_session_pure(
+        snapshot,
+        session_ttl_seconds=session_ttl_seconds,
+        now_utc=now_utc,
+        unpersisted_head=unpersisted_head,
+        ledger_head=ledger_head,
+        only_handoff_denies=only_handoff_denies,
+        root_hash=root_hash,
+        entry_id=entry_id,
+        trace_id=trace_id,
+    )
 
 
 def _snapshot_to_stored(
@@ -442,15 +514,21 @@ def _append_signed_entry(
     )
 
 
-def _apply_expired_lease_recovery(
-    backend: TxBackend,
+def plan_expired_lease_recovery_pure(
     state: StoredSessionState,
+    inflight_all: list[InflightIntentRecord],
     entry_signer: EntrySigner,
     *,
     now_utc: int,
     zone_to_coi: dict[str, str],
-) -> list[InflightIntentRecord]:
-    inflight_all = backend.get_inflight(state.session_id)
+) -> tuple[list[InflightIntentRecord], list[str], list[LedgerRecord]]:
+    """Recover expired in-flight leases without DB I/O.
+
+    Mutates ``state`` in place (advancing ``state_version``, ``scope_taints``,
+    ``observed_zones``, ``coi_locks``, ``is_locked``, ``root_hash``,
+    ``next_seq``, and ``tip_hash``) and returns
+    ``(active_inflight, expired_entry_ids_to_delete, indeterminate_records)``.
+    """
     active: list[InflightIntentRecord] = []
     expired: list[InflightIntentRecord] = []
     for rec in inflight_all:
@@ -459,12 +537,13 @@ def _apply_expired_lease_recovery(
         else:
             active.append(rec)
 
+    expired_entry_ids: list[str] = []
+    indeterminate_records: list[LedgerRecord] = []
     for rec in expired:
         state.state_version += 1
         _merge_taints(state.scope_taints, {rec.scope_id: rec.worst_taints}, state.state_version)
         state.observed_zones = _merge_observed_zones(state.observed_zones, rec.worst_zones)
 
-        # Conservative conflict evaluation on expired inflight zone possibilities
         by_group: dict[str, set[str]] = {}
         for z in rec.worst_zones:
             grp = zone_to_coi.get(z)
@@ -473,7 +552,6 @@ def _apply_expired_lease_recovery(
         for grp, zones in by_group.items():
             existing = state.coi_locks.get(grp)
             if len(zones) >= 2:
-                # Crashed unscoped two_phase spanning >=2 conflict zones locks an unlocked session
                 state.is_locked = True
             elif len(zones) == 1:
                 only = next(iter(zones))
@@ -485,11 +563,11 @@ def _apply_expired_lease_recovery(
         zone_id = rec.worst_zones[0] if len(rec.worst_zones) == 1 else None
         scope_lim = state.scope_limits.get(rec.scope_id, {})
         enf_mode = str(scope_lim.get("effective_limits", {}).get("enforcement_mode", "enforce"))
-        _append_signed_entry(
-            backend,
+        indet_entry_id = f"{rec.entry_id}-indeterminate"
+        jws, entry_sha256, seq, parent_hashes = _sign_entry_jws(
             state,
             entry_signer,
-            entry_id=f"{rec.entry_id}-indeterminate",
+            entry_id=indet_entry_id,
             scope_id=rec.scope_id,
             event_kind="INDETERMINATE",
             action_kind="ToolCall",
@@ -505,10 +583,64 @@ def _apply_expired_lease_recovery(
             approver_kid=None,
             witnessed_peer=None,
             now_utc=now_utc,
-            trace_id=None,
         )
-        backend.delete_inflight(rec.entry_id)
+        if seq == 0:
+            root_hash = entry_sha256
+        else:
+            root_hash = state.root_hash
+            if not root_hash:
+                raise KestDeniedError(
+                    DenialCode.LEDGER_WRITE_FAILED,
+                    indet_entry_id,
+                    "",
+                    "missing root_hash for existing session chain",
+                )
+        indeterminate_records.append(
+            LedgerRecord(
+                entry_id=indet_entry_id,
+                session_id=state.session_id,
+                seq=seq,
+                parent_hashes=parent_hashes,
+                event_kind="INDETERMINATE",
+                denial_code=None,
+                entry_sha256=entry_sha256,
+                jws_compact=jws,
+                created_at_utc=now_utc,
+                trace_id=None,
+            )
+        )
+        state.root_hash = root_hash
+        state.next_seq = seq + 1
+        state.tip_hash = entry_sha256
+        expired_entry_ids.append(rec.entry_id)
 
+    return active, expired_entry_ids, indeterminate_records
+
+
+def _apply_expired_lease_recovery(
+    backend: TxBackend,
+    state: StoredSessionState,
+    entry_signer: EntrySigner,
+    *,
+    now_utc: int,
+    zone_to_coi: dict[str, str],
+) -> list[InflightIntentRecord]:
+    inflight_all = backend.get_inflight(state.session_id)
+    if any(now_utc > rec.lease_expires_at_utc for rec in inflight_all) and not state.root_hash:
+        fetched_root = backend.get_root_hash(state.session_id)
+        if fetched_root:
+            state.root_hash = fetched_root
+    active, expired_ids, indet_records = plan_expired_lease_recovery_pure(
+        state,
+        inflight_all,
+        entry_signer,
+        now_utc=now_utc,
+        zone_to_coi=zone_to_coi,
+    )
+    for rec in indet_records:
+        backend.append_ledger(rec)
+    for expired_id in expired_ids:
+        backend.delete_inflight(expired_id)
     return active
 
 
@@ -1105,11 +1237,26 @@ def tx_commit_post_response(
 ) -> CommitResult:
     state = backend.get_session(session_id)
     if state is None:
-        raise KestDeniedError(DenialCode.SESSION_STORE_UNAVAILABLE, outcome_entry_id, trace_id)
+        raise KestDeniedError(
+            DenialCode.EXECUTION_PERMIT_MISSING,
+            outcome_entry_id,
+            trace_id,
+            "inflight intent lease expired and reclaimed as INDETERMINATE",
+        )
+    deleted_rows = backend.delete_inflight(intent_entry_id)
+    if deleted_rows == 0:
+        raise KestDeniedError(
+            DenialCode.EXECUTION_PERMIT_MISSING,
+            outcome_entry_id,
+            trace_id,
+            "inflight intent lease expired and reclaimed as INDETERMINATE",
+        )
     state.expires_at_utc = now_utc + session_ttl_seconds
-    backend.delete_inflight(intent_entry_id)
+    # Every remaining row in inflight_intents (other than intent_entry_id just deleted) is an
+    # unresolved reservation whose worst_zones must participate in the Chinese Wall check even if
+    # its lease expired before INDETERMINATE recovery ran.
     remaining_active_inflight = [
-        r for r in backend.get_inflight(session_id) if now_utc <= r.lease_expires_at_utc
+        r for r in backend.get_inflight(session_id) if r.entry_id != intent_entry_id
     ]
 
     mutations = json.loads(effect.state_mutations_json)

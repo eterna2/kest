@@ -610,8 +610,9 @@ class _SqliteTxBackend(TxBackend):
             ),
         )
 
-    def delete_inflight(self, entry_id: str) -> None:
-        self._conn.execute("DELETE FROM inflight_intents WHERE entry_id = ?", (entry_id,))
+    def delete_inflight(self, entry_id: str) -> int:
+        cur = self._conn.execute("DELETE FROM inflight_intents WHERE entry_id = ?", (entry_id,))
+        return max(0, int(cur.rowcount))
 
     def is_jti_consumed(self, kind: str, jti: str, now_utc: int) -> bool:
         row = self._conn.execute(
@@ -850,6 +851,8 @@ class _SqliteTxBackend(TxBackend):
 
 class SqliteCoalescedStore:
     """Single-host SQLite WAL store implementing SessionStateStore and LineageStore."""
+
+    backend_name = "sqlite"
 
     def __init__(
         self,

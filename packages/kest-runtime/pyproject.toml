@@ -33,10 +33,12 @@ dependencies = [
 fastapi = ["fastapi>=0.115"]
 mcp = ["mcp>=2.0"]
 langgraph = ["langgraph>=0.4"]
+postgres = ["psycopg[binary,pool]>=3.2"]
 all = [
   "fastapi>=0.115",
   "mcp>=2.0",
   "langgraph>=0.4",
+  "psycopg[binary,pool]>=3.2",
 ]
 
 [project.urls]

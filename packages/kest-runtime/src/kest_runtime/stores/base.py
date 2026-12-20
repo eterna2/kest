@@ -201,7 +201,25 @@ class ToolCallPermitContext:
     pre_scoped_zone: str | None
 
 
+@dataclass(frozen=True)
+class PruneResult:
+    """Summary of expired hot-state rows removed by ``prune_expired()``."""
+
+    sessions_pruned: int
+    tombstones_pruned: int
+    jtis_pruned: int
+    handoff_heads_pruned: int
+    has_more: bool
+
+
 class SessionStateStore(Protocol):
+    """Hot mutable security state store.
+
+    Concrete store implementations expose ``backend_name: str`` (``"sqlite"``,
+    ``"postgres"``, or ``"memory"``). Custom external stores that omit
+    ``backend_name`` fall back to ``"unknown"`` in coordinator telemetry.
+    """
+
     async def get_snapshot(
         self,
         session_id: str,
@@ -307,6 +325,7 @@ __all__ = [
     "LedgerRecord",
     "LedgerSignInput",
     "LineageStore",
+    "PruneResult",
     "ResponseGateResult",
     "RotationConfig",
     "SegmentArtifact",

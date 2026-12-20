@@ -84,6 +84,7 @@ export default defineConfig({
                 { label: 'Shadow Mode, Rollout & Revocation', slug: 'guides/production-rollout' },
                 { label: 'Auditing, CI Gates & Forensics', slug: 'guides/auditing-and-forensics' },
                 { label: 'SQLite Ledger Operations', slug: 'guides/sqlite-ledger-operations' },
+                { label: 'PostgreSQL Stateless Deployments', slug: 'guides/postgres-deployments' },
                 { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
                 { label: 'End-to-End Examples', slug: 'guides/examples' },
               ],

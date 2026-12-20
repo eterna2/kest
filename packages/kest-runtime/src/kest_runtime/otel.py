@@ -12,7 +12,7 @@ from kest_runtime._internal_io import internal_io_scope
 
 
 class KestTelemetry:
-    """OpenTelemetry spans (11 mandatory attributes) and metrics (zero payload leakage)."""
+    """OpenTelemetry spans (10 mandatory attributes plus optional kest.store_backend) and metrics (zero payload leakage)."""
 
     def __init__(
         self,
@@ -80,6 +80,22 @@ class KestTelemetry:
                 "kest_otlp_tailer_skipped_segments_total",
                 unit="1",
             )
+            self._lease_reclaimed_late_arrivals_total = meter.create_counter(
+                "kest_lease_reclaimed_late_arrivals_total",
+                unit="1",
+            )
+            self._postgres_pool_wait_duration_ms = meter.create_histogram(
+                "kest_postgres_pool_wait_duration_ms",
+                unit="ms",
+            )
+            self._postgres_tx_retries_total = meter.create_counter(
+                "kest_postgres_tx_retries_total",
+                unit="1",
+            )
+            self._postgres_pruned_rows_total = meter.create_counter(
+                "kest_postgres_pruned_rows_total",
+                unit="1",
+            )
 
     @contextmanager
     def start_eval_span(self) -> Iterator[tuple[Span, str]]:
@@ -106,6 +122,7 @@ class KestTelemetry:
         kernel_eval_ms: float | None = None,
         store_commit_ms: float | None = None,
         quarantine_outcome: str | None = None,
+        store_backend: str = "",
     ) -> None:
         with internal_io_scope():
             attrs: dict[str, Any] = {
@@ -120,6 +137,8 @@ class KestTelemetry:
                 "kest.denial_code": denial_code or "",
                 "kest.enforcement_mode": enforcement_mode,
             }
+            if store_backend:
+                attrs["kest.store_backend"] = store_backend
             span.set_attributes(attrs)
             self._decisions_total.add(
                 1,
@@ -152,6 +171,7 @@ class KestTelemetry:
         root_hash: str = "",
         tip_hash: str = "",
         session_seq: int = 0,
+        store_backend: str = "",
     ) -> None:
         with internal_io_scope():
             attrs: dict[str, Any] = {
@@ -166,6 +186,8 @@ class KestTelemetry:
                 "kest.denial_code": denial_code,
                 "kest.enforcement_mode": enforcement_mode,
             }
+            if store_backend:
+                attrs["kest.store_backend"] = store_backend
             span.set_attributes(attrs)
             self._decisions_total.add(
                 1,
@@ -182,6 +204,26 @@ class KestTelemetry:
     def record_store_error(self, store_name: str) -> None:
         with internal_io_scope():
             self._store_errors_total.add(1, {"store": store_name})
+
+    def record_reclaimed_late_arrival(self, store_name: str) -> None:
+        with internal_io_scope():
+            self._lease_reclaimed_late_arrivals_total.add(1, {"store": store_name})
+
+    def record_postgres_pool_wait(self, duration_ms: float) -> None:
+        with internal_io_scope():
+            self._postgres_pool_wait_duration_ms.record(float(duration_ms), {"store": "postgres"})
+
+    def record_postgres_tx_retry(self, sqlstate: str) -> None:
+        with internal_io_scope():
+            self._postgres_tx_retries_total.add(1, {"store": "postgres", "sqlstate": sqlstate})
+
+    def record_postgres_pruned_rows(self, table: str, count: int) -> None:
+        if count > 0:
+            with internal_io_scope():
+                self._postgres_pruned_rows_total.add(
+                    int(count),
+                    {"store": "postgres", "table": table},
+                )
 
     def record_ledger_disk_state(
         self,
