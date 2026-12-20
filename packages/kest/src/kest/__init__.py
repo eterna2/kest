@@ -40,7 +40,7 @@ from kest_runtime import (
     get_active_permit,
 )
 
-__version__ = "2.1.0"
+__version__ = "2.1.1"
 
 __all__ = [
     "ArchiveSink",

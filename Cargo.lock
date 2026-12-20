@@ -852,7 +852,7 @@ dependencies = [
 
 [[package]]
 name = "kest-kernel"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "base64",
  "cedar-policy",
@@ -868,7 +868,7 @@ dependencies = [
 
 [[package]]
 name = "kest-py"
-version = "2.1.0"
+version = "2.1.1"
 dependencies = [
  "kest-kernel",
  "pyo3",

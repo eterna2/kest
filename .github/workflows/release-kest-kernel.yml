@@ -101,7 +101,7 @@ jobs:
           auto-install: true
           cache: false
 
-      - name: Verify docs, website links, skills, and all 7 runnable examples
+      - name: Verify docs, website links, skills, and all 9 runnable examples
         run: proto run moon -- run kest-monorepo:verify-release-docs-and-examples
 
   ci-checks:
