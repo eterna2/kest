@@ -317,7 +317,7 @@ class InMemoryCoalescedStore:
 ```
 
 > **Breaking API Notes for Custom Integrations:**
-> 1. **Single-`agent_id` store ownership:** Binding a second distinct `agent_id` to an already-configured `SqliteCoalescedStore` (via `configure_identity()` or constructor vs. persisted `segment_meta.agent_id`) raises `ValueError` by default. Separate services must instantiate a dedicated `SqliteCoalescedStore` per `agent_id`; in-process child `KestRuntime` instances sharing a parent's store pass `bind_store_identity=False`.
+> 1. **Single-`agent_id` store ownership:** Binding a second distinct `agent_id` to an already-configured `SqliteCoalescedStore` or `PostgresCoalescedStore` (via `configure_identity()` or constructor vs. persisted `segment_meta.agent_id` on SQLite) raises `ValueError` by default. Separate services must instantiate a dedicated store instance per `agent_id` (multiple `PostgresCoalescedStore` instances may share the same injected `AsyncConnectionPool`); in-process child `KestRuntime` instances sharing a parent's `SqliteCoalescedStore` pass `bind_store_identity=False`.
 > 2. **Widened `SessionStateStore.get_snapshot(...)`:** `SessionStateStore.get_snapshot` now accepts optional keyword arguments `session_ttl_seconds: int | None = None` and `allow_unseen_handoff: bool = False` (passed with `allow_unseen_handoff=True` during `HandoffIn`). Any custom or mock `SessionStateStore` implementation must accept these keyword parameters.
 
 ---

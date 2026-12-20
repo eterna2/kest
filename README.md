@@ -38,7 +38,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 | **Session-Aware Taint & Lineage** | Blind to prior tool hops & subagent trees | Stateless across tool calls | **Tracks full session lineage, taints, COI zones & parent→child attenuation** |
 | **Latency & Infra Overhead** | Hundreds of ms + extra LLM token cost per check | Extra network proxy / sidecar hop | **In-process PyO3 kernel** (`< 1 ms p99`), zero network/filesystem syscalls |
 | **Human-Override Safety** | Prompt/UI confirmation can approve an unsafe chain | Coarse role elevation bypasses invariants | **Only `CONFUSED_DEPUTY_BLOCK` allows single-use signed approval; all other Stage 1B invariants fail with `APPROVAL_CANNOT_OVERRIDE_INVARIANT`** |
-| **Audit & Forensics** | Mutable text logs or trace spans | HTTP logs without tool/subagent causal lineage | **RFC 8785 JCS + JWS-signed SQLite WAL Merkle DAG** verifiable offline |
+| **Audit & Forensics** | Mutable text logs or trace spans | HTTP logs without tool/subagent causal lineage | **RFC 8785 JCS + JWS-signed SQLite WAL / PostgreSQL 14+ Merkle DAG** verifiable offline or read-only |
 | **Production Rollout Safety** | Binary on/off; noisy false positives break flows | Hard blocks immediately on bad rules | **Time-bounded Shadow Mode (`shadow_expires_at`) + `kest policy check` CI gates** |
 
 ---
@@ -406,7 +406,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
                                      ▼
                          ┌───────────────────────┐
                          │      KestRuntime      │  (packages/kest-runtime)
-                         │  Coalesced SQLite WAL │  FastAPI / HTTPX /
+                         │ SQLite WAL / PG 14+   │  FastAPI / HTTPX /
                          │  Lineage & Permits    │  LangGraph / MCP v2
                          └───────────┬───────────┘
                                      │  PyO3 abi3-py311 FFI (zero-I/O, sub-ms)
@@ -420,7 +420,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
                          └───────────────────────────┘
                                      │
                                      ▼
-                   Tamper-Evident SQLite WAL Ledger (`kest.db`)
+                 Tamper-Evident SQLite WAL / PostgreSQL 14+ Ledger
                      └── kest verify / kest explain / kest audit
 ```
 
@@ -429,7 +429,7 @@ kest audit runtime tests/bdd/test_uj_dev_m1.py -v
 | **Stage 1A — Protocol & Crypto Gate** | JCS canonical payloads, `EdDSA`/`ES256` signatures, `±60s` clock skew, expiry, epoch/token anti-rollback, single-use approvals, closed `QuarantineSchema` subsets | Verified against pinned `TrustBundle` (`BUNDLE_ROLLBACK_DETECTED`, `MANIFEST_SIGNATURE_INVALID`) |
 | **Stage 1B — Hard Non-Bypassable Invariants** | **Lethal Trifecta** (`LETHAL_TRIFECTA_BLOCK`), **Confused Deputy** (`CONFUSED_DEPUTY_BLOCK`), **Chinese Wall** (`CHINESE_WALL_CONFLICT`, `POST_RESPONSE_ZONE_VIOLATION`), **Subagent Quarantine & Attenuation** (`UPWARD_TAINT_REJECTED`, `UNSAFE_QUARANTINE_SCHEMA`, `MANIFEST_CEILING_EXCEEDED`) | Runs before Cedar in fixed precedence; only `CONFUSED_DEPUTY_BLOCK` can be cleared once by a single-use `approval_jws` (all others return `APPROVAL_CANNOT_OVERRIDE_INVARIANT`) |
 | **Stage 2 — Org Cedar 4.15** | Declarative org `permit`/`forbid` rules over `Kest::Agent`, `ToolCall`/`HandoffOut`, `Kest::Tool`, and live session lineage context | Zero-I/O pure-Rust evaluation via PyO3 `abi3-py311` (`< 1 ms p99`) |
-| **SQLite WAL Merkle DAG** | RFC 8785 JCS canonicalization, JWS-signed ledger entries, hash-chained parent lineage & subagent handoffs | Offline single-ledger & peer-witness verification via `kest verify` and `kest explain` |
+| **SQLite WAL / PostgreSQL 14+ Merkle DAG** | RFC 8785 JCS canonicalization, JWS-signed ledger entries, hash-chained parent lineage & subagent handoffs | Offline SQLite/JSONL & read-only PostgreSQL verification via `kest verify` and `kest explain` |
 
 ---
 
@@ -448,7 +448,7 @@ Kest publishes **4 separate Python distributions** so production containers stay
 | Package | Install | Contents & When to Use |
 | :--- | :--- | :--- |
 | [![PyPI - kest](https://img.shields.io/pypi/v/kest?label=kest)](https://pypi.org/project/kest/) | `pip install kest` / `uv add kest` | **Default entry point for Python apps.** Meta-package pulling `kest-runtime` (`kest-kernel` included) with zero CLI/dev deps; re-exports `from kest import KestRuntime, DenialCode`. |
-| [![PyPI - kest-runtime](https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime)](https://pypi.org/project/kest-runtime/) | `pip install kest-runtime` | **Strict minimal production services.** Pure Python backend SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`, `kest_runtime.adapters.*`) with zero CLI/dev deps. |
+| [![PyPI - kest-runtime](https://img.shields.io/pypi/v/kest-runtime?label=kest-runtime)](https://pypi.org/project/kest-runtime/) | `pip install kest-runtime` | **Strict minimal production services.** Pure Python backend SDK (`KestRuntime`, `SqliteCoalescedStore`, lazy `PostgresCoalescedStore`, `KestDeniedError`, `kest_runtime.adapters.*`) with zero CLI/dev deps. |
 | [![PyPI - kest-devtools](https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools)](https://pypi.org/project/kest-devtools/) | `pip install "kest[cli]"` *(or `kest-devtools`)* | **Dev workstations & CI pipelines.** `kest` CLI (`verify`, `explain`, `manifest`, `policy check`, `audit static`/`runtime`, `dev-keygen`, `skills install`) + 3 bundled customer skills. |
 | [![PyPI - kest-kernel](https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel)](https://pypi.org/project/kest-kernel/) | `pip install kest-kernel` *(auto-pulled)* | **Custom low-level runtimes only.** Compiled pure-data Rust/PyO3 `abi3-py311` wheel (`CompiledBundle`, `DenialCode`, JCS/Ed25519/ES256, Cedar 4.15, Merkle verifier) with zero I/O. |
 
@@ -508,7 +508,7 @@ Every PR and release runs `38` Outside-In BDD scenarios (`tests/bdd/`: `32` offl
 | [`crates/kest-kernel/`](crates/kest-kernel/) | Pure-data Rust kernel: Cedar 4.15, Stage 1B invariants, Ed25519/ES256, RFC 8785 JCS, Merkle DAG (`>= 90%` cov), and `cargo-fuzz` harness. |
 | [`crates/kest-py/`](crates/kest-py/) | PyO3 `abi3-py311` native Python bindings (`kest-kernel` wheel) with GIL release. |
 | [`packages/kest/`](packages/kest/) | Top-level PyPI meta-package (`pip install kest` / `kest[cli]`, re-exporting `kest_runtime`). |
-| [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `KestDeniedError`), plus `FastAPI`, `HTTPX`, `LangGraph`, and `MCP v2` adapters. |
+| [`packages/kest-runtime/`](packages/kest-runtime/) | Pure Python SDK (`KestRuntime`, `SqliteCoalescedStore`, `PostgresCoalescedStore`, `KestDeniedError`), plus `FastAPI`, `HTTPX`, `LangGraph`, and `MCP v2` adapters. |
 | [`packages/kest-devtools/`](packages/kest-devtools/) | `kest` developer CLI, offline verifier/explainer, static & runtime auditors, and 3 bundled skills. |
 | [`examples/`](examples/) | 9 runnable offline scenarios (`minimal-quickstart`, `fastapi-service`, `langgraph-fanout`, `mcp-server`, `shadow-to-enforce-rollout`, `ci-audit-and-policy-check`, `sqlite-ledger-lifecycle`, [`research-agent`](examples/research-agent/), [`devsecops-agent`](examples/devsecops-agent/)). |
 | [`tests/bdd/`](tests/bdd/) | 38 Outside-In BDD scenarios (`32` offline: `UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, `UJ-M2`; `6` live PostgreSQL: `UJ-PG-01`..`UJ-PG-06`). |

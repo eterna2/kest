@@ -523,6 +523,9 @@ Operators inspect these states synchronously via `store.health_status()` (for `/
 *   [`docs/security/assurance-case.md`](../security/assurance-case.md) — Kest v2 security assurance case and trust boundaries.
 *   [`.agents/rules/security-invariants.md`](../../.agents/rules/security-invariants.md) — Non-negotiable fail-closed, role-separation, and zero-secret rules.
 *   [`ROADMAP.md`](../../ROADMAP.md) — Kest v2.1/v2.2 milestones and non-goals.
+*   [`crates/kest-kernel/src/types.rs`](../../crates/kest-kernel/src/types.rs) & [`crates/kest-kernel/src/ledger.rs`](../../crates/kest-kernel/src/ledger.rs) — `JWS_TYP_SEGMENT_META`, `SegmentMetaClaims`, `verify_segment_meta`, and `verify_ledger_chain_with_options`.
+*   [`packages/kest-runtime/src/kest_runtime/stores/_lock.py`](../../packages/kest-runtime/src/kest_runtime/stores/_lock.py), [`_archive.py`](../../packages/kest-runtime/src/kest_runtime/stores/_archive.py), [`siem.py`](../../packages/kest-runtime/src/kest_runtime/stores/siem.py), & [`sqlite_store.py`](../../packages/kest-runtime/src/kest_runtime/stores/sqlite_store.py) — File locking, segment archival worker, SIEM tailer/OTLP sinks, and rotated SQLite store.
+*   [`packages/kest-devtools/src/kest_devtools/verify.py`](../../packages/kest-devtools/src/kest_devtools/verify.py), [`explain.py`](../../packages/kest-devtools/src/kest_devtools/explain.py), & [`cli.py`](../../packages/kest-devtools/src/kest_devtools/cli.py) — Multi-segment verification, causal explanation, and CLI entrypoints.
 
 ## Future Improvements
 

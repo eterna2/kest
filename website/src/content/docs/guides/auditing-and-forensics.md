@@ -3,7 +3,7 @@ title: Auditing, CI Gates & Forensics
 description: Gate pull requests with kest manifest verify, kest policy check, kest audit static, and kest audit runtime — then investigate incidents offline with kest verify and kest explain.
 ---
 
-Kest splits assurance into two workflows: **Pre-Merge CI Gates** (catch bypassed tools, banned HTTP imports, and widened policies before shipping) and **Offline Forensics** (prove ledger integrity and inspect causal timelines with only `kest.db` and `trust_bundle.json`).
+Kest splits assurance into two workflows: **Pre-Merge CI Gates** (catch bypassed tools, banned HTTP imports, and widened policies before shipping) and **Offline & Read-Only Forensics** (prove ledger integrity and inspect causal timelines from SQLite `.db` files/archives, read-only PostgreSQL via `--pg-dsn-env`, or JSONL snapshot exports via `--jsonl` — using only `trust_bundle.json`).
 
 ---
 
@@ -128,6 +128,12 @@ SELECT row_to_json(t) FROM (
   FROM kest.session_state
   ORDER BY agent_id, session_id
 ) t;
+\o unpersisted_handoff_heads.jsonl
+SELECT row_to_json(t) FROM (
+  SELECT agent_id, session_id, root_hash, next_seq, tip_hash, expires_at_utc
+  FROM kest.unpersisted_handoff_heads
+  ORDER BY agent_id, session_id
+) t;
 \o
 COMMIT;
 ```
@@ -138,11 +144,22 @@ Then verify offline with:
 kest verify \
   --jsonl ledger.jsonl \
   --session-state-jsonl session_state.jsonl \
+  --unpersisted-heads-jsonl unpersisted_handoff_heads.jsonl \
   --trust-bundle trust_bundle.json \
   --json
 ```
 
-You can also pass `--unpersisted-heads-jsonl` (requires `--session-state-jsonl`) or `--witness-jsonl snapshot.jsonl` with optional `--witness-agent-id`. Check `completeness_scope` in the JSON output: `"active_heads_checked"` means active `session_state` (and `unpersisted_handoff_heads` when present) were verified without `--since`/`--until` filtering; `"intra_session_only"` indicates session-state completeness was unavailable or time-filtered (`--since`/`--until`, omitted `--session-state-jsonl`, or SQLite primary mode). See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) for full role and partitioning setup.
+You can also pass `--witness-jsonl snapshot.jsonl` with optional `--witness-agent-id`. Check `completeness_scope` in the JSON output: `"active_heads_checked"` means active `session_state` (and `unpersisted_handoff_heads` when present) were verified without `--since`/`--until` filtering; `"intra_session_only"` indicates session-state completeness was unavailable or time-filtered (`--since`/`--until`, omitted `--session-state-jsonl`, or SQLite primary mode). See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) for full role and partitioning setup.
+
+### What Each Verification Mechanism Proves in Production
+
+| Mechanism / Output Field | What It Detects | What It Does **Not** Detect Alone |
+| :--- | :--- | :--- |
+| `completeness_scope: "intra_session_only"` | Tampered JWS signatures, column mismatches, intra-session gaps, duplicate `seq` | Dropped tail entries on active sessions or deleted whole sessions |
+| `completeness_scope: "active_heads_checked"` | All of the above, plus orphan heads, truncated active tails, extra rows beyond `next_seq`, `tip_hash`/`root_hash` mismatches, and duplicate keys across `session_state` and `unpersisted_handoff_heads` | Privileged whole-session deletion (removing both `ledger_entries` and `session_state`) or full-DB rollback |
+| SQLite `segment_chain_verified: true` | Deleted, reordered, or tampered `gen-*.db` segments and missing `gen-000001.db` prefix (unless `--allow-archived-prefix`) | Total PVC loss or full-volume rollback |
+| Bidirectional `--witness-*` | Silent tail truncation on a cooperating peer service after `HandoffIn` | Sessions that never crossed a peer boundary |
+| External immutable SIEM / WORM / Lakebase Synced Tables | Privileged whole-session deletion and full-DB rollback | Must be reconciled against out-of-band retention policies |
 
 ### 2. Payload-Free Causal Timeline (`kest explain`)
 
@@ -168,6 +185,8 @@ kest explain \
 - **Treating `kest audit static` as a replacement for `kest audit runtime`:** Static scanning catches direct imports and swallowed exceptions; `kest audit runtime` catches transitive libraries invoking `socket`/`subprocess` at runtime. Run both in CI.
 - **Passing signed `.jws` files without `--trust-bundle`:** `kest audit static` requires `--trust-bundle` whenever `--manifest` or `--policy` is a signed `.jws` file (unsigned `manifest.json` + `policy.cedar` pairs compile with ephemeral keys).
 - **Disabling the tripwire plugin in `pytest`:** `kest audit runtime` enforces exit `2` if `--noconftest` or `-p no:kest_devtools.audit.runtime_tripwire` is passed.
+- **Enabling PostgreSQL RLS without `kest_verifier_select_<table>` policies:** Managed PostgreSQL non-superusers cannot hold `BYPASSRLS`; without permissive `FOR SELECT TO kest_verifier_role USING (true)` policies on all 8 `agent_id`-keyed tables, `kest verify` and `kest explain` vacuously read `0` rows.
+- **Exporting JSONL files outside one `REPEATABLE READ READ ONLY` snapshot:** Running separate `psql` queries without a shared snapshot lets concurrent writes skew `session_state` vs. `ledger_entries` and trigger false active-head failures.
 
 ## Runnable Examples & Next Steps
 

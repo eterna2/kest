@@ -22,7 +22,7 @@ Kest keeps core policy evaluation in a pure-Rust kernel (`kest-kernel`) and ship
 - **Kest adapters** handle session propagation (`ContextVar`, `Kest-Lineage`, `Kest-PoP`, `Mcp-*`), pinned-IP SSRF checks, parallel branch state reduction, and opaque HTTP `403` / MCP `is_error=True` translation.
 - **`kest-kernel` (pure Rust)** makes every allow/deny decision deterministically before any tool runs.
 
-> **Import convention:** Top-level runtime classes (`KestRuntime`, `DenialCode`, `KestDeniedError`, `SqliteCoalescedStore`, etc.) import from `kest` (or `kest_runtime`). Framework adapters always import from `kest_runtime.adapters.*`.
+> **Import convention:** Top-level runtime classes (`KestRuntime`, `DenialCode`, `KestDeniedError`, `SqliteCoalescedStore`, `PostgresCoalescedStore`, etc.) import from `kest` (or `kest_runtime`). Framework adapters always import from `kest_runtime.adapters.*`.
 
 ## Common Pitfalls
 
@@ -33,4 +33,5 @@ Kest keeps core policy evaluation in a pure-Rust kernel (`kest-kernel`) and ship
 ## Next Steps
 
 - Pick your stack guide above, or inspect exact constructor signatures in the [Adapters API Reference](/reference/adapters/).
+- Choose your production state store: [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) (multi-replica) or [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) (single-host).
 - End-to-end multi-adapter blueprints: [Enterprise Research Agent (E2E)](/examples/research-agent/) and [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/).

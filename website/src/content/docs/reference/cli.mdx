@@ -50,7 +50,7 @@ kest db schema \
 | `--schema <STR>` | `kest` | Lowercase PostgreSQL schema identifier (`^[a-z_][a-z0-9_]{0,62}$`). |
 | `--partitioned` | `false` | Emit declarative `PARTITION BY RANGE (created_at_utc)` DDL for `ledger_entries` with a `DEFAULT` partition. |
 
-Emits commented 3-role least-privilege grant and `ENABLE ROW LEVEL SECURITY` (`agent_id = current_user`) templates so piping directly into `psql` succeeds without unbound role placeholders.
+Emits commented 3-role least-privilege grants, `ENABLE ROW LEVEL SECURITY` (`agent_id = current_user`) policies across all 8 `agent_id`-keyed tables, and 8 companion `kest_verifier_select_<table>` policies (`FOR SELECT TO kest_verifier_role USING (true)`) for managed PostgreSQL non-superusers without `BYPASSRLS`, so piping directly into `psql` succeeds without unbound role placeholders.
 
 ---
 
@@ -91,7 +91,7 @@ kest verify \
 | `--allow-archived-prefix` | `false` | Permit rotated streams or partitioned/pruned PG/JSONL histories whose earliest surviving generation is `> 1` or whose prefix was archived. |
 | `--json` | `false` | Emit machine-readable JSON on stdout. |
 
-**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `segments_verified` (`int`), `segment_chain_verified` (`bool | null` — `false` on any primary or witness segment-chain failure; otherwise `true` if the primary stream contains `segment_meta` rows, or `null` if unrotated/PG/JSONL), `archived_prefix_sessions` (`int`), `completeness_scope` (`"active_heads_checked"` or `"intra_session_only"`), `witness_checks` (`list`), `failures` (`list`).
+**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `segments_verified` (`int`), `segment_chain_verified` (`bool | null` — on `--ledger` primary runs, `false` on any primary or witness segment-chain failure, `true` if the primary stream contains `segment_meta` rows, or `null` if unrotated; on `--pg-dsn-env` / `--jsonl` primary runs, always `null`, with SQLite witness segment failures still recorded in `failures` and setting `merkle_verified: false`), `archived_prefix_sessions` (`int`), `completeness_scope` (`"active_heads_checked"` or `"intra_session_only"`), `witness_checks` (`list`), `failures` (`list`).
 
 **Exit codes (`1` vs `2`):**
 - **`0`:** `merkle_verified == true` (all entries, `segment_meta` chains, and peer witness checks verified).

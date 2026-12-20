@@ -95,6 +95,10 @@ pop_jws = await triage_rt.identity_verifier.sign_pop(
 # Send with headers={"Kest-Lineage": lineage_jws, "Kest-PoP": pop_jws}
 ```
 
+## Production Multi-Replica Deployment
+
+For horizontally scaled FastAPI services (`Deployment`, Cloud Run, ECS), back `KestRuntime` with `PostgresCoalescedStore` instead of local SQLite so every replica shares `consumed_jtis` (preventing cross-pod `Kest-PoP` replay), taints, Chinese Wall locks, and `epoch_watermarks`. Keep `/livez` DB-free and wire `/readyz` to `await store.check_readiness()`. See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
+
 ## Common Pitfalls
 
 - **Proxy rewriting `Host` or path:** `KestMiddleware` builds `origin` from `scope["scheme"]` + `Host` header and `path_query` from `scope["path"]` + `scope["query_string"]`. If a reverse proxy alters scheme/host/path without matching the caller's digest, `handoff_in` fails with `MANIFEST_POP_FAILED`.
