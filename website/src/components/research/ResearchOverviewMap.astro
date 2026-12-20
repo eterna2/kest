@@ -143,7 +143,7 @@
 
   @media (max-width: 920px) {
     .res-map-flow {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .res-bridge-arrow {
       justify-self: center;
@@ -151,6 +151,12 @@
     }
     .res-bridge-pill {
       display: none;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .res-map-flow {
+      padding: 0.8rem;
     }
   }
 

@@ -143,11 +143,17 @@
 
   @media (max-width: 980px) {
     .dso-map-flow {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
     .dso-bridge-arrow {
       justify-self: center;
       transform: rotate(90deg);
+    }
+  }
+
+  @media (max-width: 560px) {
+    .dso-map-flow {
+      padding: 0.8rem;
     }
   }
 
@@ -156,6 +162,7 @@
     display: flex;
     flex-direction: column;
     gap: 0.65rem;
+    min-width: 0;
   }
 
   .dso-card {
@@ -163,6 +170,8 @@
     border: 1px solid var(--border-strong);
     border-radius: var(--radius);
     padding: 0.85rem 0.95rem;
+    min-width: 0;
+    overflow-wrap: anywhere;
   }
 
   .dso-card h4 {
@@ -212,6 +221,7 @@
     border: 1px dashed var(--border-strong);
     border-radius: 6px;
     padding: 0.32rem 0.55rem;
+    overflow-wrap: anywhere;
   }
 
   .dso-bridge-arrow {
@@ -314,6 +324,7 @@
     border: 1px solid var(--border);
     border-radius: 6px;
     padding: 0.35rem 0.55rem;
+    overflow-wrap: anywhere;
   }
 
   .dso-audit {

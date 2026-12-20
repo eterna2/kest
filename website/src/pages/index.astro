@@ -3,6 +3,7 @@ import { getCollection } from 'astro:content';
 import EditorialLayout from '../layouts/EditorialLayout.astro';
 import KestCliDemo from '../components/KestCliDemo.astro';
 import KestHowItWorks from '../components/KestHowItWorks.astro';
+import WhatsNewSection from '../components/WhatsNewSection.astro';
 
 const posts = (await getCollection('blog'))
   .sort((a, b) => b.data.pubDate.valueOf() - a.data.pubDate.valueOf())
@@ -97,7 +98,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
             <a href="https://pypi.org/project/kest-devtools/"><code>kest-devtools</code></a> &middot;
             Built with <a href="https://antigravity.google/">Google Antigravity</a>
           </p>
-          <div style="display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.25rem;">
+          <div class="badge-row" style="margin-bottom: 0.25rem;">
             <a href="https://kest.sh"><img src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
             <a href="https://pypi.org/project/kest/"><img src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
             <a href="https://pypi.org/project/kest-kernel/"><img src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>
@@ -134,6 +135,9 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
       </div>
     </div>
   </section>
+
+  <!-- What's New: Release Highlights -->
+  <WhatsNewSection />
 
   <!-- Band 2: Threat Model -->
   <section class="band band-subtle">
@@ -186,9 +190,9 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
 
       <KestHowItWorks />
 
-      <div style="margin-top: 1.5rem;">
+      <div class="btn-row" style="margin-top: 1.5rem; margin-bottom: 0;">
         <a class="btn btn-secondary" href="/architecture/overview/">Explore Architecture Deep Dive</a>
-        <a class="btn btn-secondary" href="/reference/rust-kernel-ffi/" style="margin-left: 0.5rem;">Rust Kernel FFI Spec</a>
+        <a class="btn btn-secondary" href="/reference/rust-kernel-ffi/">Rust Kernel FFI Spec</a>
       </div>
     </div>
   </section>
@@ -304,7 +308,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
         </div>
       </div>
 
-      <div class="card" style="margin-bottom: 2rem; padding: 1.5rem;">
+      <div class="card" style="margin-bottom: 2rem;">
         <p class="eyebrow" style="margin-bottom: 0.35rem;">Verification, Supply-Chain Security &amp; Provenance</p>
         <h2 class="section-title" style="font-size: 1.35rem; margin-bottom: 0.65rem;">Audited CI/CD, Coverage Gates, Packages &amp; Agent Provenance</h2>
         <p style="margin-top: 0; margin-bottom: 0.9rem; color: var(--ink-muted);">
@@ -318,7 +322,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <strong>zizmor</strong>, and <strong>SLSA Build Provenance + PyPI OIDC Trusted Publishing</strong>.
           Engineered and verified with <strong><a href="https://antigravity.google/">Google Antigravity</a></strong>.
         </p>
-        <div style="display: flex; flex-wrap: wrap; gap: 0.45rem; margin-bottom: 1rem;">
+        <div class="badge-row" style="margin-bottom: 1rem;">
           <a href="https://kest.sh"><img loading="lazy" src="https://img.shields.io/badge/Website-kest.sh-0F766E?logo=astro&logoColor=white" alt="Website - kest.sh" /></a>
           <a href="https://pypi.org/project/kest/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest?label=kest" alt="PyPI - kest" /></a>
           <a href="https://pypi.org/project/kest-kernel/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel" alt="PyPI - kest-kernel" /></a>

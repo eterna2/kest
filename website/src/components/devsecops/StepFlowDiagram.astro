@@ -312,8 +312,11 @@ const { label, badge, badgeTone = 'neutral', nodes, outcomes = [] } = Astro.prop
   }
 
   @media (max-width: 640px) {
+    .sfd-card {
+      padding: 0.85rem;
+    }
     .sfd-outcomes {
-      grid-template-columns: 1fr;
+      grid-template-columns: minmax(0, 1fr);
     }
   }
 </style>

@@ -23,6 +23,8 @@ const { defaultMode = 'overview' } = Astro.props;
     </div>
   </div>
 
+  <div class="khw-scroll-hint" aria-hidden="true">Swipe diagram horizontally →</div>
+
   <div class="khw-canvas">
     <svg viewBox="0 0 890 330" role="img" aria-label="Architecture diagram showing Kest embedded inside your Python agent process between your LLM/framework adapters and external tools or data, running identity, safety invariants, Cedar policy, SQLite WAL audit logging, and response scanning">
       <defs>
@@ -169,6 +171,8 @@ const { defaultMode = 'overview' } = Astro.props;
     overflow: hidden;
     box-shadow: 0 1px 3px rgba(20, 20, 19, 0.06);
     margin-block: 1.5rem;
+    max-width: 100%;
+    min-width: 0;
   }
 
   .khw-bar {
@@ -216,8 +220,19 @@ const { defaultMode = 'overview' } = Astro.props;
 
   .khw-meta {
     display: inline-flex;
+    flex-wrap: wrap;
     align-items: center;
     gap: 0.5rem;
+  }
+
+  .khw-scroll-hint {
+    display: none;
+    padding: 0.35rem 1rem;
+    background: var(--khw-subtle);
+    border-bottom: 1px solid var(--khw-border);
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.68rem;
+    color: var(--khw-muted);
   }
 
   .khw-pill {
@@ -236,12 +251,39 @@ const { defaultMode = 'overview' } = Astro.props;
     background-color: var(--khw-surface);
     background-image: radial-gradient(var(--khw-border) 0.85px, transparent 0.85px);
     background-size: 18px 18px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
   }
 
   .khw-canvas svg {
     display: block;
     width: 100%;
     height: auto;
+  }
+
+  @media (max-width: 680px) {
+    .khw-scroll-hint {
+      display: block;
+    }
+    .khw-canvas svg {
+      min-width: 680px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .khw-mode-btn,
+    .khw-play-btn {
+      min-block-size: 34px;
+      padding: 0.35rem 0.65rem;
+    }
+  }
+
+  @media (max-width: 560px) {
+    .khw-caption {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.35rem;
+    }
   }
 
   .khw-caption {

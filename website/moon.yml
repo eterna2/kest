@@ -19,6 +19,8 @@ tasks:
       - "install"
     inputs:
       - "scripts/sync-docs.mjs"
+      - "package.json"
+      - "/pyproject.toml"
       - "/CHANGELOG.md"
       - "/docs/designs/kest-v2-architecture.md"
       - "/docs/designs/kest-v2-user-journeys.md"
@@ -29,6 +31,7 @@ tasks:
       - "src/content/docs/architecture/user-journeys.md"
       - "src/content/docs/architecture/changelog.md"
       - "src/content/docs/examples"
+      - "src/data/releases.json"
       - "public/schemas"
     description: "Sync architecture docs, changelog, schemas, and runnable examples into Starlight content"
 
@@ -44,6 +47,7 @@ tasks:
       - "astro.config.mjs"
       - "tsconfig.json"
       - "package.json"
+      - "/pyproject.toml"
       - "scripts/sync-docs.mjs"
       - "/CHANGELOG.md"
       - "/docs/designs/kest-v2-architecture.md"
@@ -63,6 +67,7 @@ tasks:
       - "public/**/*"
       - "astro.config.mjs"
       - "package.json"
+      - "/pyproject.toml"
       - "scripts/sync-docs.mjs"
       - "/CHANGELOG.md"
       - "/docs/designs/kest-v2-architecture.md"
