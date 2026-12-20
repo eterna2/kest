@@ -46,7 +46,7 @@ from kest_runtime import (
 if TYPE_CHECKING:
     from kest_runtime.stores.postgres_store import PostgresCoalescedStore
 
-__version__ = "2.1.1"
+__version__ = "2.2.0"
 
 
 def __getattr__(name: str) -> Any:

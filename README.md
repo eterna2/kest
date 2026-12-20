@@ -2,7 +2,7 @@
 
 **Give Python AI agents autonomy without unbounded blast radius.**
 
-Kest (`v2.1.1`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
+Kest (`v2.2.0`) is an in-process, fail-closed security kernel and tamper-evident audit SDK for Python AI agents. Wrap your tools, HTTP clients, FastAPI routes, LangGraph/DeepAgents nodes, and FastMCP servers to stop prompt-injection data leaks, block unauthorized privileged actions, and prove every decision in an offline-verifiable audit log — enforced in sub-millisecond pure Rust with zero external proxies and zero LLM-judge calls.
 
 [Website & Docs (`kest.sh`)](https://kest.sh) · [Quickstart](https://kest.sh/guides/getting-started/) · [9 Runnable Examples](https://kest.sh/examples/overview/) · [Engineering Blog](https://kest.sh/blog/) · [API Reference](https://kest.sh/reference/python-sdk/)
 
@@ -32,7 +32,7 @@ Once an AI agent can read untrusted external content, query internal systems, de
 - **Security, Platform & DevSecOps Teams** — Signed `AgentManifest` charters, non-bypassable Stage 1B invariants, Cedar 4.15 policies, CI policy checks, and static/runtime bypass audits.
 - **Compliance, Risk & Incident Response** — Tamper-evident SQLite WAL and PostgreSQL Merkle DAG ledgers with offline/read-only signature verification (`kest verify`) and causal explanations (`kest explain`).
 
-| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.1.1`)** |
+| Dimension | Prompt Guardrails / LLM Judges | Static IAM / API Gateways | **Kest (`v2.2.0`)** |
 | :--- | :--- | :--- | :--- |
 | **Determinism** | Probabilistic; vulnerable to jailbreaks & formatting tricks | Deterministic on per-request identity only | **Deterministic fail-closed Rust kernel** with closed `DenialCode` taxonomy |
 | **Session-Aware Taint & Lineage** | Blind to prior tool hops & subagent trees | Stateless across tool calls | **Tracks full session lineage, taints, COI zones & parent→child attenuation** |

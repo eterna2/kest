@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kest-devtools"
-version = "2.1.1"
+version = "2.2.0"
 description = "Kest v2 developer CLI, offline ledger verification/explanation, starter templates, and shippable skills"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -23,14 +23,14 @@ classifiers = [
   "Topic :: Security",
 ]
 dependencies = [
-  "kest-runtime>=2.1.0,<3.0.0",
+  "kest-runtime>=2.2.0,<3.0.0",
   "typer>=0.16",
   "ruff>=0.15",
   "pytest>=8.4",
 ]
 
 [project.optional-dependencies]
-postgres = ["kest-runtime[postgres]>=2.1.0,<3.0.0"]
+postgres = ["kest-runtime[postgres]>=2.2.0,<3.0.0"]
 
 [project.scripts]
 kest = "kest_devtools.cli:main"

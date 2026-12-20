@@ -182,7 +182,7 @@ Inline `lazy_prune()` is excluded from hot PostgreSQL commit transactions, and t
 
 ### 6. Driver, Pool Injection, Managed-PostgreSQL Matrix & Runtime Hygiene
 
-* **Optional extra & exports:** Declare `postgres = ["psycopg[binary,pool]>=3.2"]` in `packages/kest-runtime/pyproject.toml` (and add `"psycopg[binary,pool]>=3.2"` to `kest-runtime[all]`) so self-contained wheels supply `libpq` across Ubuntu CI, macOS, Windows, and slim containers; delegate `postgres = ["kest-runtime[postgres]>=2.1.0,<3.0.0"]` in `packages/kest/pyproject.toml` and `packages/kest-devtools/pyproject.toml`. Export `PruneResult` eagerly (no `psycopg` dependency) and export `PostgresCoalescedStore` lazily via `__getattr__` so base installs stay free of `psycopg`.
+* **Optional extra & exports:** Declare `postgres = ["psycopg[binary,pool]>=3.2"]` in `packages/kest-runtime/pyproject.toml` (and add `"psycopg[binary,pool]>=3.2"` to `kest-runtime[all]`) so self-contained wheels supply `libpq` across Ubuntu CI, macOS, Windows, and slim containers; delegate `postgres = ["kest-runtime[postgres]>=2.2.0,<3.0.0"]` in `packages/kest/pyproject.toml` and `packages/kest-devtools/pyproject.toml`. Export `PruneResult` eagerly (no `psycopg` dependency) and export `PostgresCoalescedStore` lazily via `__getattr__` so base installs stay free of `psycopg`.
 * **Construction modes:**
   * **Primary IAM/OAuth seam (caller-injected pool):** `PostgresCoalescedStore(pool=my_async_pool, ...)` sets `owns_pool=False`. `await store.close()` leaves the caller's pool open. Applications running AWS RDS IAM SigV4 or Databricks Lakebase OAuth configure token refresh via `psycopg`'s native async `conninfo`/`configure` hooks.
   * **Convenience DSN constructor:** `PostgresCoalescedStore.from_conninfo(conninfo, *, schema="kest", min_size=0, max_size=10, max_lifetime=600.0, pool_timeout=5.0, pool_kwargs: dict[str, Any] | None = None, ...)` builds a lazy-opened `AsyncConnectionPool` with `kwargs={"prepare_threshold": None}`, `open=False`, `timeout=pool_timeout`, and `owns_pool=True` (`close()` closes it).
@@ -361,12 +361,12 @@ Each phase leaves the workspace buildable and passing checks before the next beg
 #### 2. `packages/kest/pyproject.toml` (Modify)
 
 * **Type / Scope:** Meta-package configuration.
-* **Proposed Changes:** Add `postgres = ["kest-runtime[postgres]>=2.1.0,<3.0.0"]`. `kest[all]` already delegates to `kest-runtime[all]` and therefore includes the extra.
+* **Proposed Changes:** Add `postgres = ["kest-runtime[postgres]>=2.2.0,<3.0.0"]`. `kest[all]` already delegates to `kest-runtime[all]` and therefore includes the extra.
 
 #### 3. `packages/kest-devtools/pyproject.toml` (Modify)
 
 * **Type / Scope:** Package configuration.
-* **Proposed Changes:** Add `postgres = ["kest-runtime[postgres]>=2.1.0,<3.0.0"]` for live `--pg-dsn-env` verification; JSONL verification uses stdlib only.
+* **Proposed Changes:** Add `postgres = ["kest-runtime[postgres]>=2.2.0,<3.0.0"]` for live `--pg-dsn-env` verification; JSONL verification uses stdlib only.
 
 #### 4. `uv.lock` (Modify)
 

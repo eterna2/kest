@@ -1108,7 +1108,7 @@ wheels = [
 
 [[package]]
 name = "kest"
-version = "2.1.1"
+version = "2.2.0"
 source = { editable = "packages/kest" }
 dependencies = [
     { name = "kest-runtime" },
@@ -1154,7 +1154,7 @@ provides-extras = ["fastapi", "mcp", "langgraph", "postgres", "cli", "devtools",
 
 [[package]]
 name = "kest-devtools"
-version = "2.1.1"
+version = "2.2.0"
 source = { editable = "packages/kest-devtools" }
 dependencies = [
     { name = "kest-runtime" },
@@ -1212,12 +1212,12 @@ requires-dist = [
 
 [[package]]
 name = "kest-kernel"
-version = "2.1.1"
+version = "2.2.0"
 source = { editable = "crates/kest-py" }
 
 [[package]]
 name = "kest-monorepo"
-version = "2.1.1"
+version = "2.2.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -1250,7 +1250,7 @@ dev = [
 
 [[package]]
 name = "kest-runtime"
-version = "2.1.1"
+version = "2.2.0"
 source = { editable = "packages/kest-runtime" }
 dependencies = [
     { name = "httpx" },

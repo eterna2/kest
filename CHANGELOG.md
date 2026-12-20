@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-20
+
+### Added
+
+- **Stateless Multi-Replica PostgreSQL Store (`PostgresCoalescedStore`)**: Added optional `kest[postgres]`, `kest-runtime[postgres]`, and `kest-devtools[postgres]` extras (`psycopg[binary,pool]>=3.2`, lazily exported with `PruneResult` eagerly exported) for horizontally scaled `Deployment`s, Cloud Run, ECS, and shared MCP servers behind transaction-mode poolers (`prepare_threshold=None`, `min_size=0`, caller-injected `AsyncConnectionPool` with `owns_pool=False`, and `PostgresCoalescedStore.from_conninfo(...)`). Supports AWS RDS/Aurora, Databricks Lakebase, Supabase (Supavisor), Neon, and OSS PostgreSQL `14+` with zero cloud SDK dependencies.
+- **Zero-DDL Provisioning & Least-Privilege PostgreSQL Schema (`kest db schema`)**: Added `kest db schema --backend postgres [--schema kest] [--partitioned]` generating 9 schema-qualified tables (`kest_schema_version`, 7 `agent_id`-keyed mutable hot tables, and partition-compatible append-only `ledger_entries` with composite `PRIMARY KEY (created_at_utc, entry_id)` and no `tx_id xid8`), commented 3-role least-privilege grants (`REVOKE UPDATE, DELETE, TRUNCATE` on `ledger_entries`), commented `agent_id = current_user` RLS policies, and 8 companion `kest_verifier_select_<table>` policies for managed PostgreSQL non-superusers without `BYPASSRLS`.
+- **Read-Only PostgreSQL & Snapshot JSONL Forensics (`kest verify` / `kest explain`)**: Extended `kest verify` and `kest explain` with `--pg-dsn-env` (single `REPEATABLE READ READ ONLY` transaction), seekable stdlib `--jsonl` (with optional `--session-state-jsonl` and `--unpersisted-heads-jsonl`), cross-mode witnesses (`--witness-pg-dsn-env`, `--witness-jsonl`, `--witness-schema`, `--witness-agent-id`), `--agent-id` / `--session-id` / `--since` / `--until` scoping, `--allow-archived-prefix`, `archived_prefix_sessions`, and `completeness_scope` (`"active_heads_checked"` | `"intra_session_only"`). Enforces `_check_issuer_kid_partition` strictly after Rust signature verification, fail-closed active-head checks on `next_seq <= 0` / empty `root_hash`, `(source_id, display_label, agent_id)` witness partitioning, and multi-hop co-resident witness resolution.
+- **Shared Pure State-Machine Engine, Lease Fencing & Production Guides**: Extracted pure transition/validation helpers in `stores/_engine.py` shared by sync SQLite and async PostgreSQL without `asyncio.to_thread` wrapping; added `TxBackend.delete_inflight(...) -> int` reclaimed-lease fencing (`DenialCode.EXECUTION_PERMIT_MISSING`), post-lock `clock_timestamp()` authority, `FOR UPDATE SKIP LOCKED` hot-state pruning (`prune_expired()`), shared `stores/_scrub.py` (`postgres(ql)://` and libpq credential scrubbing), 4 new OTel metrics plus optional `kest.store_backend` span attribute, 6 live PostgreSQL Outside-In BDD CUJs (`UJ-PG-01`..`UJ-PG-06`), PG14/PG17 + PgBouncer CI matrix, and expanded production guides for PostgreSQL, SQLite, rollout, and forensics.
+
+### Changed
+
+- **`KestRuntime` Clock Forwarding**: `KestRuntime.__init__` / `from_bundle` now forwards raw `clock=clock` (`None` when omitted) to `store.configure_identity(...)` so `PostgresCoalescedStore` uses PostgreSQL server `clock_timestamp()` as clock authority while preserving explicit store clocks and `worker_instance_id`s.
+- **Coordinator Telemetry & Lease Fencing Hygiene**: Replaced hardcoded `store_name="sqlite"` with `getattr(self.store, "backend_name", "unknown")`, scrubbed store error details via `scrub_store_error`, skipped redundant `get_epoch_watermarks()` calls when `existing` is already loaded, mapped missing post-response snapshot rows to `DenialCode.EXECUTION_PERMIT_MISSING` (`kest_lease_reclaimed_late_arrivals_total`, not `kest_store_errors_total`), and included all unresolved peer `inflight_intents` rows in post-response Chinese Wall conflict checks.
+- **Internal Package Version Floors**: Raised workspace inter-package dependency floors (`kest` → `kest-runtime` / `kest-devtools`, `kest-devtools` → `kest-runtime`, `kest-runtime` → `kest-kernel`) to `>=2.2.0,<3.0.0` so `kest[postgres]==2.2.0` always resolves matching `kest-runtime` and `kest-kernel` releases.
+
 ## [2.1.1] - 2026-12-20
 
 ### Fixed
