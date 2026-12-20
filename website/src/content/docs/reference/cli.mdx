@@ -33,28 +33,65 @@ kest dev-keygen \
 
 ---
 
+## `kest db schema`
+
+Emit idempotent SQL DDL for external PostgreSQL provisioning (zero DDL runs inside agent/MCP pods).
+
+```bash
+kest db schema \
+  --backend postgres \
+  [--schema <NAME>] \
+  [--partitioned]
+```
+
+| Option | Default | Description |
+| :--- | :--- | :--- |
+| `--backend <STR>` | Required | Target backend (`postgres` only; `sqlite` initializes automatically and exits `2`). |
+| `--schema <STR>` | `kest` | Lowercase PostgreSQL schema identifier (`^[a-z_][a-z0-9_]{0,62}$`). |
+| `--partitioned` | `false` | Emit declarative `PARTITION BY RANGE (created_at_utc)` DDL for `ledger_entries` with a `DEFAULT` partition. |
+
+Emits commented 3-role least-privilege grants, `ENABLE ROW LEVEL SECURITY` (`agent_id = current_user`) policies across all 8 `agent_id`-keyed tables, and 8 companion `kest_verifier_select_<table>` policies (`FOR SELECT TO kest_verifier_role USING (true)`) for managed PostgreSQL non-superusers without `BYPASSRLS`, so piping directly into `psql` succeeds without unbound role placeholders.
+
+---
+
 ## `kest verify`
 
-Verify SQLite ledger JWS signatures, signed `segment_meta` generation chains, per-session Merkle DAG hash chains, and optional peer witness ledgers offline.
+Verify SQLite, PostgreSQL, or JSONL ledger JWS signatures, signed `segment_meta` generation chains, per-session Merkle DAG hash chains, and optional cross-mode peer witness ledgers.
 
 ```bash
 kest verify \
-  --ledger <DB_OR_DIR_PATH> [--ledger <DB_OR_DIR_PATH> ...] \
+  (--ledger <DB_OR_DIR_PATH> ... | --pg-dsn-env <ENV_VAR> | --jsonl <JSONL_PATH>) \
   --trust-bundle <JSON_PATH> \
+  [--schema <NAME>] [--witness-schema <NAME>] \
+  [--agent-id <ID>] [--session-id <ID>] [--since <EPOCH>] [--until <EPOCH>] \
+  [--session-state-jsonl <PATH>] [--unpersisted-heads-jsonl <PATH>] \
   [--witness-ledger <DB_OR_DIR_PATH> ...] \
+  [--witness-pg-dsn-env <ENV_VAR> ...] \
+  [--witness-jsonl <JSONL_PATH> ...] \
+  [--witness-agent-id <ID> ...] \
   [--allow-archived-prefix] \
   [--json]
 ```
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--ledger <PATH>` | Required (repeatable) | Single `.db` file, multiple explicit `.db` files, flat `<db_path>.segments/` directory, or nested archive directory (`<agent>/<store>/`). Temporary files matching `*.tmp`, `*.db.tmp`, or `*.db.tmp.*` are excluded during directory discovery (and refused directly with exit `2`). |
+| `--ledger <PATH>` | Mutually exclusive (repeatable) | Single `.db` file, multiple explicit `.db` files, flat `<db_path>.segments/` directory, or nested archive directory (`<agent>/<store>/`). Temporary files matching `*.tmp`, `*.db.tmp`, or `*.db.tmp.*` are excluded during directory discovery (and refused directly with exit `2`). |
+| `--pg-dsn-env <ENV>` | Mutually exclusive | Environment variable name holding a read-only PostgreSQL DSN (`REPEATABLE READ READ ONLY`, `prepare_threshold=None`; no raw passwords on argv). |
+| `--jsonl <PATH>` | Mutually exclusive | Seekable regular JSONL export file produced from `ledger_entries` (`row_to_json`). |
+| `--schema <STR>` | `kest` (when PG used) | PostgreSQL schema name (requires `--pg-dsn-env` or `--witness-pg-dsn-env`). |
+| `--witness-schema <STR>` | Effective `--schema` | Override schema name for `--witness-pg-dsn-env`. |
+| `--agent-id <STR>` / `--session-id <STR>` | `None` | Scope PostgreSQL or JSONL verification to one `agent_id` partition or `session_id`. |
+| `--since <INT>` / `--until <INT>` | `None` | Inclusive `created_at_utc` Unix-seconds bounds for PG/JSONL (sets `completeness_scope` to `"intra_session_only"`). |
+| `--session-state-jsonl <PATH>` | `None` | Optional `session_state` JSONL export for active-head verification with `--jsonl`. |
+| `--unpersisted-heads-jsonl <PATH>` | `None` | Optional `unpersisted_handoff_heads` JSONL export (requires `--session-state-jsonl`). |
 | `--trust-bundle <PATH>` | Required | Path to `trust_bundle.json`. |
 | `--witness-ledger <PATH>` | Optional (repeatable) | Peer `.db` files or rotated directories for cross-service tail-truncation verification. Files containing `segment_meta` rows are grouped **globally by `store_id`** across all `--witness-ledger` arguments (`peer_ledger` labeled `<first_matching_witness_arg> (store_id=<store_id>)`), while unrotated files stay standalone. |
-| `--allow-archived-prefix` | `false` | Permit rotated streams whose earliest surviving generation is `> 1` (e.g., a live `.segments/` directory after older generations were archived and unlinked). Applied per stream only when `first_generation > 1` so unrotated or generation-1 ledgers still require `seq == 0`. |
+| `--witness-pg-dsn-env <ENV>` / `--witness-jsonl <PATH>` | Optional (repeatable) | Cross-mode PostgreSQL or JSONL witness sources (works with any primary mode). |
+| `--witness-agent-id <STR>` | Optional (repeatable) | Filter candidate witness partitions on PostgreSQL/JSONL witnesses (disambiguates co-resident agents). |
+| `--allow-archived-prefix` | `false` | Permit rotated streams or partitioned/pruned PG/JSONL histories whose earliest surviving generation is `> 1` or whose prefix was archived. |
 | `--json` | `false` | Emit machine-readable JSON on stdout. |
 
-**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `segments_verified` (`int`), `segment_chain_verified` (`bool | null` — `false` on any primary or witness segment-chain failure; otherwise `true` if the primary stream contains `segment_meta` rows, or `null` if the primary ledger is unrotated), `witness_checks` (`list`), `failures` (`list`).
+**JSON output fields:** `merkle_verified` (`bool`), `verified_entries` (`int`), `indeterminate_entries` (`int`), `sessions_verified` (`int`), `segments_verified` (`int`), `segment_chain_verified` (`bool | null` — on `--ledger` primary runs, `false` on any primary or witness segment-chain failure, `true` if the primary stream contains `segment_meta` rows, or `null` if unrotated; on `--pg-dsn-env` / `--jsonl` primary runs, always `null`, with SQLite witness segment failures still recorded in `failures` and setting `merkle_verified: false`), `archived_prefix_sessions` (`int`), `completeness_scope` (`"active_heads_checked"` or `"intra_session_only"`), `witness_checks` (`list`), `failures` (`list`).
 
 **Exit codes (`1` vs `2`):**
 - **`0`:** `merkle_verified == true` (all entries, `segment_meta` chains, and peer witness checks verified).
@@ -65,13 +102,14 @@ kest verify \
 
 ## `kest explain`
 
-Reconstruct an offline, payload-free causal timeline for a Kest session from a single SQLite ledger or a multi-segment rotated stream.
+Reconstruct a payload-free causal timeline for a Kest session from SQLite, read-only PostgreSQL, or JSONL snapshot exports.
 
 ```bash
 kest explain \
-  --ledger <DB_OR_DIR_PATH> [--ledger <DB_OR_DIR_PATH> ...] \
+  (--ledger <DB_OR_DIR_PATH> ... | --pg-dsn-env <ENV_VAR> | --jsonl <JSONL_PATH>) \
   --session-id <SESSION_ID> \
   --trust-bundle <JSON_PATH> \
+  [--schema <NAME>] [--agent-id <ID>] [--session-state-jsonl <PATH>] \
   [--limit <N>] \
   [--allow-archived-prefix] \
   [--json]
@@ -79,14 +117,19 @@ kest explain \
 
 | Option | Default | Description |
 | :--- | :--- | :--- |
-| `--ledger <PATH>` | Required (repeatable) | Single `.db` file, repeatable `.db` files, flat `.segments/` directory, or nested archive directory. |
+| `--ledger <PATH>` | Mutually exclusive (repeatable) | Single `.db` file, repeatable `.db` files, flat `.segments/` directory, or nested archive directory. |
+| `--pg-dsn-env <ENV>` | Mutually exclusive | Environment variable name holding a read-only PostgreSQL DSN. |
+| `--jsonl <PATH>` | Mutually exclusive | Seekable regular JSONL export file produced from `ledger_entries`. |
+| `--schema <STR>` | `kest` | PostgreSQL schema name (requires `--pg-dsn-env`). |
+| `--agent-id <STR>` | `None` | Disambiguate when multiple `agent_id` partitions share `--session-id` (requires `--pg-dsn-env` or `--jsonl`). |
+| `--session-state-jsonl <PATH>` | `None` | Optional `session_state` JSONL export for taint/COI attribution with `--jsonl` (requires `scope_taints_json`, `coi_locks_json`, and `state_version` in addition to the 6 `kest verify` keys). |
 | `--session-id <STR>` | Required | Non-empty session identifier to explain. |
 | `--trust-bundle <PATH>` | Required | Path to `trust_bundle.json`. |
 | `--limit <INT>` | `None` | Optional maximum number of events in `events` (must be `>= 1`). |
-| `--allow-archived-prefix` | `false` | Permit explaining a session in a rotated stream starting at `generation > 1` whose earliest entries were archived. |
+| `--allow-archived-prefix` | `false` | Permit explaining a session in a rotated stream or archived PG/JSONL history whose earliest entries were archived. |
 | `--json` | `false` | Emit bounded payload-free causal summary JSON on stdout. |
 
-**JSON output fields:** `session_id`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`, `session_state_complete`), and bounded `events` list (`--limit`). `session_state_complete` is `true` only when `session_state` from the highest generation containing the session has `next_seq >= max_seq + 1`.
+**JSON output fields:** `session_id`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`, `session_state_complete`), and bounded `events` list (`--limit`). `session_state_complete` is `true` only when the session's `session_state` row (from the highest generation on SQLite, or the matching `(agent_id, session_id)` row on PostgreSQL/JSONL) has `next_seq >= max_seq + 1`.
 
 **Exit codes (`1` vs `2`):** Exits **`0`** on verified reconstruction, **`1`** on missing session, `segment_meta` / signature verification failure, or single-directory `store_id`/`agent_id` mismatch (emitting empty payload JSON with `session_state_complete: false` when `--json` is passed), and **`2`** on usage errors (missing/empty paths, `--limit < 1`, direct `.tmp` file, or multi-subdirectory `--ledger <dir>` spanning multiple `store_id`s).
 

@@ -14,6 +14,7 @@ from kest_runtime.adapters.langgraph import KestToolNode, Lineage, LineageState
 from langgraph.graph import END, START, StateGraph
 from langgraph.types import Send
 
+
 class ResearchGraphState(TypedDict):
     session_id: str
     coi_zones: list[str]

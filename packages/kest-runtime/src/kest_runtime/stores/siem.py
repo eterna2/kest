@@ -20,6 +20,7 @@ import httpx
 from kest_runtime._internal_io import internal_io_scope
 from kest_runtime.errors import KestDeniedError
 from kest_runtime.otel import KestTelemetry
+from kest_runtime.stores._scrub import scrub_store_error
 
 logger = logging.getLogger(__name__)
 
@@ -31,38 +32,13 @@ _SANITIZE_STORE_ID_RE = re.compile(r"[^A-Za-z0-9._-]")
 _NONNEG_INT_STR_RE = re.compile(r"\A[0-9]+\Z")
 _TRACE_ID_HEX_RE = re.compile(r"\A[0-9a-fA-F]{32}\Z")
 
-_URL_USERINFO_RE = re.compile(r"(https?://)([^/\s@]+)@")
-_URL_QUERY_RE = re.compile(r"(https?://[^\s?#\"']+)\?[^\s\"']*")
-_URL_FRAGMENT_RE = re.compile(r"(https?://[^\s?#\"']+)#[^\s\"']*")
-_AUTH_HEADER_RE = re.compile(
-    r"""(?i)(?<![A-Za-z0-9_])(["']?authorization["']?\s*[:=]\s*)"""
-    r"""(?:"[^"]*"|'[^']*'|(?:(?:bearer|basic|token|apikey|api_key)\s+)?[^\s,;"'}\]]+)"""
-)
-_BEARER_RE = re.compile(r"""(?i)\b(bearer\s+|basic\s+)(?:"[^"]*"|'[^']*'|[^\s,;"'}\]]+)""")
-_SECRET_KV_RE = re.compile(
-    r"""(?i)(?<![A-Za-z0-9_])"""
-    r"""(["']?(?:x-)?(?:api[_-]?key|access[_-]?token|token|secret|password)["']?\s*[:=]\s*)"""
-    r"""(?:"[^"]*"|'[^']*'|[^\s,;"'&}\]]+)"""
-)
-
 
 def sanitize_store_id(val: str | None) -> str:
     """Sanitize a store identifier / db stem for SIEM resource attribution."""
     return _SANITIZE_STORE_ID_RE.sub("_", val or "unknown")
 
 
-def scrub_tailer_error(message: str) -> str:
-    """Scrub URL credentials, query/fragment strings, and auth headers/tokens from error messages."""
-    cleaned = message.replace("\r", " ").replace("\n", " ").strip()
-    cleaned = _URL_USERINFO_RE.sub(r"\1***@", cleaned)
-    cleaned = _URL_QUERY_RE.sub(r"\1?<redacted>", cleaned)
-    cleaned = _URL_FRAGMENT_RE.sub(r"\1#<redacted>", cleaned)
-    cleaned = _AUTH_HEADER_RE.sub(r"\1<redacted>", cleaned)
-    cleaned = _BEARER_RE.sub(r"\1<redacted>", cleaned)
-    cleaned = _SECRET_KV_RE.sub(r"\1<redacted>", cleaned)
-    if len(cleaned) > 512:
-        cleaned = cleaned[:509] + "..."
-    return cleaned
+scrub_tailer_error = scrub_store_error
 
 
 @dataclass(frozen=True)

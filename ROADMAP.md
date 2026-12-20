@@ -25,7 +25,7 @@ For completed releases, see [`CHANGELOG.md`](CHANGELOG.md).
   validation, and Merkle DAG verification.
 
 ### `v2.1` — Ledger Lifecycle, Policy Authoring Ergonomics & Adapter Coverage (2026 Q4 – 2027 Q2)
-- **Shipped in `v2.1.0`** — SQLite ledger lifecycle, durability & SIEM export:
+- **Shipped in `v2.1.0` / `v2.1.1`** — SQLite ledger lifecycle, durability & SIEM export:
   **Phase A** Whole-DB Generation Rotation (`gen-NNNNNN.db` + `CURRENT`), signed
   `segment_meta` continuity chains, O(1) expired-session sealing, two-stage disk
   caps with drain headroom, cloud-SDK-free `ArchiveSink` / `backup_live_state()`,
@@ -42,13 +42,10 @@ For completed releases, see [`CHANGELOG.md`](CHANGELOG.md).
 - Improved Shadow-to-Enforce analytics (aggregated denial-code histograms and
   readiness reports derived from SQLite WAL ledgers).
 
-### `v2.2` — Operational Scale & Multi-Process Ledger Backends (2027 Q2 – Q3)
-- Reference pluggable `SessionStateStore` / `LineageStore` backends beyond
-  SQLite WAL (e.g., PostgreSQL) for horizontally scaled multi-worker deployments
-  with strict atomic compare-and-swap lineage commits.
-- Enhanced OpenTelemetry dashboard/alerting templates (Grafana / OTLP recipes)
-  maintaining zero payload/secret leakage.
-- Cross-service MCP v2 delegation tracing and witness-ledger export tooling.
+### `v2.2` — Stateless Cloud-Native Deployments, PostgreSQL Store & Cross-Service MCP (2027 Q2 – Q3)
+See the umbrella HLD in [`docs/designs/v2.2-stateless-deployments-and-mcp-verifier.md`](docs/designs/v2.2-stateless-deployments-and-mcp-verifier.md), finalized Spec 1 brief in [`docs/designs/v2.2-postgres-store-concepts-brief.md`](docs/designs/v2.2-postgres-store-concepts-brief.md), and approved Spec 1 design in [`docs/designs/postgres-coalesced-store.md`](docs/designs/postgres-coalesced-store.md):
+- **Shipped in `v2.2.0` — Spec 1 (`PostgresCoalescedStore` & Postgres/JSONL Audit Verification)**: Reference `SessionStateStore` / `LineageStore` backend (`kest-runtime[postgres]`, `psycopg[binary,pool]>=3.2`) for stateless multi-replica agent and MCP `Deployment`s / Cloud Run / ECS across AWS RDS/Aurora, Databricks Lakebase, Supabase (Supavisor), Neon, and OSS PostgreSQL — zero runtime DDL (`kest db schema --backend postgres`), partition-ready append-only `ledger_entries` (backup/retention/SIEM delegated to the database/platform layer), out-of-band `SKIP LOCKED` hot-state pruning, and read-only Postgres + stdlib JSONL `kest verify`/`explain` with scoped completeness reporting (`completeness_scope`).
+- **Deferred to `v2.3` — Spec 2 (Cross-Service MCP Wire Protocol)**: End-to-end `Kest-Approval` forwarding (zero-trust `approval_jws` verification at the MCP boundary) and compact signed `Kest-Receipt` return metadata, plus enhanced OpenTelemetry dashboard/alerting templates (Grafana / OTLP recipes) maintaining zero payload/secret leakage.
 
 ### `v2.3` — Enterprise Federation & Signer Integrations (2027 Q3 – Q4)
 - Reference KMS / HSM signer integrations (AWS KMS, GCP Cloud KMS, Vault) for

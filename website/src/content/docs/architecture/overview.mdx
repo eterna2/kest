@@ -1,6 +1,6 @@
 ---
 title: Kernel Architecture Overview
-description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, and SQLite WAL Merkle DAGs.
+description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, SQLite WAL Merkle DAGs, and PostgreSQL 14+ stateless stores.
 ---
 import KestHowItWorks from '../../../components/KestHowItWorks.astro';
 
@@ -21,7 +21,7 @@ Compiles `kest-kernel` into a single `abi3` wheel compatible across CPython `3.1
 
 ## 3. Pure-Python Runtime SDK (`packages/kest-runtime`)
 
-- Owns `SqliteCoalescedStore` (`synchronous="NORMAL"` default or `"FULL"` for strict durability, WAL journal mode), local `LocalKeyPopVerifier`, clock injection for deterministic testing, and `CoalescedCommitCoordinator`.
+- Owns `SqliteCoalescedStore` (single-host SQLite WAL with optional generation rotation, archival, and async SIEM tailing), `PostgresCoalescedStore` (stateless multi-replica PostgreSQL `14+` store behind transaction-mode poolers, via `kest-runtime[postgres]`), local `LocalKeyPopVerifier`, clock injection for deterministic testing, and `CoalescedCommitCoordinator`.
 - Never includes CLI frameworks or developer dependencies, keeping production container images minimal.
 - Every tool execution occurs inside `async with runtime.guard(...) as permit:` with strict `ContextVar` scoping (`get_active_permit()`).
 

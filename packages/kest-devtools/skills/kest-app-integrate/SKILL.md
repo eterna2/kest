@@ -31,7 +31,7 @@ Use this skill to wrap existing Python agent dispatchers with `kest_runtime`, el
 
 ### Tier 1 — Wrap All Inbound, Tool, and Outbound Dispatchers
 
-1. Initialize `KestRuntime.from_bundle(...)` once at application startup (`from kest import ...`) with signed `trust_bundle.json`, `manifest.jws`, `policy.jws`, `SignerConfig` (`EdDSA`/`ES256`), and `CoalescedCommitCoordinator(SqliteCoalescedStore(...))`.
+1. Initialize `KestRuntime.from_bundle(...)` once at application startup (`from kest import ...`) with signed `trust_bundle.json`, `manifest.jws`, `policy.jws`, `SignerConfig` (`EdDSA`/`ES256`), and `CoalescedCommitCoordinator(store)`. Use `SqliteCoalescedStore(...)` for local dev or single-host services; for stateless multi-replica deployments, install `kest[postgres]`, provision schema out-of-band with `kest db schema --backend postgres` (zero runtime DDL), use `PostgresCoalescedStore` (or `from_conninfo(...)` with `prepare_threshold=None`), and run `prune_expired()` via opportunistic cooldown or a CronJob.
 2. Wrap every boundary cleanly:
    - **FastAPI / ASGI:** Attach `app.add_middleware(KestMiddleware, runtime=runtime)` and resolve sessions via `session_resolver` or `get_current_session()`.
    - **HTTPX Egress:** Replace all `httpx.AsyncClient(...)`, `urllib.request`, `requests`, `aiohttp`, `http.client`, `socket`, and `asyncio.open_connection` calls with `create_kest_async_client(runtime)` invoked inside `async with runtime.guard(session, tool_id, args, normalized_request_sha256=...)`.

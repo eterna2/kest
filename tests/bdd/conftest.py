@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import asyncio
 import base64
 import hashlib
 import json
 import sqlite3
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -17,6 +19,15 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+if sys.platform == "win32":
+
+    def pytest_asyncio_loop_factories(config: Any, item: Any) -> dict[str, Any]:
+        _ = config
+        if "test_uj_pg_v22" in item.nodeid:
+            return {"selector": asyncio.SelectorEventLoop}
+        return {"proactor": asyncio.ProactorEventLoop}
+
 
 CANONICAL_CEDAR_SCHEMA = """namespace Kest {
   type Session = {

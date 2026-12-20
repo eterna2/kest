@@ -15,9 +15,11 @@ from kest_runtime.adapters.mcp_v2 import wrap_fastmcp_server
 session_var: ContextVar[KestSession | None] = ContextVar("mcp_sess", default=None)
 srv = MCPServer("research-mcp")
 
+
 @srv.tool(name="read_email")
 async def read_email(msg_id: str) -> dict[str, str]:
     return {"id": msg_id}
+
 
 # Always wrap every server instance before serving or returning it:
 wrap_fastmcp_server(srv, runtime, session_getter=session_var.get)

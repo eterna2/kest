@@ -4,9 +4,10 @@ title = "Kest v2 Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Ignore lockfiles and synthetic CANARY_* test values"
+description = "Ignore lockfiles, synthetic CANARY_* test values, and psycopg prepare_threshold=None docs"
 regexes = [
   '''CANARY_[A-Z0-9_]+''',
+  '''prepare_threshold=None''',
 ]
 paths = [
   '''^uv\.lock$''',

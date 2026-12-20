@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kest-runtime"
-version = "2.1.1"
+version = "2.2.0"
 description = "Kest v2 Python backend SDK, SQLite WAL state/ledger store, and framework boundary adapters"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -23,7 +23,7 @@ classifiers = [
   "Topic :: Security",
 ]
 dependencies = [
-  "kest-kernel>=2.1.0,<3.0.0",
+  "kest-kernel>=2.2.0,<3.0.0",
   "httpx>=0.28",
   "pydantic>=2.14",
   "opentelemetry-api>=1.32",
@@ -33,10 +33,12 @@ dependencies = [
 fastapi = ["fastapi>=0.115"]
 mcp = ["mcp>=2.0"]
 langgraph = ["langgraph>=0.4"]
+postgres = ["psycopg[binary,pool]>=3.2"]
 all = [
   "fastapi>=0.115",
   "mcp>=2.0",
   "langgraph>=0.4",
+  "psycopg[binary,pool]>=3.2",
 ]
 
 [project.urls]

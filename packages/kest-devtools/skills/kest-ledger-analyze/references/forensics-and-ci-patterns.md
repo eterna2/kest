@@ -6,13 +6,13 @@ Exact CLI JSON contracts, Stage 1B precedence, and CI audit triage rules matchin
 
 | Command | Key JSON Fields | Exit `1` Meaning |
 | :--- | :--- | :--- |
-| `kest verify --json` | `merkle_verified`, `verified_entries`, `sessions_verified`, `indeterminate_entries`, `segments_verified`, `segment_chain_verified`, `failures`, `witness_checks` | Tampered row, column mismatch, broken/missing `segment_meta` chain, `store_id`/`agent_id` mismatch in stream, or truncated witness tail |
+| `kest verify --json` | `merkle_verified`, `verified_entries`, `sessions_verified`, `indeterminate_entries`, `segments_verified`, `segment_chain_verified`, `archived_prefix_sessions`, `completeness_scope`, `failures`, `witness_checks` | Tampered row, column mismatch, broken/missing `segment_meta` chain, `store_id`/`agent_id` mismatch, active-head mismatch, or truncated witness tail |
 | `kest explain --json` | `session_id`, `events[*]`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`, `session_state_complete`) | Missing session, `segment_meta` failure, or signature verification failure |
 | `kest manifest verify --json` | `valid`, `bundle_epoch`, `revocation_epoch`, `error_code` | Invalid signature, expired bundle/shadow window, or missing `--agent` |
 | `kest policy check --json` | `base_bundle_epoch`, `candidate_bundle_epoch`, `added_tools`, `added_zones`, `added_egress_classes`, `added_mutation_classes`, `increased_max_depth`, `widened_cedar_rules`, `fixture_results` | Fixture regression (`actual != expected`) or epoch downgrade |
 | `kest audit static --json` | `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `findings` | Any bypass, wildcard, fail-open handler, or unwrapped tool |
 
-*(Note: `explain` prefers `DENY` over `SHADOW_WOULD_DENY` when populating `causal_summary.denial_code`. `segment_chain_verified` is `null` for unrotated single-file ledgers and `true`/`false` for rotated streams or witness segment checks.)*
+*(Note: `explain` prefers `DENY` over `SHADOW_WOULD_DENY` when populating `causal_summary.denial_code`. `segment_chain_verified` is `null` for unrotated single-file `--ledger` runs and always `null` for `--pg-dsn-env` / `--jsonl` primary runs—even if a SQLite witness fails segment validation, which still populates `failures` and sets `merkle_verified: false`. On `--ledger` primary runs, it is `true`/`false` across rotated streams and witness segment checks.)*
 
 ## 2. Multi-Segment & Bidirectional Witness Verification Patterns
 
@@ -32,9 +32,17 @@ kest explain --ledger ./archive/secops-triage/store-triage --session-id <SESSION
 For cross-service flows (`secops-triage` → `secops-deployer`, or `research-lead` → `research-writer`), verify **both** directions offline to catch silent tail truncation on either ledger. `--witness-ledger` is repeatable and accepts rotated directories or files — files with `segment_meta` rows are grouped **globally by `store_id`** (`peer_ledger` labeled `<first_matching_witness_arg> (store_id=<store_id>)`):
 
 ```bash
+# Cross-service witness checks (SQLite <-> SQLite, or cross-mode --witness-pg-dsn-env / --witness-jsonl)
 kest verify --ledger ./archive/secops-triage/store-triage --witness-ledger ./archive/secops-deployer/store-deployer --trust-bundle trust_bundle.json --json
 kest verify --ledger ./archive/secops-deployer/store-deployer --witness-ledger ./archive/secops-triage/store-triage --trust-bundle trust_bundle.json --json
+
+# PostgreSQL live read-only & JSONL snapshot verification (completeness_scope: "active_heads_checked" | "intra_session_only")
+kest verify --pg-dsn-env KEST_VERIFIER_DSN --schema kest --trust-bundle trust_bundle.json --json
+kest verify --jsonl ledger.jsonl --session-state-jsonl session_state.jsonl --unpersisted-heads-jsonl unpersisted_handoff_heads.jsonl --trust-bundle trust_bundle.json --json
+kest verify --ledger primary.db --witness-pg-dsn-env KEST_VERIFIER_DSN --witness-agent-id worker-agent --trust-bundle trust_bundle.json --json
 ```
+
+*(When enabling PostgreSQL RLS on managed Postgres, ensure `kest_verifier_role` has permissive `kest_verifier_select_<table>` policies on all 8 `agent_id`-keyed tables, or `kest verify` / `kest explain` will vacuously read `0` rows. Export multi-file JSONL snapshots inside one `BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;` session.)*
 
 ### Multi-Segment Forensic Checks & Exit Codes
 

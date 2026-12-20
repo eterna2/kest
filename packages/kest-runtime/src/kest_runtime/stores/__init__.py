@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from kest_runtime.stores.base import (
     ArchiveSink,
     CommitResult,
@@ -8,6 +10,7 @@ from kest_runtime.stores.base import (
     LedgerRecord,
     LedgerSignInput,
     LineageStore,
+    PruneResult,
     ResponseGateResult,
     RotationConfig,
     SegmentArtifact,
@@ -26,6 +29,22 @@ from kest_runtime.stores.siem import (
 )
 from kest_runtime.stores.sqlite_store import SqliteCoalescedStore
 
+if TYPE_CHECKING:
+    from kest_runtime.stores.postgres_store import PostgresCoalescedStore
+
+
+def __getattr__(name: str) -> Any:
+    if name == "PostgresCoalescedStore":
+        try:
+            from kest_runtime.stores.postgres_store import PostgresCoalescedStore as _PgStore
+        except ImportError as exc:
+            raise ImportError(
+                "Install kest-runtime[postgres] to use PostgresCoalescedStore"
+            ) from exc
+        return _PgStore
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
 __all__ = [
     "ArchiveSink",
     "CommitResult",
@@ -39,6 +58,8 @@ __all__ = [
     "LineageStore",
     "OtelLogExporterSink",
     "OtlpHttpJsonLogSink",
+    "PostgresCoalescedStore",
+    "PruneResult",
     "ResponseGateResult",
     "RotationConfig",
     "SegmentArtifact",

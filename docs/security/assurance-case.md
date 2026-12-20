@@ -6,8 +6,9 @@ principles applied, mitigations for common weaknesses, and automated
 verification evidence.
 
 For normative architectural contracts, see
-[`docs/designs/kest-v2-architecture.md`](../designs/kest-v2-architecture.md) and
-[`docs/designs/sqlite-ledger-lifecycle.md`](../designs/sqlite-ledger-lifecycle.md).
+[`docs/designs/kest-v2-architecture.md`](../designs/kest-v2-architecture.md),
+[`docs/designs/sqlite-ledger-lifecycle.md`](../designs/sqlite-ledger-lifecycle.md), and
+[`docs/designs/postgres-coalesced-store.md`](../designs/postgres-coalesced-store.md).
 For vulnerability reporting and release verification, see
 [`SECURITY.md`](../../SECURITY.md).
 
@@ -43,9 +44,9 @@ This decomposes into five enforceable sub-claims:
    (`EdDSA`, `ES256`), and RFC 8785 JCS canonicalization prevent cross-role
    key confusion and signature malleability.
 5. **Tamper-Evident, Payload-Free Lineage:** Every decision is hash-chained
-   into a signed SQLite WAL Merkle DAG verifiable offline (`kest verify`) with
-   zero raw payloads, prompts, or secrets recorded in ledger entries or
-   OpenTelemetry spans/baggage.
+   into a signed SQLite WAL or PostgreSQL Merkle DAG verifiable offline or via
+   read-only snapshot (`kest verify`) with zero raw payloads, prompts, or secrets
+   recorded in ledger entries or OpenTelemetry spans/baggage.
 
 ---
 
@@ -54,10 +55,10 @@ This decomposes into five enforceable sub-claims:
 ```mermaid
 flowchart LR
     U["Untrusted Inputs<br/>(LLM outputs, external PRs, web/email, MCP peers)"]
-    H["Host Python Runtime<br/>(kest-runtime adapters, SqliteCoalescedStore)"]
+    H["Host Python Runtime<br/>(kest-runtime adapters, Sqlite/PostgresCoalescedStore)"]
     K["Pure-Data Rust Kernel<br/>(crates/kest-kernel — zero I/O)"]
     S["TrustBundle Signers / KMS<br/>(manifest, policy, approval, ledger keys)"]
-    L["Tamper-Evident Ledger<br/>(SQLite WAL Merkle DAG, kest.db)"]
+    L["Tamper-Evident Ledger<br/>(SQLite WAL or PostgreSQL Merkle DAG)"]
     T["Downstream Side Effects<br/>(Tools, HTTPX egress, FastAPI, MCP v2)"]
 
     U -->|"untrusted args / responses"| H
@@ -76,7 +77,8 @@ flowchart LR
 | **Parent -> Child Subagent** | Parent `EffectiveLimits` | Delegated subagent / tool outputs | Monotonic permission/zone/depth attenuation (`handoff_out`/`handoff_in`), strict `QuarantineSchema` validation (`result_return`) |
 | **Runtime -> Outbound Network** | Validated non-private destination | DNS rebinding, HTTP redirects, private/metadata IPs | `KestAsyncTransport` disables redirects (`follow_redirects=False`) and pins validated non-private IPs |
 | **Runtime -> MCP v2 Peer** | Canonical request body | Spoofed `Mcp-Method` / `Mcp-Name` headers, JSON-RPC batches | Exact header/body matching (`MCP_HEADER_BODY_MISMATCH`), batch rejection, `request_sha256` PoP binding |
-| **Runtime -> Audit Storage** | Offline verifier (`kest verify`) & `crates/kest-kernel` | Mutable local PVC, multi-process writers, disk exhaustion, post-hoc segment deletion | Exclusive `.kest.lock` advisory lock, `JWS_TYP_SEGMENT_META` (`application/kest-segment-meta+jws`) verification against `TrustBundle.ledger_verifiers`, `verify_ledger_chain_with_options`, `prev_segment_sha256` chaining, two-stage disk cap with `drain_headroom_bytes`, bidirectional `--witness-ledger` cross-check |
+| **Runtime -> Audit Storage (SQLite)** | Offline verifier (`kest verify`) & `crates/kest-kernel` | Mutable local PVC, multi-process writers, disk exhaustion, post-hoc segment deletion | Exclusive `.kest.lock` advisory lock, `JWS_TYP_SEGMENT_META` (`application/kest-segment-meta+jws`) verification against `TrustBundle.ledger_verifiers`, `verify_ledger_chain_with_options`, `prev_segment_sha256` chaining, two-stage disk cap with `drain_headroom_bytes`, bidirectional `--witness-ledger` cross-check |
+| **Runtime -> Audit Storage (PostgreSQL)** | Read-only verifier (`kest_verifier_role` / JSONL snapshot) & `crates/kest-kernel` | Stateless multi-replica writers, PgBouncer transaction pooling, compromised runtime DB credentials, cross-tenant rows, clock skew, tail truncation | Zero runtime DDL (`kest db schema --backend postgres`), least-privilege `kest_runtime_role` (zero `UPDATE`/`DELETE`/`TRUNCATE` on `ledger_entries`), optional `ENABLE ROW LEVEL SECURITY` (`agent_id = current_user`) across 8 `agent_id`-keyed tables, injective length-prefixed `pg_advisory_xact_lock`, PostgreSQL `clock_timestamp()` anchoring + `MAX_FUTURE_CLOCK_SKEW_SECONDS = 300`, `scrub_store_error` DSN/credential redaction, `SKIP LOCKED` pruning + watermark sealing, `REPEATABLE READ READ ONLY` `kest verify` / `kest explain` with `completeness_scope` |
 | **Runtime -> Archive / SIEM Sinks** | Kest worker threads & owned HTTP clients (`internal_io_scope()`) | Caller-supplied `ArchiveSink`, `LedgerLogSink`, injected HTTP clients / OTel `LogExporter`s | Zero-payload `LedgerLogRecord` export, path-traversal-safe archive names, scrubbed `tailer_last_error`, `follow_redirects=False`, HTTPS required on non-loopback endpoints; untrusted caller coroutines and injected clients execute outside `internal_io_scope()` so runtime tripwires remain active |
 
 ---
@@ -99,6 +101,8 @@ flowchart LR
 | **Disk exhaustion & archival stall deadlock** | Archival target stalls until local PVC approaches capacity while two-phase calls remain in flight | Two-stage disk cap (`soft_max_disk_bytes`, `max_disk_bytes`, plus `shutil.disk_usage().free < drain_headroom_bytes`) blocks new calls (`LEDGER_WRITE_FAILED`) while draining `commit_post_response`, `ResultReturn`, and `INDETERMINATE` expired-lease recovery within reserved `drain_headroom_bytes`; zero unarchived segments are deleted |
 | **Expired-session taint resurrection & watermark/tombstone poisoning** | Attacker reuses a pruned tainted `session_id`, sends future-dated `sess-<ts>-<hex>` IDs, or floods unauthenticated `HandoffIn` denials | Time-encoded `new_session()` IDs (`sess-<10-digit unix_sec>-<32 hex>`) with `MAX_FUTURE_CLOCK_SKEW_SECONDS = 300`, monotonic `max_pruned_created_utc` updated strictly from expired authenticated `session_state` rows, and tiered `session_tombstones` (`2 * session_ttl_seconds` for generated IDs, `custom_tombstone_ttl_seconds` for custom IDs, capped at `max_tombstone_rows = 100_000`) that never tombstone unauthenticated `unpersisted_handoff_heads` (capped at `max_unpersisted_handoff_heads = 10_000`); fails closed with `SESSION_LOCKED` |
 | **Archive path traversal & SIEM secret leakage** | Adversarial `agent_id`/`store_id` attempts `../` archive object keys, or SIEM transport errors leak tokens or raw payloads | Path-traversal-safe archive names (`[^A-Za-z0-9._-]` sanitization rejecting/normalizing `.`, `..`, and `..` sequences), zero-payload `LedgerLogRecord` tailing, credential-scrubbed `tailer_last_error`, `OtlpHttpJsonLogSink` HTTPS enforcement (`allow_insecure_http=False` for non-loopback), `follow_redirects=False`, 1 MiB response cap, and strict `internal_io_scope()` separation |
+| **PostgreSQL credential leakage, DDL escalation & row mutation** | Compromised stateless replica attempts `DELETE`/`UPDATE`/`TRUNCATE` on `ledger_entries`, reads another agent's rows, alters schema, or leaks DSN credentials in exception messages | Provisioned offline via `kest db schema --backend postgres`; `kest_runtime_role` has append-only privileges on `ledger_entries` and zero DDL rights; optional `ENABLE ROW LEVEL SECURITY` template restricts all 8 `agent_id`-keyed tables to `agent_id = current_user`; `scrub_store_error` strips DSNs, URIs, and credentials before raising/logging; TTLs/leases/JTIs anchor to PostgreSQL `clock_timestamp()` |
+| **PostgreSQL multi-replica races & silent tail truncation** | Concurrent replicas race `seq = 0`, replay `approval_jti`/`pop_jti`, execute stale reclaimed leases, or truncate trailing entries | Injective length-prefixed `pg_advisory_xact_lock`, `PRIMARY KEY (agent_id, kind, jti)` on `consumed_jtis` (plus non-unique `(agent_id, session_id, seq)` index on partition-ready `ledger_entries`), atomic `DELETE FROM inflight_intents ... RETURNING entry_id` reclaimed-lease fencing, `FOR UPDATE SKIP LOCKED` pruning with monotonic `max_pruned_created_utc` watermark sealing, and read-only `REPEATABLE READ` `kest verify` / `kest explain` (live `--pg-dsn-env` or offline `--jsonl`) with cross-mode bidirectional witness verification and explicit `completeness_scope` |
 
 ---
 
@@ -126,7 +130,7 @@ flowchart LR
 | **CWE-863 (Incorrect Authorization)** | Stage 1B invariants evaluated independently of Cedar policies + `kest policy check` regression gates. |
 | **CWE-918 (SSRF)** | `KestAsyncTransport` disables redirects and pins validated non-private IPs. `OtlpHttpJsonLogSink` disables redirects (`follow_redirects=False`) and rejects non-loopback cleartext `http://` endpoints unless `allow_insecure_http=True`. |
 | **CWE-1333 (ReDoS)** | `quarantine.rs` enforces anchored `^...$`, no top-level `\|` alternation, 64-char pattern cap, and uses Rust's linear-time `regex` crate. |
-| **CWE-532 (Insertion of Sensitive Info into Logs)** | Payload-free `ledger_entries`, `segment_meta`, `LedgerLogRecord` SIEM batches, and OTel spans (`KestTelemetry`); `tailer_last_error` scrubs URL userinfo, query strings, bearer tokens, and auth headers; denials return opaque `"CAPABILITY_UNAVAILABLE"` (`llm_message`) to models. |
+| **CWE-532 (Insertion of Sensitive Info into Logs)** | Payload-free `ledger_entries`, `segment_meta`, `LedgerLogRecord` SIEM batches, and OTel spans (`KestTelemetry`); `tailer_last_error` and `scrub_store_error` scrub DSNs, URL userinfo, query strings, bearer tokens, and auth headers; denials return opaque `"CAPABILITY_UNAVAILABLE"` (`llm_message`) to models. |
 | **OWASP LLM01 / LLM06 / Agentic Risks (Prompt Injection, Excessive Agency)** | Lethal Trifecta, Confused Deputy, Chinese Wall, Manifest Ceilings, subagent authority attenuation, and quarantined structured returns. |
 
 ---
@@ -135,7 +139,7 @@ flowchart LR
 
 Every pull request and release continuously verifies the claims above:
 
-- **Acceptance & Unit Testing:** `32` Outside-In BDD scenarios (`tests/bdd/`) covering `UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, and `UJ-M2`; `>= 90%` line coverage gate on `crates/kest-kernel`; `>= 85%` line coverage gate on `packages/kest-runtime`; `8` runnable offline end-to-end examples.
+- **Acceptance & Unit Testing:** `38` Outside-In BDD scenarios (`tests/bdd/`: `32` offline covering `UJ-DEV`, `UJ-SEC`, `UJ-RES`, `UJ-OPS`, `UJ-AUD`, and `UJ-M2`, plus `6` live PostgreSQL scenarios `UJ-PG-01`..`UJ-PG-06`); `>= 90%` line coverage gate on `crates/kest-kernel`; `>= 85%` line coverage gate on `packages/kest-runtime`; `9` runnable offline end-to-end examples.
 - **Fuzzing & Property Testing:** Standalone `cargo-fuzz` harness ([`crates/kest-kernel/fuzz/`](../../crates/kest-kernel/fuzz/)) covering JCS canonicalization, manifest verification, and quarantine schema compilation; Python Hypothesis FFI fuzzing (`crates/kest-py/tests/test_ffi_fuzz_and_memory.py`).
 - **Static Analysis (SAST):** Semgrep (OWASP, Python, Rust, TypeScript, secrets, GitHub Actions, plus custom repo invariants in `.semgrep/kest-security.yml`), GitHub CodeQL (`python`, `rust`, `javascript-typescript`, `actions`), Ruff `S` (`flake8-bandit`), `mypy --strict`, and `cargo clippy --all-targets -- -D warnings`.
 - **Architecture Enforcement:** `kest-monorepo:check-kernel-no-io` verifies zero forbidden I/O dependencies or syscalls in `crates/kest-kernel`.

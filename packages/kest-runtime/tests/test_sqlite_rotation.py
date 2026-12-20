@@ -2106,13 +2106,15 @@ async def test_coordinator_session_locked_aborted_spans_across_all_read_and_comm
             )
         _assert_aborted_locked(exc_hi_read.value, "HandoffIn")
 
-        # 5. commit_result_return WATERMARK READ path
+        # 5. execute_tool_call WATERMARK READ path (unseen session fetches watermarks)
+        s_unseen_wm = rt.new_session("s-unseen-wm")
         store.fail_watermark_locked = True
         try:
             span_exp.clear()
             with pytest.raises(KestDeniedError) as exc_rr_wm:
-                await rt.result_return(s_child_live, parent_scope_id="root", payload={"ok": True})
-            _assert_aborted_locked(exc_rr_wm.value, "ResultReturn")
+                async with rt.guard(s_unseen_wm, "read_pub", {}):
+                    pass
+            _assert_aborted_locked(exc_rr_wm.value, "ToolCall")
         finally:
             store.fail_watermark_locked = False
 

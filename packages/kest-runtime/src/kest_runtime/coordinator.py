@@ -19,6 +19,7 @@ from kest_runtime.stores._engine import (
     _extract_unverified_jws_payload,
     genesis_tip_hash,
 )
+from kest_runtime.stores._scrub import scrub_store_error
 from kest_runtime.stores.base import (
     CommitResult,
     EntrySigner,
@@ -394,6 +395,7 @@ class CoalescedCommitCoordinator:
         kernel_eval_ms: float | None = None,
         store_commit_ms: float | None = None,
         quarantine_outcome: str | None = None,
+        store_backend: str = "unknown",
     ) -> None:
         tel.annotate_eval_span(
             span,
@@ -411,6 +413,7 @@ class CoalescedCommitCoordinator:
             kernel_eval_ms=kernel_eval_ms,
             store_commit_ms=store_commit_ms,
             quarantine_outcome=quarantine_outcome,
+            store_backend=store_backend,
         )
         if commit_res.decision == "Deny":
             code = (
@@ -434,6 +437,7 @@ class CoalescedCommitCoordinator:
         enforcement_mode: str,
         manifest_id: str,
         bundle_epoch: int,
+        store_backend: str = "unknown",
     ) -> NoReturn:
         if denied.code in (
             DenialCode.LEDGER_WRITE_FAILED,
@@ -451,6 +455,7 @@ class CoalescedCommitCoordinator:
             enforcement_mode=enforcement_mode,
             manifest_id=manifest_id,
             bundle_epoch=bundle_epoch,
+            store_backend=store_backend,
         )
         raise KestDeniedError(
             denied.code,
@@ -497,13 +502,17 @@ class CoalescedCommitCoordinator:
                     if appr_kid is None and isinstance(appr_claims.get("kid"), str):
                         appr_kid = appr_claims["kid"]
 
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
             for _attempt in range(6):
                 t_eval0 = time.perf_counter()
                 try:
                     existing = await self.store.get_snapshot(
                         session.session_id, session.scope_id, now_utc
                     )
-                    max_be, max_re = await self.store.get_epoch_watermarks()
+                    if existing is not None:
+                        max_be, max_re = existing.max_bundle_epoch, existing.max_revocation_epoch
+                    else:
+                        max_be, max_re = await self.store.get_epoch_watermarks()
                 except KestDeniedError as denied:
                     self._handle_store_denied(
                         tel,
@@ -519,11 +528,15 @@ class CoalescedCommitCoordinator:
                         ),
                         manifest_id=ring.current.manifest_digest,
                         bundle_epoch=ring.current.bundle_epoch,
+                        store_backend=store_backend,
                     )
                 except Exception as exc:
                     tel.record_store_error("session_state")
                     raise KestDeniedError(
-                        DenialCode.SESSION_STORE_UNAVAILABLE, entry_id, trace_id, str(exc)
+                        DenialCode.SESSION_STORE_UNAVAILABLE,
+                        entry_id,
+                        trace_id,
+                        scrub_store_error(str(exc)),
                     ) from exc
 
                 bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
@@ -608,7 +621,7 @@ class CoalescedCommitCoordinator:
                         tel,
                         span,
                         denied,
-                        store_name="sqlite",
+                        store_name=store_backend,
                         fallback_entry_id=entry_id,
                         fallback_trace_id=trace_id,
                         event_kind="ToolCall",
@@ -616,11 +629,15 @@ class CoalescedCommitCoordinator:
                         enforcement_mode=enf_mode,
                         manifest_id=bundle.manifest_digest,
                         bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
                     )
                 except Exception as exc:
-                    tel.record_store_error("sqlite")
+                    tel.record_store_error(store_backend)
                     raise KestDeniedError(
-                        DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, str(exc)
+                        DenialCode.LEDGER_WRITE_FAILED,
+                        entry_id,
+                        trace_id,
+                        scrub_store_error(str(exc)),
                     ) from exc
 
                 commit_ms = (time.perf_counter() - t_commit0) * 1000.0
@@ -635,6 +652,7 @@ class CoalescedCommitCoordinator:
                     direction="outbound",
                     kernel_eval_ms=eval_ms,
                     store_commit_ms=commit_ms,
+                    store_backend=store_backend,
                 )
                 if effect.permit_spec is None:
                     raise RuntimeError("Allow effect missing permit_spec")
@@ -714,6 +732,7 @@ class CoalescedCommitCoordinator:
             tool_spec = meta.tool_specs.get(tool_id, {})
             is_two_phase = tool_spec.get("zone_mode", {}).get("kind") == "two_phase"
             action_kind = "ToolResponseInspect" if is_two_phase else "ToolCall"
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
             t_eval0 = time.perf_counter()
             try:
                 existing = await self.store.get_snapshot(
@@ -732,15 +751,37 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, outcome_entry_id, trace_id, str(exc)
+                    DenialCode.SESSION_STORE_UNAVAILABLE,
+                    outcome_entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             if existing is None:
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, outcome_entry_id, trace_id
+                tel.record_reclaimed_late_arrival(store_backend)
+                reclaimed = KestDeniedError(
+                    DenialCode.EXECUTION_PERMIT_MISSING,
+                    outcome_entry_id,
+                    trace_id,
+                    "inflight intent lease expired and reclaimed as INDETERMINATE",
+                )
+                self._handle_store_denied(
+                    tel,
+                    span,
+                    reclaimed,
+                    store_name=store_backend,
+                    fallback_entry_id=outcome_entry_id,
+                    fallback_trace_id=trace_id,
+                    event_kind=action_kind,
+                    direction="inbound",
+                    enforcement_mode="enforce",
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             agent = local_agent_id or existing.local_agent_id or ""
             if not agent and session.scope_id in existing.scope_limits:
@@ -798,11 +839,13 @@ class CoalescedCommitCoordinator:
                     trace_id=trace_id,
                 )
             except KestDeniedError as denied:
+                if denied.code == DenialCode.EXECUTION_PERMIT_MISSING:
+                    tel.record_reclaimed_late_arrival(store_backend)
                 self._handle_store_denied(
                     tel,
                     span,
                     denied,
-                    store_name="sqlite",
+                    store_name=store_backend,
                     fallback_entry_id=outcome_entry_id,
                     fallback_trace_id=trace_id,
                     event_kind=action_kind,
@@ -810,11 +853,15 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("sqlite")
+                tel.record_store_error(store_backend)
                 raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED, outcome_entry_id, trace_id, str(exc)
+                    DenialCode.LEDGER_WRITE_FAILED,
+                    outcome_entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             commit_ms = (time.perf_counter() - t_commit0) * 1000.0
             self._finalize_commit(
@@ -828,6 +875,7 @@ class CoalescedCommitCoordinator:
                 direction="inbound",
                 kernel_eval_ms=eval_ms,
                 store_commit_ms=commit_ms,
+                store_backend=store_backend,
             )
             return ResponseGateResult(
                 decision=commit_res.decision,
@@ -863,11 +911,15 @@ class CoalescedCommitCoordinator:
                     )
                 )
             )
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
             try:
                 existing = await self.store.get_snapshot(
                     session.session_id, session.scope_id, now_utc
                 )
-                max_be, max_re = await self.store.get_epoch_watermarks()
+                if existing is not None:
+                    max_be, max_re = existing.max_bundle_epoch, existing.max_revocation_epoch
+                else:
+                    max_be, max_re = await self.store.get_epoch_watermarks()
             except KestDeniedError as denied:
                 self._handle_store_denied(
                     tel,
@@ -883,11 +935,15 @@ class CoalescedCommitCoordinator:
                     ),
                     manifest_id=ring.current.manifest_digest,
                     bundle_epoch=ring.current.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, entry_id, trace_id, str(exc)
+                    DenialCode.SESSION_STORE_UNAVAILABLE,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
             session.pinned_manifest_digest = bundle.manifest_digest
@@ -979,7 +1035,7 @@ class CoalescedCommitCoordinator:
                     tel,
                     span,
                     denied,
-                    store_name="sqlite",
+                    store_name=store_backend,
                     fallback_entry_id=entry_id,
                     fallback_trace_id=trace_id,
                     event_kind="HandoffOut",
@@ -987,11 +1043,15 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("sqlite")
+                tel.record_store_error(store_backend)
                 raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, str(exc)
+                    DenialCode.LEDGER_WRITE_FAILED,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             self._finalize_commit(
                 tel,
@@ -1002,6 +1062,7 @@ class CoalescedCommitCoordinator:
                 event_kind="HandoffOut",
                 enforcement_mode=enf_mode,
                 direction="outbound",
+                store_backend=store_backend,
             )
             if signed_lineage is None:
                 raise RuntimeError("HandoffOut commit returned no signed lineage")
@@ -1059,11 +1120,15 @@ class CoalescedCommitCoordinator:
                 )
             bundle, meta = matched
             payload_sha = _sha256_hex(lineage_jws.encode("utf-8"))
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
             try:
                 existing = await self.store.get_snapshot(
                     session_id, scope_id, now_utc, allow_unseen_handoff=True
                 )
-                max_be, max_re = await self.store.get_epoch_watermarks()
+                if existing is not None:
+                    max_be, max_re = existing.max_bundle_epoch, existing.max_revocation_epoch
+                else:
+                    max_be, max_re = await self.store.get_epoch_watermarks()
             except KestDeniedError as denied:
                 self._handle_store_denied(
                     tel,
@@ -1077,11 +1142,15 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, entry_id, trace_id, str(exc)
+                    DenialCode.SESSION_STORE_UNAVAILABLE,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             snap = existing or _genesis_snapshot(
                 local_agent_id=local_agent_id,
@@ -1182,7 +1251,7 @@ class CoalescedCommitCoordinator:
                     tel,
                     span,
                     denied,
-                    store_name="sqlite",
+                    store_name=store_backend,
                     fallback_entry_id=entry_id,
                     fallback_trace_id=trace_id,
                     event_kind="HandoffIn",
@@ -1190,11 +1259,15 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("sqlite")
+                tel.record_store_error(store_backend)
                 raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, str(exc)
+                    DenialCode.LEDGER_WRITE_FAILED,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             self._finalize_commit(
                 tel,
@@ -1205,6 +1278,7 @@ class CoalescedCommitCoordinator:
                 event_kind="HandoffIn",
                 enforcement_mode=enf_mode,
                 direction="inbound",
+                store_backend=store_backend,
             )
             return KestSession(
                 session_id=session_id,
@@ -1231,6 +1305,7 @@ class CoalescedCommitCoordinator:
             payload_sha = _sha256_hex(
                 kest_kernel.canonicalize_jcs(json.dumps(payload if payload is not None else {}))
             )
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
             try:
                 existing = await self.store.get_snapshot(
                     session.session_id, session.scope_id, now_utc
@@ -1250,37 +1325,19 @@ class CoalescedCommitCoordinator:
                     ),
                     manifest_id=ring.current.manifest_digest,
                     bundle_epoch=ring.current.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
                 tel.record_store_error("session_state")
                 raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, entry_id, trace_id, str(exc)
+                    DenialCode.SESSION_STORE_UNAVAILABLE,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             if existing is None:
                 raise KestDeniedError(DenialCode.MANIFEST_CEILING_EXCEEDED, entry_id, trace_id)
-            try:
-                max_be, max_re = await self.store.get_epoch_watermarks()
-            except KestDeniedError as denied:
-                self._handle_store_denied(
-                    tel,
-                    span,
-                    denied,
-                    store_name="session_state",
-                    fallback_entry_id=entry_id,
-                    fallback_trace_id=trace_id,
-                    event_kind="ResultReturn",
-                    direction="inbound",
-                    enforcement_mode=ring.current_meta.agent_enforcement.get(
-                        local_agent_id, "enforce"
-                    ),
-                    manifest_id=ring.current.manifest_digest,
-                    bundle_epoch=ring.current.bundle_epoch,
-                )
-            except Exception as exc:
-                tel.record_store_error("session_state")
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE, entry_id, trace_id, str(exc)
-                ) from exc
+            max_be, max_re = existing.max_bundle_epoch, existing.max_revocation_epoch
             bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
             virtual_snap = _apply_inflight_to_virtual_snapshot(
                 existing, local_agent_id, bundle, meta.zone_to_coi
@@ -1354,7 +1411,7 @@ class CoalescedCommitCoordinator:
                     tel,
                     span,
                     denied,
-                    store_name="sqlite",
+                    store_name=store_backend,
                     fallback_entry_id=entry_id,
                     fallback_trace_id=trace_id,
                     event_kind="ResultReturn",
@@ -1362,11 +1419,15 @@ class CoalescedCommitCoordinator:
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
                     bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("sqlite")
+                tel.record_store_error(store_backend)
                 raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, str(exc)
+                    DenialCode.LEDGER_WRITE_FAILED,
+                    entry_id,
+                    trace_id,
+                    scrub_store_error(str(exc)),
                 ) from exc
             q_outcome = (
                 "rejected"
@@ -1383,5 +1444,6 @@ class CoalescedCommitCoordinator:
                 enforcement_mode=enf_mode,
                 direction="inbound",
                 quarantine_outcome=q_outcome,
+                store_backend=store_backend,
             )
             return commit_res

@@ -3,7 +3,14 @@ title: SQLite Ledger Operations, Rotation & SIEM Export
 description: Run SqliteCoalescedStore on long-lived ReadWriteOnce PVCs with Whole-DB Generation Rotation, verified archival, online backups, /readyz probes, multi-segment verification, and async OTLP SIEM tailing.
 ---
 
-By default, `SqliteCoalescedStore("/data/kest.db")` writes to a single SQLite WAL file. For long-running production agent pods backed by a PersistentVolumeClaim (PVC), enable **Whole-DB Generation Rotation** (`RotationConfig`), **verified archival** (`ArchiveSink`), **online live-state backups** (`backup_live_state()`), and optional **async SIEM tailing** (`LedgerLogSink`).
+By default, `SqliteCoalescedStore("/data/kest.db")` writes to a single SQLite WAL file. For long-running single-host agent pods backed by a PersistentVolumeClaim (PVC), enable **Whole-DB Generation Rotation** (`RotationConfig`), **verified archival** (`ArchiveSink`), **online live-state backups** (`backup_live_state()`), and optional **async SIEM tailing** (`LedgerLogSink`).
+
+## When to Use SQLite vs. PostgreSQL
+
+| Topology | Recommended Backend | Why |
+| :--- | :--- | :--- |
+| Local dev, demos, CLI/desktop/edge agents, single-VM daemons, isolated `replicas: 1` pod-pinned workers | **Tier 1: `SqliteCoalescedStore`** *(this guide)* | Zero external database required; single-writer local WAL file with optional generation rotation, archival, and SIEM tailing. |
+| Multi-replica Kubernetes `Deployment`s, HPA autoscaling, Cloud Run, ECS, shared MCP servers | **Tier 2: [`PostgresCoalescedStore`](/guides/postgres-deployments/)** | `StatefulSet` + `ReadWriteOnce` PVCs block horizontal scaling and cannot share taints, Chinese Wall locks, `consumed_jtis`, or `epoch_watermarks` across replicas. |
 
 ---
 
@@ -125,7 +132,7 @@ runtime = KestRuntime.from_bundle(
 )
 ```
 
-`KestRuntime.from_bundle(...)` automatically calls `store.configure_identity(agent_id=..., worker_instance_id=..., clock=self.clock)` and `store.set_segment_signer(make_segment_signer(ledger_signer))` when the store supports them. An explicitly passed `worker_instance_id` or `clock` on `SqliteCoalescedStore` always takes precedence over `KestRuntime`.
+`KestRuntime.from_bundle(...)` defaults to `bind_store_identity=True`, automatically calling `store.configure_identity(agent_id=..., worker_instance_id=..., clock=clock)` (forwarding raw `clock`, which is `None` when omitted so the store keeps its own default clock) and `store.set_segment_signer(make_segment_signer(ledger_signer))` when the store supports them. An explicitly passed `worker_instance_id` or `clock` on `SqliteCoalescedStore` always takes precedence over `KestRuntime`. In-process child subagent `KestRuntime` instances sharing a parent's `SqliteCoalescedStore` must pass `bind_store_identity=False` (see [Enterprise Research Agent (E2E)](/examples/research-agent/)).
 
 > **External shipper / sidecar pattern (`archive_sink=None`):** If you upload sealed `gen-*.db` files from a separate process or sidecar, omit `archive_sink` and call `await store.acknowledge_archived(generation, expected_sha256)` after remote durability is confirmed. `acknowledge_archived` refuses active or unsealed generations, verifies the SHA-256 digest, drains active readers, and unlinks the sealed file.
 
@@ -174,9 +181,10 @@ def readyz(response: Response) -> dict[str, object]:
 
 - At `soft_warn`, traffic continues normally; alert operators to inspect `last_archive_error` and `oldest_unarchived_age_seconds`.
 - At `hard_blocked`, new tool reservations (`commit_precall_reservation`), `HandoffOut`, `HandoffIn`, and direct `append_entry` fail closed with `KestDeniedError(DenialCode.LEDGER_WRITE_FAILED)`. Already-issued in-flight calls (`commit_post_response`, `ResultReturn`, and `INDETERMINATE` expired-lease recovery) continue draining inside `drain_headroom_bytes`, and zero unarchived segments are ever deleted.
-- Pass `telemetry=KestTelemetry()` to `SqliteCoalescedStore` to emit bounded-cardinality OTel metrics (zero `session_id`/`entry_id`/`segment_id` labels):
+- Pass `telemetry=KestTelemetry()` to `SqliteCoalescedStore` to emit bounded-cardinality OTel metrics (zero `session_id`/`entry_id`/`segment_id` labels) plus the `kest.store_backend="sqlite"` span attribute:
   - **Phase A:** `kest_ledger_disk_bytes`, `kest_ledger_disk_pressure_state` (`0`/`1`/`2`), `kest_ledger_unarchived_segments`, `kest_ledger_oldest_unarchived_age_seconds`, `kest_ledger_rotations_total`, `kest_ledger_archive_attempts_total{outcome}`, `kest_ledger_archive_duration_ms{outcome}`.
   - **Phase B:** `kest_otlp_tailer_lag_entries`, `kest_otlp_tailer_errors_total`, `kest_otlp_tailer_skipped_segments_total`.
+  - **Lease recovery:** `kest_lease_reclaimed_late_arrivals_total{store="sqlite"}` (does not increment `kest_store_errors_total`).
 
 ---
 
@@ -290,7 +298,7 @@ Key verification rules:
 
 - Without `--allow-archived-prefix`, `kest verify` requires the stream to start at `generation == 1`, catching whole-prefix deletion of `gen-000001.db`.
 - Passing `--allow-archived-prefix` permits sessions in a rotated stream (`first_generation > 1`) to start at `base_seq > 0` with contiguous sequence numbers and valid parent hashes. It never weakens verification for unrotated single-file ledgers or generation-1 streams.
-- Check `segments_verified` and `segment_chain_verified` (`true` / `false` / `null`) in `kest verify --json`, and `causal_summary.session_state_complete` in `kest explain --json`.
+- Check `segments_verified`, `segment_chain_verified` (`true` / `false` / `null`), `archived_prefix_sessions`, and `completeness_scope` (`"intra_session_only"` on SQLite primary ledgers) in `kest verify --json`, and `causal_summary.session_state_complete` in `kest explain --json`. When a single-host SQLite agent delegates to a PostgreSQL-backed peer service, pass `--witness-pg-dsn-env <ENV>` (with optional `--witness-schema` / `--witness-agent-id`) or `--witness-jsonl <path>` for cross-mode witness verification.
 
 ---
 
@@ -355,6 +363,7 @@ store = SqliteCoalescedStore(
 
 ## Related References
 
+- [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) — Tier 2 multi-replica stateless `Deployment`s, Cloud Run, ECS, and shared MCP servers.
 - [Python SDK (`kest_runtime`)](/reference/python-sdk/) — Full constructor signatures for `RotationConfig`, `ArchiveSink`, `TailerConfig`, `OtlpHttpJsonLogSink`, `OtelLogExporterSink`, and `SqliteCoalescedStore`.
 - [`kest` CLI Reference](/reference/cli/) — Repeatable `--ledger`, `--witness-ledger`, `--allow-archived-prefix`, JSON schemas, and exit codes.
 - [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) — Pre-merge CI gates and offline incident workflows.

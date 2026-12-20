@@ -29,15 +29,16 @@ Collect `trace_id`, `kest.entry_id`, `kest.denial_code`, and `session_id` from t
    ```text
    kest verify --ledger <path/to/kest.db> --trust-bundle <path/to/trust_bundle.json> --json
    ```
-   For multi-service flows with `HandoffOut` -> `HandoffIn`, pass every peer database with `--witness-ledger <peer.db>`.
+   For stateless PostgreSQL deployments, replace `--ledger` with `--pg-dsn-env <ENV_VAR>` (`--schema kest`) or offline `--jsonl <ledger.jsonl>` (plus optional `--session-state-jsonl` / `--unpersisted-heads-jsonl`). For multi-service flows with `HandoffOut` -> `HandoffIn`, pass peer witnesses via `--witness-ledger <peer.db>`, `--witness-pg-dsn-env <ENV_VAR>`, or `--witness-jsonl <peer.jsonl>` (use `--witness-agent-id <ID>` to disambiguate co-resident partitions). Check `completeness_scope` (`"active_heads_checked"` vs `"intra_session_only"`).
    - Exit `0`: `merkle_verified == true` (`indeterminate_entries` are valid crash-recovery markers unless `failures` is non-empty).
    - Exit `1`: Check `failures` and `witness_checks` for tampered rows or truncated peer tails.
-   - Exit `2`: Missing file, bad JSON, or invalid SQLite schema.
+   - Exit `2`: Missing file, bad JSON, invalid SQLite schema, invalid `--pg-dsn-env`/`--schema`, missing `kest-devtools[postgres]`, or unsorted/non-seekable JSONL.
 
 2. **Reconstruct Causal Session Timeline:**
    ```text
    kest explain --ledger <path/to/kest.db> --session-id <session_id> --limit 50 --trust-bundle <path/to/trust_bundle.json> --json
    ```
+   Replace `--ledger` with `--pg-dsn-env <ENV_VAR>` (`--schema kest`) or `--jsonl <ledger.jsonl>` when triaging PostgreSQL deployments, and pass `--agent-id <ID>` if multiple agent partitions share `session_id`.
    Inspect `causal_summary` and `events`:
    - `causal_summary.first_untrusted_entry_id`: Earliest entry that introduced `untrusted_input` taint into the lineage scope.
    - `causal_summary.locked_coi_groups`: Active Chinese Wall conflicts locked on the session (e.g. `{"clients": "Client_A"}`).

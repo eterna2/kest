@@ -1012,3 +1012,144 @@ async def test_explain_post_response_deny_epoch_changes_and_verify_hardening(
         "--json",
     )
     assert v_corrupt.returncode == 2
+
+
+def test_db_schema_and_verify_explain_cross_mode_validation(tmp_path: Path) -> None:
+    trust_path = tmp_path / "trust.json"
+    trust_path.write_text("{}", encoding="utf-8")
+    dummy_jsonl = tmp_path / "ledger.jsonl"
+    dummy_jsonl.write_text("", encoding="utf-8")
+
+    # kest db schema --backend postgres (default & --partitioned)
+    r_plain = _run_cli("db", "schema", "--backend", "postgres")
+    assert r_plain.returncode == 0, r_plain.stderr
+    sql_plain = r_plain.stdout
+    assert "CREATE SCHEMA IF NOT EXISTS kest;" in sql_plain
+    assert "kest_schema_version" in sql_plain
+    assert "tx_id" not in sql_plain and "xid8" not in sql_plain
+    assert "SET search_path" not in sql_plain
+    assert "app.kest_agent_id" not in sql_plain
+    assert "PRIMARY KEY (created_at_utc, entry_id)" in sql_plain
+    for idx_name in (
+        "idx_session_state_agent_expires",
+        "idx_unpersisted_handoff_agent_expires",
+        "idx_consumed_jtis_agent_session_expires",
+        "idx_consumed_jtis_agent_expires",
+        "idx_inflight_intents_agent_session",
+        "idx_session_tombstones_agent_expires",
+        "idx_ledger_entries_agent_session_seq",
+        "idx_ledger_entries_session_entry",
+    ):
+        assert idx_name in sql_plain
+    assert (
+        "REVOKE UPDATE, DELETE, TRUNCATE ON kest.ledger_entries FROM kest_runtime_role;"
+        in sql_plain
+    )
+    assert sql_plain.count("CREATE POLICY kest_agent_isolation_") == 8
+
+    r_part = _run_cli(
+        "db", "schema", "--backend", "postgres", "--schema", "audit_pg", "--partitioned"
+    )
+    assert r_part.returncode == 0, r_part.stderr
+    assert "PARTITION BY RANGE (created_at_utc)" in r_part.stdout
+    assert "audit_pg.ledger_entries_default" in r_part.stdout
+
+    # Reject sqlite backend and invalid schema name
+    assert _run_cli("db", "schema", "--backend", "sqlite").returncode == 2
+    assert (
+        _run_cli("db", "schema", "--backend", "postgres", "--schema", "BadSchema").returncode == 2
+    )
+
+    # 0-of-3 and >1-of-3 primary source rejection on verify & explain
+    assert _run_cli("verify", "--trust-bundle", str(trust_path)).returncode == 2
+    assert (
+        _run_cli(
+            "verify",
+            "--ledger",
+            str(dummy_jsonl),
+            "--jsonl",
+            str(dummy_jsonl),
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )
+    assert (
+        _run_cli("explain", "--session-id", "s1", "--trust-bundle", str(trust_path)).returncode == 2
+    )
+    assert (
+        _run_cli(
+            "explain",
+            "--ledger",
+            str(dummy_jsonl),
+            "--pg-dsn-env",
+            "VALID_ENV",
+            "--session-id",
+            "s1",
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )
+
+    # --pg-dsn-env regex rejection (no raw DSN passwords on argv!)
+    r_bad_env = _run_cli(
+        "verify",
+        "--pg-dsn-env",
+        "postgresql://user:secret@host/db",
+        "--trust-bundle",
+        str(trust_path),
+    )
+    assert r_bad_env.returncode == 2
+
+    # Cross-mode flag rejections
+    assert (
+        _run_cli(
+            "verify",
+            "--ledger",
+            str(dummy_jsonl),
+            "--schema",
+            "kest",
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )
+    assert (
+        _run_cli(
+            "verify",
+            "--jsonl",
+            str(dummy_jsonl),
+            "--unpersisted-heads-jsonl",
+            str(dummy_jsonl),
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )
+    assert (
+        _run_cli(
+            "verify",
+            "--jsonl",
+            str(dummy_jsonl),
+            "--witness-schema",
+            "kest",
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )
+    assert (
+        _run_cli(
+            "explain",
+            "--jsonl",
+            str(dummy_jsonl),
+            "--schema",
+            "kest",
+            "--session-id",
+            "s1",
+            "--trust-bundle",
+            str(trust_path),
+        ).returncode
+        == 2
+    )

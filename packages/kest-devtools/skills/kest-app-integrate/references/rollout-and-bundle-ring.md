@@ -65,3 +65,10 @@ assert runtime.ring.previous is None  # grace slot cleared IMMEDIATELY
 ```
 
 Clearing `runtime.ring.previous` guarantees no in-flight session can continue authenticating against revoked credentials.
+
+## 5. Stateless Multi-Replica Fleet Rollouts (`PostgresCoalescedStore`)
+
+- **Out-of-band DDL:** Run `kest db schema --backend postgres --schema kest [--partitioned] | psql "$MIGRATION_DSN"` before deploying pods; runtime pods run zero DDL.
+- **Rolling `bundle_epoch` (`N` -> `N + 1`, `revocation_epoch` unchanged):** The Rust kernel allows a 1-epoch grace window (`bundle_epoch + 1 >= max_bundle_epoch`) during `RollingUpdate`. Pass `previous_manifest_jws` and `previous_policy_jws` (epoch `N`) into `KestRuntime.from_bundle(...)` on new `N + 1` pods so active sessions pinned to epoch `N` keep running.
+- **Emergency `revocation_epoch` (`R` -> `R + 1`):** Zero grace window (`revocation_epoch < max_revocation_epoch` fails with `BUNDLE_ROLLBACK_DETECTED`, clearing `previous = None`). Advancing `epoch_watermarks` (via commit or `await store.update_epoch_watermarks(...)`) fences off un-upgraded replicas and stale `Kest-Lineage` tokens immediately.
+- **Probes & clocks:** Keep `/livez` DB-free and wire `/readyz` to `await store.check_readiness()`. Maintain `±60s` pod NTP sync; store TTLs/leases anchor to post-lock PostgreSQL `clock_timestamp()`.

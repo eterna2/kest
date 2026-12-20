@@ -8,13 +8,26 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from kest_runtime.stores._postgres_schema import (
+    render_postgres_schema_sql,
+    validate_pg_schema_name,
+)
 
 from kest_devtools.audit.policy_check import run_policy_check
 from kest_devtools.audit.static_scan import run_static_audit
-from kest_devtools.explain import explain_session
+from kest_devtools.explain import (
+    explain_jsonl_session,
+    explain_postgres_session,
+    explain_session,
+)
 from kest_devtools.keygen import DevtoolsUsageError, run_dev_keygen
 from kest_devtools.skills_install import install_skills
-from kest_devtools.verify import verify_ledger_files, verify_manifest_file
+from kest_devtools.verify import (
+    verify_jsonl_ledger,
+    verify_ledger_files,
+    verify_manifest_file,
+    verify_postgres_ledger,
+)
 
 
 class HarnessName(StrEnum):
@@ -50,10 +63,16 @@ audit_app = typer.Typer(
     no_args_is_help=True,
     help="Static and runtime integration verification audits.",
 )
+db_app = typer.Typer(
+    name="db",
+    no_args_is_help=True,
+    help="Emit database schema DDL for external Kest stores.",
+)
 app.add_typer(manifest_app, name="manifest")
 app.add_typer(skills_app, name="skills")
 app.add_typer(policy_app, name="policy")
 app.add_typer(audit_app, name="audit")
+app.add_typer(db_app, name="db")
 
 
 def _emit_json(payload: dict[str, Any]) -> None:
@@ -92,17 +111,86 @@ def dev_keygen_cmd(
 
 @app.command("verify")
 def verify_cmd(
-    ledger: Annotated[
-        list[Path],
-        typer.Option(
-            ...,
-            "--ledger",
-            help="Path(s) to primary Kest SQLite ledger (.db) file(s) or rotated directory.",
-        ),
-    ],
     trust_bundle: Annotated[
         Path, typer.Option(..., "--trust-bundle", help="Path to TrustBundle JSON.")
     ],
+    ledger: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--ledger",
+            help="Path(s) to primary Kest SQLite ledger (.db) file(s) or rotated directory.",
+        ),
+    ] = None,
+    pg_dsn_env: Annotated[
+        str | None,
+        typer.Option(
+            "--pg-dsn-env",
+            help="Environment variable name holding a read-only PostgreSQL DSN (no raw passwords on argv).",
+        ),
+    ] = None,
+    jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--jsonl",
+            help="Seekable regular JSONL export file produced from ledger_entries (row_to_json).",
+        ),
+    ] = None,
+    schema: Annotated[
+        str | None,
+        typer.Option(
+            "--schema",
+            help="PostgreSQL schema name (default 'kest' when a PostgreSQL source is supplied).",
+        ),
+    ] = None,
+    witness_schema: Annotated[
+        str | None,
+        typer.Option(
+            "--witness-schema",
+            help="PostgreSQL schema name for --witness-pg-dsn-env (defaults to effective --schema).",
+        ),
+    ] = None,
+    agent_id: Annotated[
+        str | None,
+        typer.Option(
+            "--agent-id",
+            help="Scope PostgreSQL/JSONL verification to a single agent_id partition.",
+        ),
+    ] = None,
+    session_id: Annotated[
+        str | None,
+        typer.Option(
+            "--session-id",
+            help="Scope PostgreSQL/JSONL verification to a single session_id.",
+        ),
+    ] = None,
+    since: Annotated[
+        int | None,
+        typer.Option(
+            "--since",
+            help="Inclusive lower created_at_utc Unix-seconds bound (sets completeness_scope=intra_session_only).",
+        ),
+    ] = None,
+    until: Annotated[
+        int | None,
+        typer.Option(
+            "--until",
+            help="Inclusive upper created_at_utc Unix-seconds bound (sets completeness_scope=intra_session_only).",
+        ),
+    ] = None,
+    session_state_jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--session-state-jsonl",
+            help="Optional session_state JSONL export for active-head verification with --jsonl.",
+        ),
+    ] = None,
+    unpersisted_heads_jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--unpersisted-heads-jsonl",
+            help="Optional unpersisted_handoff_heads JSONL export (requires --session-state-jsonl).",
+        ),
+    ] = None,
     witness_ledger: Annotated[
         list[Path] | None,
         typer.Option(
@@ -110,11 +198,32 @@ def verify_cmd(
             help="Optional peer SQLite ledger(s) or directories for cross-service tail-truncation verification.",
         ),
     ] = None,
+    witness_pg_dsn_env: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--witness-pg-dsn-env",
+            help="Repeatable env var name holding a read-only witness PostgreSQL DSN.",
+        ),
+    ] = None,
+    witness_jsonl: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--witness-jsonl",
+            help="Repeatable seekable witness JSONL ledger export file.",
+        ),
+    ] = None,
+    witness_agent_id: Annotated[
+        list[str] | None,
+        typer.Option(
+            "--witness-agent-id",
+            help="Repeatable agent_id filter restricting candidate witness partitions on PG/JSONL.",
+        ),
+    ] = None,
     allow_archived_prefix: Annotated[
         bool,
         typer.Option(
             "--allow-archived-prefix",
-            help="Allow verification when earlier generations (including gen-000001) were archived and unlinked.",
+            help="Allow verification when earlier generations or partitions were archived.",
         ),
     ] = False,
     json_out: Annotated[
@@ -122,14 +231,126 @@ def verify_cmd(
         typer.Option("--json", help="Emit machine-readable verification summary on stdout."),
     ] = False,
 ) -> None:
-    """Verify SQLite ledger JWS signatures, per-session Merkle DAGs, and peer witness tails offline."""
-    try:
-        report, exit_code = verify_ledger_files(
-            ledger_path=ledger[0] if len(ledger) == 1 else ledger,
-            trust_bundle_path=trust_bundle,
-            witness_paths=witness_ledger or [],
-            allow_archived_prefix=allow_archived_prefix,
+    """Verify ledger JWS signatures, per-session Merkle DAGs, and peer witness tails.
+
+    Note: checking mutable session_state detects accidental partial exports and
+    active-session tail drops; whole-session deletion and full-database rollback
+    defense require external immutable log shipping.
+    """
+    primary_modes = (
+        (1 if ledger else 0)
+        + (1 if pg_dsn_env is not None else 0)
+        + (1 if jsonl is not None else 0)
+    )
+    if primary_modes != 1:
+        _abort_usage(
+            DevtoolsUsageError(
+                "Specify exactly one primary source: --ledger, --pg-dsn-env, or --jsonl"
+            )
         )
+        return
+
+    w_pg_envs = list(witness_pg_dsn_env or ())
+    w_jsonls = list(witness_jsonl or ())
+    w_sqlites = list(witness_ledger or ())
+    w_agents = list(witness_agent_id or ())
+    has_any_pg = pg_dsn_env is not None or bool(w_pg_envs)
+    has_any_pg_or_jsonl = has_any_pg or jsonl is not None or bool(w_jsonls)
+
+    if schema is not None and not has_any_pg:
+        _abort_usage(DevtoolsUsageError("--schema requires --pg-dsn-env or --witness-pg-dsn-env"))
+        return
+    if witness_schema is not None and not w_pg_envs:
+        _abort_usage(DevtoolsUsageError("--witness-schema requires --witness-pg-dsn-env"))
+        return
+    if w_agents and not has_any_pg_or_jsonl:
+        _abort_usage(DevtoolsUsageError("--witness-agent-id requires a PostgreSQL or JSONL source"))
+        return
+    if (since is not None or until is not None) and ledger is not None:
+        _abort_usage(
+            DevtoolsUsageError("--since/--until are valid only with --pg-dsn-env or --jsonl")
+        )
+        return
+    if since is not None and since < 0:
+        _abort_usage(DevtoolsUsageError("--since must be >= 0"))
+        return
+    if until is not None and until < 0:
+        _abort_usage(DevtoolsUsageError("--until must be >= 0"))
+        return
+    if since is not None and until is not None and since > until:
+        _abort_usage(DevtoolsUsageError("--since must be <= --until"))
+        return
+    if (agent_id is not None or session_id is not None) and ledger is not None:
+        _abort_usage(
+            DevtoolsUsageError(
+                "--agent-id/--session-id are valid only with --pg-dsn-env or --jsonl"
+            )
+        )
+        return
+    if (session_state_jsonl is not None or unpersisted_heads_jsonl is not None) and jsonl is None:
+        _abort_usage(
+            DevtoolsUsageError(
+                "--session-state-jsonl and --unpersisted-heads-jsonl require --jsonl"
+            )
+        )
+        return
+    if unpersisted_heads_jsonl is not None and session_state_jsonl is None:
+        _abort_usage(DevtoolsUsageError("--unpersisted-heads-jsonl requires --session-state-jsonl"))
+        return
+
+    try:
+        if ledger:
+            report, exit_code = verify_ledger_files(
+                ledger_path=ledger[0] if len(ledger) == 1 else ledger,
+                trust_bundle_path=trust_bundle,
+                witness_paths=w_sqlites,
+                witness_pg_dsn_envs=w_pg_envs,
+                witness_schema=witness_schema if witness_schema is not None else schema,
+                witness_jsonl_paths=w_jsonls,
+                witness_agent_ids=w_agents,
+                allow_archived_prefix=allow_archived_prefix,
+            )
+        elif pg_dsn_env is not None:
+            eff_schema = schema if schema is not None else "kest"
+            report, exit_code = verify_postgres_ledger(
+                pg_dsn_env=pg_dsn_env,
+                schema=eff_schema,
+                trust_bundle_path=trust_bundle,
+                agent_id=agent_id,
+                session_id=session_id,
+                since=since,
+                until=until,
+                witness_pg_dsn_envs=w_pg_envs,
+                witness_schema=witness_schema,
+                witness_jsonl_paths=w_jsonls,
+                witness_sqlite_paths=w_sqlites,
+                witness_agent_ids=w_agents,
+                allow_archived_prefix=allow_archived_prefix,
+            )
+        else:
+            if jsonl is None:
+                _abort_usage(
+                    DevtoolsUsageError(
+                        "Specify exactly one primary source: --ledger, --pg-dsn-env, or --jsonl"
+                    )
+                )
+                return
+            report, exit_code = verify_jsonl_ledger(
+                jsonl_path=jsonl,
+                trust_bundle_path=trust_bundle,
+                session_state_jsonl_path=session_state_jsonl,
+                unpersisted_heads_jsonl_path=unpersisted_heads_jsonl,
+                agent_id=agent_id,
+                session_id=session_id,
+                since=since,
+                until=until,
+                witness_pg_dsn_envs=w_pg_envs,
+                witness_schema=witness_schema if witness_schema is not None else schema,
+                witness_jsonl_paths=w_jsonls,
+                witness_sqlite_paths=w_sqlites,
+                witness_agent_ids=w_agents,
+                allow_archived_prefix=allow_archived_prefix,
+            )
     except DevtoolsUsageError as exc:
         _abort_usage(exc)
         return
@@ -141,6 +362,7 @@ def verify_cmd(
         typer.echo(
             f"ledger {status}: entries={report['verified_entries']} "
             f"sessions={report['sessions_verified']} segments={report['segments_verified']} "
+            f"scope={report.get('completeness_scope', 'intra_session_only')} "
             f"failures={len(report['failures'])}"
         )
     raise typer.Exit(code=exit_code)
@@ -148,20 +370,51 @@ def verify_cmd(
 
 @app.command("explain")
 def explain_cmd(
-    ledger: Annotated[
-        list[Path],
-        typer.Option(
-            ...,
-            "--ledger",
-            help="Path(s) to Kest SQLite ledger (.db) file(s) or rotated directory.",
-        ),
-    ],
     session_id: Annotated[
         str, typer.Option(..., "--session-id", help="Session identifier to explain.")
     ],
     trust_bundle: Annotated[
         Path, typer.Option(..., "--trust-bundle", help="Path to TrustBundle JSON.")
     ],
+    ledger: Annotated[
+        list[Path] | None,
+        typer.Option(
+            "--ledger",
+            help="Path(s) to Kest SQLite ledger (.db) file(s) or rotated directory.",
+        ),
+    ] = None,
+    pg_dsn_env: Annotated[
+        str | None,
+        typer.Option(
+            "--pg-dsn-env",
+            help="Environment variable name holding a read-only PostgreSQL DSN.",
+        ),
+    ] = None,
+    jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--jsonl",
+            help="Seekable regular JSONL export file produced from ledger_entries.",
+        ),
+    ] = None,
+    schema: Annotated[
+        str | None,
+        typer.Option("--schema", help="PostgreSQL schema name (default 'kest')."),
+    ] = None,
+    session_state_jsonl: Annotated[
+        Path | None,
+        typer.Option(
+            "--session-state-jsonl",
+            help="Optional session_state JSONL export for taint/CoI attribution with --jsonl.",
+        ),
+    ] = None,
+    agent_id: Annotated[
+        str | None,
+        typer.Option(
+            "--agent-id",
+            help="Optional agent_id filter when explaining PostgreSQL or JSONL ledgers.",
+        ),
+    ] = None,
     limit: Annotated[
         int | None,
         typer.Option("--limit", help="Maximum number of events to emit in the JSON events list."),
@@ -170,7 +423,7 @@ def explain_cmd(
         bool,
         typer.Option(
             "--allow-archived-prefix",
-            help="Allow explanation when earlier generations (including gen-000001) were archived and unlinked.",
+            help="Allow explanation when earlier generations or partitions were archived.",
         ),
     ] = False,
     json_out: Annotated[
@@ -178,15 +431,65 @@ def explain_cmd(
         typer.Option("--json", help="Emit bounded payload-free causal summary on stdout."),
     ] = False,
 ) -> None:
-    """Reconstruct an offline payload-free causal timeline for a Kest session."""
-    try:
-        payload, exit_code = explain_session(
-            ledger_path=ledger[0] if len(ledger) == 1 else ledger,
-            session_id=session_id,
-            trust_bundle_path=trust_bundle,
-            limit=limit,
-            allow_archived_prefix=allow_archived_prefix,
+    """Reconstruct a payload-free causal timeline for a Kest session."""
+    primary_modes = (
+        (1 if ledger else 0)
+        + (1 if pg_dsn_env is not None else 0)
+        + (1 if jsonl is not None else 0)
+    )
+    if primary_modes != 1:
+        _abort_usage(
+            DevtoolsUsageError(
+                "Specify exactly one primary source: --ledger, --pg-dsn-env, or --jsonl"
+            )
         )
+        return
+    if schema is not None and pg_dsn_env is None:
+        _abort_usage(DevtoolsUsageError("--schema requires --pg-dsn-env"))
+        return
+    if session_state_jsonl is not None and jsonl is None:
+        _abort_usage(DevtoolsUsageError("--session-state-jsonl requires --jsonl"))
+        return
+    if agent_id is not None and ledger is not None:
+        _abort_usage(DevtoolsUsageError("--agent-id requires --pg-dsn-env or --jsonl"))
+        return
+
+    try:
+        if ledger:
+            payload, exit_code = explain_session(
+                ledger_path=ledger[0] if len(ledger) == 1 else ledger,
+                session_id=session_id,
+                trust_bundle_path=trust_bundle,
+                limit=limit,
+                allow_archived_prefix=allow_archived_prefix,
+            )
+        elif pg_dsn_env is not None:
+            payload, exit_code = explain_postgres_session(
+                pg_dsn_env=pg_dsn_env,
+                schema=schema if schema is not None else "kest",
+                session_id=session_id,
+                trust_bundle_path=trust_bundle,
+                agent_id=agent_id,
+                limit=limit,
+                allow_archived_prefix=allow_archived_prefix,
+            )
+        else:
+            if jsonl is None:
+                _abort_usage(
+                    DevtoolsUsageError(
+                        "Specify exactly one primary source: --ledger, --pg-dsn-env, or --jsonl"
+                    )
+                )
+                return
+            payload, exit_code = explain_jsonl_session(
+                jsonl_path=jsonl,
+                session_id=session_id,
+                trust_bundle_path=trust_bundle,
+                agent_id=agent_id,
+                session_state_jsonl_path=session_state_jsonl,
+                limit=limit,
+                allow_archived_prefix=allow_archived_prefix,
+            )
     except DevtoolsUsageError as exc:
         _abort_usage(exc)
         return
@@ -200,6 +503,43 @@ def explain_cmd(
             f"denial={summary['denial_code']} first_untrusted={summary['first_untrusted_entry_id']}"
         )
     raise typer.Exit(code=exit_code)
+
+
+@db_app.command("schema")
+def db_schema_cmd(
+    backend: Annotated[
+        str,
+        typer.Option(..., "--backend", help="Target database backend ('postgres' only)."),
+    ],
+    schema: Annotated[
+        str,
+        typer.Option("--schema", help="PostgreSQL schema name (lowercase identifier)."),
+    ] = "kest",
+    partitioned: Annotated[
+        bool,
+        typer.Option(
+            "--partitioned",
+            help="Emit declarative PARTITION BY RANGE (created_at_utc) ledger_entries DDL with a DEFAULT partition.",
+        ),
+    ] = False,
+) -> None:
+    """Print idempotent SQL DDL for external Kest database provisioning."""
+    if backend == "sqlite":
+        _abort_usage(
+            DevtoolsUsageError(
+                "SQLite tables initialize automatically on SqliteCoalescedStore open; use --backend postgres"
+            )
+        )
+        return
+    if backend != "postgres":
+        _abort_usage(DevtoolsUsageError(f"Unsupported --backend {backend!r}; expected 'postgres'"))
+        return
+    try:
+        validate_pg_schema_name(schema)
+    except ValueError as exc:
+        _abort_usage(DevtoolsUsageError(str(exc)))
+        return
+    typer.echo(render_postgres_schema_sql(schema, partitioned=partitioned), nl=False)
 
 
 @manifest_app.command("verify")

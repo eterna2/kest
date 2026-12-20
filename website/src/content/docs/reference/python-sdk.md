@@ -5,7 +5,7 @@ description: Complete API reference for KestRuntime, BundleRing, KestSession, st
 
 The `kest-runtime` package is a pure backend Python SDK (`>=3.11,<3.16`) with zero CLI or development dependencies.
 
-> **Installation:** Install via the top-level meta-package (`pip install kest` or `"kest[fastapi,mcp,langgraph]"`) or directly via `pip install kest-runtime`. All top-level symbols below export identically from both `from kest import ...` and `from kest_runtime import ...`, while framework adapters import from `kest_runtime.adapters.*`.
+> **Installation:** Install via the top-level meta-package (`pip install kest` or `"kest[fastapi,mcp,langgraph,postgres]"`) or directly via `pip install kest-runtime` (`"kest-runtime[postgres]"` for `PostgresCoalescedStore`). All top-level symbols below export identically from both `from kest import ...` and `from kest_runtime import ...`, while framework adapters import from `kest_runtime.adapters.*`. `PostgresCoalescedStore` is lazily imported so base installs remain free of `psycopg`.
 
 ## Package Exports (`kest_runtime`)
 
@@ -35,6 +35,8 @@ from kest_runtime import (
     OtelLogExporterSink,
     OtlpHttpJsonLogSink,
     PermitState,
+    PostgresCoalescedStore,  # Lazy export; requires kest[postgres] / kest-runtime[postgres]
+    PruneResult,
     ResponseGateResult,
     RotationConfig,
     SegmentArtifact,
@@ -204,7 +206,7 @@ Two-slot immutable `CompiledBundle` manager supporting zero-downtime epoch rotat
 
 ---
 
-## `SqliteCoalescedStore` & `InMemoryCoalescedStore`
+## `SqliteCoalescedStore`, `PostgresCoalescedStore` & `InMemoryCoalescedStore`
 
 ### `SqliteCoalescedStore`
 
@@ -248,6 +250,54 @@ class SqliteCoalescedStore:
 | `read_session_entries(...)` | `async def read_session_entries(session_id: str, limit: int \| None = None) -> list[LedgerRecord]` | Reads a session's ledger entries ordered by `seq ASC` across all surviving local `gen-*.db` segments plus the active DB, honoring `limit`. |
 | `close(...)` | `async def close(timeout_seconds: float = 10.0) -> None` | Stops and drains background `ArchiveWorker`/`LedgerTailer` tasks, checkpoints WAL, closes SQLite and any owned HTTP client, and releases `.kest.lock`. |
 
+### `PostgresCoalescedStore` & `PruneResult`
+
+Stateless multi-replica PostgreSQL `14+` store implementing `SessionStateStore` and `LineageStore` (requires `kest[postgres]` / `kest-runtime[postgres]`, installing `psycopg[binary,pool]>=3.2`). Executes **zero DDL** at runtime; provision tables out-of-band via `kest db schema --backend postgres`.
+
+```python
+@dataclass(frozen=True)
+class PruneResult:
+    sessions_pruned: int
+    tombstones_pruned: int
+    jtis_pruned: int
+    handoff_heads_pruned: int
+    has_more: bool
+
+class PostgresCoalescedStore:
+    def __init__(
+        self,
+        pool: AsyncConnectionPool,
+        *,
+        schema: str = "kest",
+        agent_id: str | None = None,
+        worker_instance_id: str | None = None,
+        session_ttl_seconds: int = 86_400,
+        lease_ttl_seconds: int = 30,
+        custom_tombstone_ttl_seconds: int = 604_800,
+        lock_timeout_ms: int = 2000,
+        statement_timeout_ms: int = 5000,
+        max_retries: int = 3,
+        base_delay_seconds: float = 0.02,
+        max_delay_seconds: float = 0.25,
+        opportunistic_prune_cooldown_seconds: float | None = 60.0,
+        clock_override: Callable[[], int] | None = None,
+        telemetry: KestTelemetry | None = None,
+        owns_pool: bool = False,
+    ) -> None
+```
+
+Use `PostgresCoalescedStore.from_conninfo(conninfo, *, schema="kest", min_size=0, max_size=10, max_lifetime=600.0, pool_timeout=5.0, pool_kwargs=None, ...)` for DSN-managed pools (`owns_pool=True`, enforces `prepare_threshold=None` for transaction-mode poolers such as PgBouncer, Supavisor, and RDS Proxy), or inject a caller-owned `AsyncConnectionPool` (`owns_pool=False`) for IAM/OAuth token rotation.
+
+| Method | Signature / Returns | Description |
+| :--- | :--- | :--- |
+| `initialize()` | `async def initialize() -> None` | Opens an owned pool if needed, validates PostgreSQL `>= 14` and `kest_schema_version == 1`, and fails closed with scrubbed errors if unprovisioned or mismatched. |
+| `configure_identity(...)` | `def configure_identity(agent_id: str, worker_instance_id: str \| None = None, clock: Callable[[], int] \| None = None) -> None` | Binds single `agent_id` ownership (rejects rebinding to a different `agent_id` with `ValueError`). |
+| `check_readiness()` | `async def check_readiness() -> bool` | Executes a lightweight schema-version query for `/readyz` probes (scrubs error details into `health_status()["last_error"]`). |
+| `health_status()` | `def health_status() -> dict[str, Any]` | Synchronous snapshot (`backend`, `initialized`, `closed`, `owns_pool`, `schema`, `agent_id`, `last_prune_at_utc`, `last_error`, `pool_stats`). |
+| `prune_expired(...)` | `async def prune_expired(batch_size: int = 500) -> PruneResult` | Deletes expired hot-state rows using `FOR UPDATE SKIP LOCKED`, writes tiered `session_tombstones`, and advances monotonic `pruned_watermarks.max_pruned_created_utc`. |
+| `get_epoch_watermarks()` | `async def get_epoch_watermarks() -> tuple[int, int]` | Reads shared `(max_bundle_epoch, max_revocation_epoch)` for anti-rollback enforcement. |
+| `close()` | `async def close() -> None` | Marks store closed and closes the pool only when `owns_pool=True`. |
+
 ### `InMemoryCoalescedStore`
 
 Deterministic test store implementing `SessionStateStore` and `LineageStore` with full parity for expired-session sealing, tiered tombstones, and unpersisted handoff heads:
@@ -267,7 +317,7 @@ class InMemoryCoalescedStore:
 ```
 
 > **Breaking API Notes for Custom Integrations:**
-> 1. **Single-`agent_id` store ownership:** Binding a second distinct `agent_id` to an already-configured `SqliteCoalescedStore` (via `configure_identity()` or constructor vs. persisted `segment_meta.agent_id`) raises `ValueError` by default. Separate services must instantiate a dedicated `SqliteCoalescedStore` per `agent_id`; in-process child `KestRuntime` instances sharing a parent's store pass `bind_store_identity=False`.
+> 1. **Single-`agent_id` store ownership:** Binding a second distinct `agent_id` to an already-configured `SqliteCoalescedStore` or `PostgresCoalescedStore` (via `configure_identity()` or constructor vs. persisted `segment_meta.agent_id` on SQLite) raises `ValueError` by default. Separate services must instantiate a dedicated store instance per `agent_id` (multiple `PostgresCoalescedStore` instances may share the same injected `AsyncConnectionPool`); in-process child `KestRuntime` instances sharing a parent's `SqliteCoalescedStore` pass `bind_store_identity=False`.
 > 2. **Widened `SessionStateStore.get_snapshot(...)`:** `SessionStateStore.get_snapshot` now accepts optional keyword arguments `session_ttl_seconds: int | None = None` and `allow_unseen_handoff: bool = False` (passed with `allow_unseen_handoff=True` during `HandoffIn`). Any custom or mock `SessionStateStore` implementation must accept these keyword parameters.
 
 ---
@@ -418,9 +468,13 @@ class KestTelemetry:
 ### Methods
 
 - `start_eval_span() -> Iterator[tuple[Span, str]]`: context manager yielding `(span, trace_id)` on span `"kest.evaluate"` (`"0" * 32` when no active trace context).
-- `annotate_eval_span(span: Span, *, entry_id: str, root_hash: str, tip_hash: str, manifest_id: str, bundle_epoch: int, session_seq: int, event_kind: str, decision: str, denial_code: str | None, enforcement_mode: str, direction: str, kernel_eval_ms: float | None = None, store_commit_ms: float | None = None, quarantine_outcome: str | None = None) -> None`: sets the 10 `kest.*` span attributes (`kest.entry_id`, `kest.root_hash`, `kest.tip_hash`, `kest.manifest_id`, `kest.bundle_epoch`, `kest.session_seq`, `kest.event_kind`, `kest.decision`, `kest.denial_code`, `kest.enforcement_mode`), increments `kest_decisions_total`, updates `kest_bundle_epoch_current`, and records eval/commit histograms and optional `quarantine_outcome`.
-- `annotate_aborted_eval_span(span: Span, *, entry_id: str, denial_code: str, event_kind: str, direction: str, enforcement_mode: str, manifest_id: str = "", bundle_epoch: int | None = None, root_hash: str = "", tip_hash: str = "", session_seq: int = 0) -> None`: records pre-commit/store-aborted denials (such as `SESSION_LOCKED` or `LEDGER_WRITE_FAILED`) with `kest.decision = "Deny"` and increments `kest_decisions_total` without dropping the denial code.
+- `annotate_eval_span(span: Span, *, entry_id: str, root_hash: str, tip_hash: str, manifest_id: str, bundle_epoch: int, session_seq: int, event_kind: str, decision: str, denial_code: str | None, enforcement_mode: str, direction: str, kernel_eval_ms: float | None = None, store_commit_ms: float | None = None, quarantine_outcome: str | None = None, store_backend: str = "") -> None`: sets the 10 mandatory `kest.*` span attributes (`kest.entry_id`, `kest.root_hash`, `kest.tip_hash`, `kest.manifest_id`, `kest.bundle_epoch`, `kest.session_seq`, `kest.event_kind`, `kest.decision`, `kest.denial_code`, `kest.enforcement_mode`) plus optional `kest.store_backend`, increments `kest_decisions_total`, updates `kest_bundle_epoch_current`, and records eval/commit histograms and optional `quarantine_outcome`.
+- `annotate_aborted_eval_span(span: Span, *, entry_id: str, denial_code: str, event_kind: str, direction: str, enforcement_mode: str, manifest_id: str = "", bundle_epoch: int | None = None, root_hash: str = "", tip_hash: str = "", session_seq: int = 0, store_backend: str = "") -> None`: records pre-commit/store-aborted denials (such as `SESSION_LOCKED` or `LEDGER_WRITE_FAILED`) with `kest.decision = "Deny"`, optional `kest.store_backend`, and increments `kest_decisions_total` without dropping the denial code.
 - `record_store_error(store_name: str) -> None`: increments `kest_store_errors_total{store}`.
+- `record_reclaimed_late_arrival(store_name: str) -> None`: increments `kest_lease_reclaimed_late_arrivals_total{store}`.
+- `record_postgres_pool_wait(duration_ms: float) -> None`: records `kest_postgres_pool_wait_duration_ms{store="postgres"}`.
+- `record_postgres_tx_retry(sqlstate: str) -> None`: increments `kest_postgres_tx_retries_total{store="postgres", sqlstate}`.
+- `record_postgres_pruned_rows(table: str, count: int) -> None`: increments `kest_postgres_pruned_rows_total{store="postgres", table}` when `count > 0`.
 - `record_ledger_disk_state(*, disk_bytes: int, pressure_state: int, unarchived_segments: int, oldest_unarchived_age_seconds: float) -> None`: updates Phase A disk gauges (`pressure_state`: `0` = ok, `1` = soft_warn, `2` = hard_blocked).
 - `record_ledger_rotation() -> None` / `record_ledger_archive_attempt(*, outcome: str, duration_ms: float) -> None`: increments rotation and archive attempt/duration metrics.
 - `record_otlp_tailer_state(*, lag_entries: int, error_delta: int = 0, skipped_segments_delta: int = 0) -> None`: updates Phase B SIEM tailer lag, error, and skipped-segment metrics.
@@ -430,6 +484,7 @@ class KestTelemetry:
 - **Core (6):** `kest_kernel_eval_duration_ms`, `kest_store_commit_duration_ms`, `kest_decisions_total`, `kest_quarantine_returns_total`, `kest_bundle_epoch_current`, `kest_store_errors_total`
 - **Ledger Lifecycle — Phase A (7):** `kest_ledger_disk_bytes`, `kest_ledger_disk_pressure_state`, `kest_ledger_unarchived_segments`, `kest_ledger_oldest_unarchived_age_seconds`, `kest_ledger_rotations_total`, `kest_ledger_archive_attempts_total`, `kest_ledger_archive_duration_ms`
 - **SIEM Tailer — Phase B (3):** `kest_otlp_tailer_lag_entries`, `kest_otlp_tailer_errors_total`, `kest_otlp_tailer_skipped_segments_total`
+- **PostgreSQL & Lease Recovery (4):** `kest_postgres_pool_wait_duration_ms`, `kest_postgres_tx_retries_total`, `kest_postgres_pruned_rows_total`, `kest_lease_reclaimed_late_arrivals_total`
 
 ---
 

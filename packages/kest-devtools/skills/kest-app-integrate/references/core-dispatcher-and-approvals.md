@@ -28,6 +28,7 @@ TOOLS: dict[str, Callable[..., bytes]] = {
     "merge_pr": lambda pr: json.dumps({"merged": pr}).encode("utf-8"),
 }
 
+
 async def dispatch_tool(
     runtime: KestRuntime,
     session: KestSession,
@@ -101,17 +102,19 @@ approval_jws = kest_kernel.sign_jws_jcs(
     approval_kid,
     "EdDSA",
     approval_priv_pem,
-    json.dumps({
-        "schema_version": "2.0",
-        "kid": approval_kid,
-        "session_id": session.session_id,
-        "agent_id": "secops-triage",
-        "tool_id": "restart_service",
-        "args_sha256": args_sha,
-        "iat": now_utc,
-        "exp": now_utc + 300,
-        "jti": "appr-inc900-001",
-    }),
+    json.dumps(
+        {
+            "schema_version": "2.0",
+            "kid": approval_kid,
+            "session_id": session.session_id,
+            "agent_id": "secops-triage",
+            "tool_id": "restart_service",
+            "args_sha256": args_sha,
+            "iat": now_utc,
+            "exp": now_utc + 300,
+            "jti": "appr-inc900-001",
+        }
+    ),
 )
 
 async with runtime.guard(session, "restart_service", args, approval_jws=approval_jws) as permit:

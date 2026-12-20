@@ -15,7 +15,7 @@ export default defineConfig({
         alt: 'kest',
       },
       description:
-        'Enterprise runtime security & cryptographic lineage for Python AI agents. Pure-Rust policy kernel (Cedar 4.15 + Stage 1B invariants), signed manifests (EdDSA/ES256), and SQLite WAL Merkle DAGs.',
+        'Enterprise runtime security & cryptographic lineage for Python AI agents. Pure-Rust policy kernel (Cedar 4.15 + Stage 1B invariants), signed manifests (EdDSA/ES256), and SQLite WAL / PostgreSQL 14+ Merkle DAGs.',
       customCss: ['./src/styles/theme.css'],
       components: {
         SocialIcons: './src/components/StarlightSocialIcons.astro',
@@ -84,6 +84,7 @@ export default defineConfig({
                 { label: 'Shadow Mode, Rollout & Revocation', slug: 'guides/production-rollout' },
                 { label: 'Auditing, CI Gates & Forensics', slug: 'guides/auditing-and-forensics' },
                 { label: 'SQLite Ledger Operations', slug: 'guides/sqlite-ledger-operations' },
+                { label: 'PostgreSQL Stateless Deployments', slug: 'guides/postgres-deployments' },
                 { label: 'Bundled Agent Skills', slug: 'guides/agent-skills' },
                 { label: 'End-to-End Examples', slug: 'guides/examples' },
               ],

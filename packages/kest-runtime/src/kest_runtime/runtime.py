@@ -119,7 +119,7 @@ class KestRuntime:
                 configure_identity(
                     agent_id=self.agent_id,
                     worker_instance_id=self.worker_instance_id,
-                    clock=self.clock,
+                    clock=clock,
                 )
             set_segment_signer = getattr(store, "set_segment_signer", None)
             if callable(set_segment_signer):

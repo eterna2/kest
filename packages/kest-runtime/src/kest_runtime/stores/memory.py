@@ -75,8 +75,8 @@ class _MemoryTxBackend(TxBackend):
     def insert_inflight(self, rec: InflightIntentRecord) -> None:
         self._s._inflight[rec.entry_id] = rec
 
-    def delete_inflight(self, entry_id: str) -> None:
-        self._s._inflight.pop(entry_id, None)
+    def delete_inflight(self, entry_id: str) -> int:
+        return 1 if self._s._inflight.pop(entry_id, None) is not None else 0
 
     def is_jti_consumed(self, kind: str, jti: str, now_utc: int) -> bool:
         entry = self._s._consumed_jtis.get((kind, jti))
@@ -224,6 +224,8 @@ class _MemoryTxBackend(TxBackend):
 
 class InMemoryCoalescedStore:
     """In-memory SessionStateStore and LineageStore for deterministic unit testing."""
+
+    backend_name = "memory"
 
     def __init__(
         self,

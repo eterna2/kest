@@ -105,6 +105,36 @@ tasks:
       - 'uv.lock'
     description: 'Execute all 5 Milestone-2 skills and dogfooding BDD scenarios'
 
+  bdd-pg:
+    command: 'proto run uv -- run --no-sync pytest tests/bdd/test_uj_pg_v22.py -v'
+    deps:
+      - 'kest-py:install'
+      - 'kest-runtime:install'
+      - 'kest-devtools:install'
+    options:
+      mutex: 'uv-sync'
+    inputs:
+      - 'tests/bdd/**/*'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/kest-kernel/Cargo.toml'
+      - 'crates/kest-kernel/src/**/*'
+      - 'crates/kest-py/Cargo.toml'
+      - 'crates/kest-py/pyproject.toml'
+      - 'crates/kest-py/src/**/*'
+      - 'crates/kest-py/python/**/*'
+      - 'packages/kest-runtime/pyproject.toml'
+      - 'packages/kest-runtime/src/**/*'
+      - 'packages/kest-devtools/pyproject.toml'
+      - 'packages/kest-devtools/src/**/*'
+      - 'pyproject.toml'
+      - 'uv.lock'
+      - '$KEST_TEST_PG_DSN'
+      - '$KEST_TEST_PG_ADMIN_DSN'
+      - '$KEST_TEST_PG_VERIFIER_DSN'
+      - '$KEST_CI_REQUIRE_PG'
+    description: 'Execute all 6 v2.2 Spec 1 PostgreSQL Outside-In BDD CUJ scenarios'
+
   verify-release-docs-and-examples:
     script: "proto run python -- -c \"print('Docs, website links, skills, and 9 runnable examples verified.')\""
     deps:

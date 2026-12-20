@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "kest"
-version = "2.1.1"
+version = "2.2.0"
 description = "Kest v2 — Enterprise contextual policy, taint lineage, and cryptographic audit runtime for AI agents"
 readme = "README.md"
 requires-python = ">=3.11,<3.16"
@@ -24,18 +24,19 @@ classifiers = [
   "Topic :: Software Development :: Libraries :: Python Modules",
 ]
 dependencies = [
-  "kest-runtime>=2.1.0,<3.0.0",
+  "kest-runtime>=2.2.0,<3.0.0",
 ]
 
 [project.optional-dependencies]
-fastapi = ["kest-runtime[fastapi]>=2.1.0,<3.0.0"]
-mcp = ["kest-runtime[mcp]>=2.1.0,<3.0.0"]
-langgraph = ["kest-runtime[langgraph]>=2.1.0,<3.0.0"]
-cli = ["kest-devtools>=2.1.0,<3.0.0"]
-devtools = ["kest-devtools>=2.1.0,<3.0.0"]
+fastapi = ["kest-runtime[fastapi]>=2.2.0,<3.0.0"]
+mcp = ["kest-runtime[mcp]>=2.2.0,<3.0.0"]
+langgraph = ["kest-runtime[langgraph]>=2.2.0,<3.0.0"]
+postgres = ["kest-runtime[postgres]>=2.2.0,<3.0.0"]
+cli = ["kest-devtools>=2.2.0,<3.0.0"]
+devtools = ["kest-devtools>=2.2.0,<3.0.0"]
 all = [
-  "kest-runtime[all]>=2.1.0,<3.0.0",
-  "kest-devtools>=2.1.0,<3.0.0",
+  "kest-runtime[all]>=2.2.0,<3.0.0",
+  "kest-devtools>=2.2.0,<3.0.0",
 ]
 
 [project.urls]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import TYPE_CHECKING, Any
+
 from kest_runtime import (
     ArchiveSink,
     BundleRing,
@@ -25,6 +27,7 @@ from kest_runtime import (
     OtelLogExporterSink,
     OtlpHttpJsonLogSink,
     PermitState,
+    PruneResult,
     ResponseGateResult,
     RotationConfig,
     SegmentArtifact,
@@ -40,7 +43,21 @@ from kest_runtime import (
     get_active_permit,
 )
 
-__version__ = "2.1.1"
+if TYPE_CHECKING:
+    from kest_runtime.stores.postgres_store import PostgresCoalescedStore
+
+__version__ = "2.2.0"
+
+
+def __getattr__(name: str) -> Any:
+    if name == "PostgresCoalescedStore":
+        try:
+            from kest_runtime.stores.postgres_store import PostgresCoalescedStore as _PgStore
+        except ImportError as exc:
+            raise ImportError("Install kest[postgres] to use PostgresCoalescedStore") from exc
+        return _PgStore
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 __all__ = [
     "ArchiveSink",
@@ -67,6 +84,8 @@ __all__ = [
     "OtelLogExporterSink",
     "OtlpHttpJsonLogSink",
     "PermitState",
+    "PostgresCoalescedStore",
+    "PruneResult",
     "ResponseGateResult",
     "RotationConfig",
     "SegmentArtifact",
