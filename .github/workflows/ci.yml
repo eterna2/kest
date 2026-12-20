@@ -178,7 +178,7 @@ jobs:
           proto run uv -- run --python 3.15 --isolated --with "${wheels[0]}" --with mypy stubtest kest_kernel._kest_kernel --ignore-disjoint-bases --mypy-config-file pyproject.toml
 
   python-sdk-and-bdd:
-    name: Python SDK (>=85% Cov), DevTools, 38 BDD, PG17 & E2E
+    name: Python SDK (>=85% Cov), DevTools, 32 BDD & E2E
     runs-on: ubuntu-latest
     timeout-minutes: 25
     permissions:
