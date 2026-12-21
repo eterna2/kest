@@ -38,9 +38,9 @@ All runtimes are pinned in [`.prototools`](./.prototools) and orchestrated via [
 ## 3. Spec-Driven & Verification Workflows
 
 1. **Elephant-Goldfish Model (EGM v0.2.0 — `.agents/plugins/egm/`):**
-   - For new architecture/features: `/egm:egm-brainstorm` → `/egm:egm-draft` → `/egm:egm-review` → `/egm:egm-resolve`.
-   - Goldfish reviews MUST run in fresh, isolated subagent contexts (`invoke_subagent`).
-   - Do not modify published/approved specs silently; record changes or run `/egm:egm-drift-report docs/designs/`.
+   - **Proportional use:** For new architecture/features, run `/egm:egm-brainstorm` → `/egm:egm-draft` → `/egm:egm-review` → `/egm:egm-resolve`. For small tasks use `/egm:egm-lite` or direct TDD—do not force full specs on trivial bug fixes.
+   - **Strict Goldfish isolation:** Reviewers MUST run in fresh, zero-history subagent contexts reading only the target document and referenced files—never simulate a Goldfish review inside the drafting parent context. Keep review stages sequential; parallelize only reviewers within the same stage.
+   - **Spec hygiene:** Do not modify published/approved specs silently; record refinements or run `/egm:egm-drift-report docs/designs/`. Treat review feedback critically and justify skipped items.
 2. **Actor-Critic Review (Model Tiering):**
    - Separate implementation (**Actor**) from verification (**Critic**) using `.agents/agents/critic-auditor.md` (`model: pro` / Carbon for adversarial security & design audits; Neon for architecture synthesis; Hydrogen/`flash` for fast mechanical verification).
 3. **Test-Driven Development (TDD):**
