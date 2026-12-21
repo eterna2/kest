@@ -169,6 +169,9 @@ class _MemoryTxBackend(TxBackend):
     def insert_session_tombstone(
         self, session_id: str, sealed_at_utc: int, expires_at_utc: int
     ) -> None:
+        existing = self._s._session_tombstones.get(session_id)
+        if existing is not None and existing[1] > expires_at_utc:
+            return
         self._s._session_tombstones[session_id] = (sealed_at_utc, expires_at_utc)
 
     def get_unpersisted_handoff_head(self, session_id: str) -> tuple[str, int, str] | None:

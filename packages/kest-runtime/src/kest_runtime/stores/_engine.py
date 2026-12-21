@@ -41,6 +41,57 @@ def parse_generated_session_created_utc(session_id: str) -> int | None:
     return int(match.group(1))
 
 
+def validate_positive_int(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
+        raise ValueError(f"{name} must be a positive integer, got {value!r}")
+    return value
+
+
+def validate_nonneg_int(name: str, value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
+    return value
+
+
+def validate_no_nul(name: str, value: str) -> str:
+    if not isinstance(value, str) or "\x00" in value:
+        raise ValueError(f"{name} must be a string without NUL bytes")
+    return value
+
+
+def validate_identity_str(name: str, value: str) -> str:
+    if (
+        not isinstance(value, str)
+        or not value.strip()
+        or "\x00" in value
+        or len(value.encode("utf-8")) > 256
+    ):
+        raise ValueError(
+            f"{name} must be a non-empty string without NUL bytes and <= 256 UTF-8 bytes"
+        )
+    return value
+
+
+def compute_tombstone_expiry_pure(
+    session_id: str,
+    now_utc: int,
+    *,
+    session_ttl_seconds: int,
+    custom_tombstone_ttl_seconds: int,
+) -> tuple[int, int | None]:
+    """Return ``(tombstone_expires_at_utc, watermark_created_utc_or_none)``.
+
+    Generated session IDs use ``2 * session_ttl_seconds`` and only advance the
+    monotonic pruned watermark when ``parsed_created_utc <= now_utc`` so a
+    future-skewed ID cannot poison admission for healthy sessions.
+    """
+    created_utc = parse_generated_session_created_utc(session_id)
+    if created_utc is not None:
+        watermark_candidate = created_utc if created_utc <= now_utc else None
+        return (now_utc + 2 * session_ttl_seconds, watermark_candidate)
+    return (now_utc + custom_tombstone_ttl_seconds, None)
+
+
 def _extract_unverified_jws_payload(jws: str) -> dict[str, Any] | None:
     parts = jws.split(".")
     if len(parts) != 3:
@@ -805,6 +856,88 @@ def _inflight_conflict_zone(
     return False
 
 
+def is_bundle_rollback_pure(
+    bundle_epoch: int,
+    revocation_epoch: int,
+    max_bundle_epoch: int,
+    max_revocation_epoch: int,
+) -> bool:
+    return revocation_epoch < max_revocation_epoch or bundle_epoch + 1 < max_bundle_epoch
+
+
+def apply_deny_state_mutations_pure(
+    state: StoredSessionState,
+    mutations: dict[str, Any],
+) -> None:
+    if mutations.get("lock_session"):
+        state.is_locked = True
+    obs = mutations.get("added_observed_zones", [])
+    if obs:
+        state.observed_zones = _merge_observed_zones(state.observed_zones, obs)
+
+
+def has_coi_conflict_pure(
+    state: StoredSessionState,
+    active_inflight: list[InflightIntentRecord],
+    added_coi_locks: dict[str, str],
+    zone_to_coi: dict[str, str],
+    *,
+    added_observed_zones: list[str] | None = None,
+) -> bool:
+    coi_check = dict(added_coi_locks)
+    for z in added_observed_zones or ():
+        grp = zone_to_coi.get(z)
+        if grp is not None:
+            if grp in coi_check and coi_check[grp] != z:
+                return True
+            coi_check.setdefault(grp, z)
+    obs_conflict = any(
+        (grp := zone_to_coi.get(oz)) is not None and grp in coi_check and coi_check[grp] != oz
+        for oz in state.observed_zones
+    )
+    return obs_conflict or _inflight_conflict_zone(
+        active_inflight, coi_check, state.coi_locks, zone_to_coi
+    )
+
+
+def should_retry_taint_growth_pure(
+    snapshot: SessionSnapshotData,
+    state: StoredSessionState,
+    active_inflight: list[InflightIntentRecord],
+    scope_id: str,
+) -> bool:
+    step1_taints = _collect_lineage_taints(
+        snapshot.scope_taints,
+        snapshot.scope_parents,
+        snapshot.active_inflight,
+        scope_id,
+    )
+    cur_taints = _collect_lineage_taints(
+        state.scope_taints,
+        state.scope_parents,
+        active_inflight,
+        scope_id,
+    )
+    return not cur_taints.issubset(step1_taints)
+
+
+def exceeds_result_return_quota_pure(
+    state: StoredSessionState,
+    mutations: dict[str, Any],
+    max_quarantined_returns: int | None,
+    max_quarantined_return_bytes: int | None,
+) -> bool:
+    inc_ret = int(mutations.get("increment_quarantined_returns", 0))
+    inc_bytes = int(mutations.get("increment_quarantined_bytes", 0))
+    return (
+        max_quarantined_returns is not None
+        and state.quarantined_returns + inc_ret > max_quarantined_returns
+    ) or (
+        max_quarantined_return_bytes is not None
+        and state.quarantined_return_bytes + inc_bytes > max_quarantined_return_bytes
+    )
+
+
 class NeedRetryEvalError(Exception):
     """Signals Step 3 detected relevant scope taint growth requiring kernel re-eval."""
 
@@ -881,7 +1014,7 @@ def tx_commit_precall_reservation(
 
     # Check watermark invariants even if Step 2 didn't observe a concurrent bump
     max_be, max_re = backend.get_epoch_watermarks()
-    if revocation_epoch < max_re or bundle_epoch + 1 < max_be:
+    if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
         return _append_deny_and_upsert(
             backend,
             state,
@@ -903,11 +1036,7 @@ def tx_commit_precall_reservation(
 
     if effect.decision == "Deny":
         code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-        if mutations.get("lock_session"):
-            state.is_locked = True
-        obs = mutations.get("added_observed_zones", [])
-        if obs:
-            state.observed_zones = _merge_observed_zones(state.observed_zones, obs)
+        apply_deny_state_mutations_pure(state, mutations)
         return _append_deny_and_upsert(
             backend,
             state,
@@ -972,13 +1101,8 @@ def tx_commit_precall_reservation(
             )
 
     added_coi = dict(mutations.get("added_coi_locks", {}))
-    obs_conflict = any(
-        (grp := zone_to_coi.get(oz)) is not None and grp in added_coi and added_coi[grp] != oz
-        for oz in state.observed_zones
-    )
-    if effect.decision == "Allow" and (
-        obs_conflict
-        or _inflight_conflict_zone(active_inflight, added_coi, state.coi_locks, zone_to_coi)
+    if effect.decision == "Allow" and has_coi_conflict_pure(
+        state, active_inflight, added_coi, zone_to_coi
     ):
         return _append_deny_and_upsert(
             backend,
@@ -1000,21 +1124,10 @@ def tx_commit_precall_reservation(
         )
 
     # Retry kernel eval ONLY if ancestor/scope taints for egress/mutation grew since Step 1 read
-    if egress_or_mutation:
-        step1_taints = _collect_lineage_taints(
-            snapshot.scope_taints,
-            snapshot.scope_parents,
-            snapshot.active_inflight,
-            scope_id,
-        )
-        cur_taints = _collect_lineage_taints(
-            state.scope_taints,
-            state.scope_parents,
-            active_inflight,
-            scope_id,
-        )
-        if not cur_taints.issubset(step1_taints):
-            raise NeedRetryEvalError
+    if egress_or_mutation and should_retry_taint_growth_pure(
+        snapshot, state, active_inflight, scope_id
+    ):
+        raise NeedRetryEvalError
 
     # Commit ALLOW / ShadowAllow state reservation + write-ahead INTENT (or SHADOW_WOULD_DENY)
     state.state_version += 1
@@ -1027,7 +1140,9 @@ def tx_commit_precall_reservation(
 
     if effect.consumed_approval_jti is not None:
         jti_str, jti_exp = effect.consumed_approval_jti
-        backend.insert_consumed_jti("approval", jti_str, state.session_id, jti_exp + 60)
+        backend.insert_consumed_jti(
+            "approval", jti_str, state.session_id, max(jti_exp + 60, now_utc + 60)
+        )
 
     backend.set_epoch_watermarks(
         max(max_be, bundle_epoch),
@@ -1307,15 +1422,8 @@ def tx_commit_post_response(
 
     # Enforce conflict-only lock check before committing discovered Phase-2 COI lock
     added_coi = dict(mutations.get("added_coi_locks", {}))
-    obs_conflict = any(
-        (grp := zone_to_coi.get(oz)) is not None and grp in added_coi and added_coi[grp] != oz
-        for oz in state.observed_zones
-    )
-    if effect.decision == "Allow" and (
-        obs_conflict
-        or _inflight_conflict_zone(
-            remaining_active_inflight, added_coi, state.coi_locks, zone_to_coi
-        )
+    if effect.decision == "Allow" and has_coi_conflict_pure(
+        state, remaining_active_inflight, added_coi, zone_to_coi
     ):
         state.state_version += 1
         state.is_locked = True
@@ -1457,7 +1565,7 @@ def tx_commit_handoff_or_return(
     matched_rules = list(effect.matched_cedar_rule_ids)
 
     max_be, max_re = backend.get_epoch_watermarks()
-    if revocation_epoch < max_re or bundle_epoch + 1 < max_be:
+    if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
         return (
             _append_deny_and_upsert(
                 backend,
@@ -1486,11 +1594,7 @@ def tx_commit_handoff_or_return(
 
     if effect.decision == "Deny":
         code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-        if mutations.get("lock_session"):
-            state.is_locked = True
-        obs = mutations.get("added_observed_zones", [])
-        if obs:
-            state.observed_zones = _merge_observed_zones(state.observed_zones, obs)
+        apply_deny_state_mutations_pure(state, mutations)
         return (
             _append_deny_and_upsert(
                 backend,
@@ -1544,106 +1648,66 @@ def tx_commit_handoff_or_return(
             None,
         )
 
-    if action_kind == "HandoffIn":
-        added_coi = dict(mutations.get("added_coi_locks", {}))
-        added_obs = list(mutations.get("added_observed_zones", []))
-        coi_check = dict(added_coi)
-        for z in added_obs:
-            grp = zone_to_coi.get(z)
-            if grp is not None:
-                if grp in coi_check and coi_check[grp] != z:
-                    return (
-                        _append_deny_and_upsert(
-                            backend,
-                            state,
-                            entry_signer,
-                            entry_id=entry_id,
-                            scope_id=scope_id,
-                            action_kind=action_kind,
-                            code=DenialCode.CHINESE_WALL_CONFLICT,
-                            tool_id=None,
-                            zone_id=None,
-                            bundle_epoch=bundle_epoch,
-                            manifest_digest=manifest_digest,
-                            enforcement_mode=enforcement_mode,
-                            rule_ids=[f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-                            payload_sha256=payload_sha256,
-                            now_utc=now_utc,
-                            persist_session=persist_deny,
-                            is_new_unseen_chain=is_new_unseen_chain,
-                            session_ttl_seconds=session_ttl_seconds,
-                            trace_id=trace_id,
-                        ),
-                        state,
-                        None,
-                    )
-                coi_check.setdefault(grp, z)
-        obs_conflict = any(
-            (grp := zone_to_coi.get(oz)) is not None and grp in coi_check and coi_check[grp] != oz
-            for oz in state.observed_zones
+    if action_kind == "HandoffIn" and has_coi_conflict_pure(
+        state,
+        active_inflight,
+        dict(mutations.get("added_coi_locks", {})),
+        zone_to_coi,
+        added_observed_zones=list(mutations.get("added_observed_zones", [])),
+    ):
+        return (
+            _append_deny_and_upsert(
+                backend,
+                state,
+                entry_signer,
+                entry_id=entry_id,
+                scope_id=scope_id,
+                action_kind=action_kind,
+                code=DenialCode.CHINESE_WALL_CONFLICT,
+                tool_id=None,
+                zone_id=None,
+                bundle_epoch=bundle_epoch,
+                manifest_digest=manifest_digest,
+                enforcement_mode=enforcement_mode,
+                rule_ids=[f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
+                payload_sha256=payload_sha256,
+                now_utc=now_utc,
+                persist_session=persist_deny,
+                is_new_unseen_chain=is_new_unseen_chain,
+                session_ttl_seconds=session_ttl_seconds,
+                trace_id=trace_id,
+            ),
+            state,
+            None,
         )
-        if obs_conflict or _inflight_conflict_zone(
-            active_inflight, coi_check, state.coi_locks, zone_to_coi
-        ):
-            return (
-                _append_deny_and_upsert(
-                    backend,
-                    state,
-                    entry_signer,
-                    entry_id=entry_id,
-                    scope_id=scope_id,
-                    action_kind=action_kind,
-                    code=DenialCode.CHINESE_WALL_CONFLICT,
-                    tool_id=None,
-                    zone_id=None,
-                    bundle_epoch=bundle_epoch,
-                    manifest_digest=manifest_digest,
-                    enforcement_mode=enforcement_mode,
-                    rule_ids=[f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-                    payload_sha256=payload_sha256,
-                    now_utc=now_utc,
-                    persist_session=persist_deny,
-                    is_new_unseen_chain=is_new_unseen_chain,
-                    session_ttl_seconds=session_ttl_seconds,
-                    trace_id=trace_id,
-                ),
-                state,
-                None,
-            )
 
-    if action_kind == "ResultReturn":
-        inc_ret = int(mutations.get("increment_quarantined_returns", 0))
-        inc_bytes = int(mutations.get("increment_quarantined_bytes", 0))
-        if (
-            max_quarantined_returns is not None
-            and state.quarantined_returns + inc_ret > max_quarantined_returns
-        ) or (
-            max_quarantined_return_bytes is not None
-            and state.quarantined_return_bytes + inc_bytes > max_quarantined_return_bytes
-        ):
-            return (
-                _append_deny_and_upsert(
-                    backend,
-                    state,
-                    entry_signer,
-                    entry_id=entry_id,
-                    scope_id=scope_id,
-                    action_kind=action_kind,
-                    code=DenialCode.UPWARD_TAINT_REJECTED,
-                    tool_id=None,
-                    zone_id=None,
-                    bundle_epoch=bundle_epoch,
-                    manifest_digest=manifest_digest,
-                    enforcement_mode=enforcement_mode,
-                    rule_ids=[f"kest:invariant:{DenialCode.UPWARD_TAINT_REJECTED.value}"],
-                    payload_sha256=payload_sha256,
-                    now_utc=now_utc,
-                    trace_id=trace_id,
-                ),
+    if action_kind == "ResultReturn" and exceeds_result_return_quota_pure(
+        state, mutations, max_quarantined_returns, max_quarantined_return_bytes
+    ):
+        return (
+            _append_deny_and_upsert(
+                backend,
                 state,
-                None,
-            )
+                entry_signer,
+                entry_id=entry_id,
+                scope_id=scope_id,
+                action_kind=action_kind,
+                code=DenialCode.UPWARD_TAINT_REJECTED,
+                tool_id=None,
+                zone_id=None,
+                bundle_epoch=bundle_epoch,
+                manifest_digest=manifest_digest,
+                enforcement_mode=enforcement_mode,
+                rule_ids=[f"kest:invariant:{DenialCode.UPWARD_TAINT_REJECTED.value}"],
+                payload_sha256=payload_sha256,
+                now_utc=now_utc,
+                trace_id=trace_id,
+            ),
+            state,
+            None,
+        )
 
+    pending_pop_jti: tuple[str, int] | None = None
     if effect.consumed_pop_jti is not None:
         jti_str, jti_exp = effect.consumed_pop_jti
         if backend.is_jti_consumed("pop", jti_str, now_utc):
@@ -1672,19 +1736,9 @@ def tx_commit_handoff_or_return(
                 state,
                 None,
             )
-        if (
-            is_new_session
-            and parse_generated_session_created_utc(snapshot.session_id) is None
-            and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
-        ):
-            raise KestDeniedError(
-                DenialCode.LEDGER_WRITE_FAILED,
-                entry_id,
-                trace_id,
-                "session tombstones table saturated",
-            )
-        backend.insert_consumed_jti("pop", jti_str, state.session_id, jti_exp + 60)
-    elif (
+        pending_pop_jti = (jti_str, jti_exp)
+
+    if (
         is_new_session
         and parse_generated_session_created_utc(snapshot.session_id) is None
         and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
@@ -1763,6 +1817,12 @@ def tx_commit_handoff_or_return(
                 state,
                 None,
             )
+
+    if pending_pop_jti is not None:
+        jti_str, jti_exp = pending_pop_jti
+        backend.insert_consumed_jti(
+            "pop", jti_str, state.session_id, max(jti_exp + 60, now_utc + 60)
+        )
 
     state.state_version += 1
     _apply_state_mutations(state, mutations)
