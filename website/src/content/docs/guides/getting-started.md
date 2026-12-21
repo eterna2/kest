@@ -187,7 +187,6 @@ kest explain --ledger kest.db --session-id sess-minimal-001 --trust-bundle .kest
 ## Runnable Example & Next Steps
 
 - **Run the complete offline example:** [Minimal Quickstart](/examples/minimal-quickstart/) (`proto run uv -- run python examples/minimal-quickstart/main.py`)
-- **Single-host pod storage, rotation & SIEM tailing:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
-- **Stateless multi-replica PostgreSQL deployments:** [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
+- **Choose your production store (SQLite vs. PostgreSQL):** [Choosing a Store](/guides/choosing-a-store/) · [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) · [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
 - **Engineering Deep Dive:** [Anatomy of a Hardened DevSecOps Agent](/blog/anatomy-of-a-hardened-devsecops-agent/) · [Why We Built a Zero-IO Rust Kernel](/blog/why-we-built-a-zero-io-rust-kernel/)
 - **Next:** [2. Guarding Tools & Responses](/guides/guarding-tools-and-responses/) for every `guard()` argument, `ExecutionPermit` lifecycle, and Turn-1 tool freezing.

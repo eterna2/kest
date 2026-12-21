@@ -1,44 +1,58 @@
 ---
 title: PostgreSQL Stateless Deployments
-description: Deploy multi-replica Kest v2.2 agents and MCP servers on PostgreSQL 14+ behind transaction-mode poolers with zero runtime DDL, least-privilege roles, RLS, lease fencing, pruning, and external CDC/SIEM shipping.
+description: Deploy multi-replica Kest v2.2 agents and MCP servers on PostgreSQL 14+ behind transaction-mode poolers with zero runtime DDL, least-privilege roles, append-only triggers, RLS, lease fencing, SKIP LOCKED pruning, and external CDC/SIEM shipping.
 ---
 
-`PostgresCoalescedStore` lets multiple stateless Python agent or MCP server replicas share one PostgreSQL `14+` database without a `StatefulSet` or persistent volume claim (PVC). Agent pods run as Kubernetes `Deployment`s, Cloud Run services, or ECS tasks behind transaction-mode connection poolers (PgBouncer, Supavisor, RDS Proxy).
+`PostgresCoalescedStore` is Kest's **Tier 2 multi-replica stateless store**. It lets horizontally scaled Python agent pods or MCP server replicas share one PostgreSQL `14+` database—with zero PVCs—behind transaction-mode connection poolers (PgBouncer, Supavisor, RDS Proxy).
+
+> **Deciding between backends?** See [Choosing a Store: SQLite vs. PostgreSQL](/guides/choosing-a-store/) for the decision flowchart, shared coalesced-store guarantees, and migration checklist. For local development, CLI/edge agents, or `replicas: 1` PVC-pinned workers, use [`SqliteCoalescedStore`](/guides/sqlite-ledger-operations/).
 
 ---
 
-## 1. Production Architecture & Store Selection
+## 1. How `PostgresCoalescedStore` Works
 
-Choose your store backend based on workload topology:
+`PostgresCoalescedStore` runs **zero DDL** at runtime and never sets session-level `search_path`. Every SQL query qualifies tables explicitly as `{schema}.<table>` and runs under `READ COMMITTED` with `psycopg` v3 extended-query pipelining (`conn.pipeline()`).
 
-| Dimension | Tier 1: `SqliteCoalescedStore` | Tier 2: `PostgresCoalescedStore` |
+```text
+  Stateless Replicas (Pod A, Pod B, Pod C)
+        │  • Short tx via PgBouncer / Supavisor / RDS Proxy (prepare_threshold = None)
+        │  • set_config('lock_timeout', ..., true) & set_config('statement_timeout', ..., true)
+        ▼
+  PostgreSQL 14+ ({schema}.*)
+        ├── Lock order: pg_advisory_xact_lock (unseen seq=0 only) → SELECT ... FOR UPDATE
+        ├── Time authority: clock_timestamp() strictly post-lock
+        ├── Retries: bounded full-jitter for 40001 / 40P01 ONLY (never 23505)
+        ├── Hot state: session_state, inflight_intents, consumed_jtis, epoch_watermarks,
+        │              pruned_watermarks, session_tombstones, unpersisted_handoff_heads
+        └── Append-only audit log: ledger_entries (PK: created_at_utc, entry_id)
+              └── Platform owns: partitioning, HA/PITR backups, WAL CDC / Synced Tables
+```
+
+### Schema & Built-in Integrity Guards
+
+Typical commits take `2–3` SQL round-trips for existing non-JTI sessions (`+1` RTT with transaction-scoped injective length-prefixed `pg_advisory_xact_lock` on unseen `seq = 0` sessions; `+1` RTT when claiming `approval_jti` or `pop_jti`).
+
+| Table (`{schema}.*`) | Primary Key | Role & Guards |
 | :--- | :--- | :--- |
-| **Target Workloads** | Local dev, demos, CLI/desktop/edge agents, single-host VMs, `replicas: 1` pod-pinned workers | Multi-replica Kubernetes `Deployment`s, HPA autoscaling, Cloud Run, ECS, shared MCP servers |
-| **Compute Topology** | Single writer (`StatefulSet` or `strategy: Recreate` + `ReadWriteOnce` PVC) | Stateless replicas (zero PVCs, `RollingUpdate` safe) |
-| **Cross-Replica Security State** | Isolated per local file (no cross-pod sharing) | Shared taints, Chinese Wall locks, single-use `consumed_jtis`, `epoch_watermarks`, `PreCallIntent` leases |
-| **Ledger Retention & SIEM** | In-process `RotationConfig`, `ArchiveSink`, `backup_live_state()`, `LedgerTailer` | Database platform: declarative range partitioning, HA backups, WAL CDC / Synced Tables |
-| **Guide** | [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) | This guide |
+| `kest_schema_version` | `(singleton_id = 1)` | Version guard verified by `initialize()` and `check_readiness()` (`schema_version = 1`). |
+| `session_state` | `(agent_id, session_id)` | Live hot session state, taints, COI locks, pinned bundle digest/epoch, `root_hash`, `CHECK (>= 0)` bounds. |
+| `unpersisted_handoff_heads` | `(agent_id, session_id)` | Chain heads for denied unseen `HandoffIn` attempts (`next_seq >= 0`). |
+| `consumed_jtis` | `(agent_id, kind, jti)` | Single-use `pop` and `approval` replay guards (`CHECK (kind IN ('pop', 'approval'))`). |
+| `epoch_watermarks` | `(agent_id)` | Monotonic `max_bundle_epoch`, `max_revocation_epoch`, and `updated_at_utc` (`CHECK (>= 0)`). |
+| `pruned_watermarks` | `(agent_id)` | Monotonic `max_pruned_created_utc` sealing pruned generated session IDs (`CHECK (>= 0)`). |
+| `inflight_intents` | `(agent_id, entry_id)` | Active two-phase `PreCallIntent` leases (`worker_instance_id`, worst-case taints/zones). |
+| `session_tombstones` | `(agent_id, session_id)` | Sealed expired-session markers (monotonic `expires_at_utc`, preserves `sealed_at_utc` on shorter conflicts). |
+| `ledger_entries` | `(created_at_utc, entry_id)` | Append-only signed JWS audit ledger (`CHECK (seq >= 0)`; non-unique `(agent_id, session_id, seq)` and `(session_id, entry_id)` indexes). |
 
-### Hot Security State vs. Cold Audit Ledger
+> **Unsigned metadata vs. signed claims:** On `ledger_entries`, `agent_id`, `worker_instance_id`, and `trace_id` are unsigned operational metadata outside `LedgerEntryClaims`. Cryptographic signer identity is proven by `issuer_id` and `kid` inside `jws_compact`.
 
-Kest separates responsibilities cleanly between the in-process runtime and the PostgreSQL platform:
+### Why `23505` Does Not Retry
 
-- **Kest owns in-process:**
-  - Pure-Rust Stage 1A/1B/2 evaluation (`kest-kernel`).
-  - Short per-session `SELECT ... FOR UPDATE` row locks executed under `READ COMMITTED` with `psycopg` v3 extended-query pipelining (`conn.pipeline()`, typically `2–3` SQL round-trips per commit for existing non-JTI sessions; `+1` RTT with transaction-scoped `pg_advisory_xact_lock` on unseen `seq = 0` sessions; `+1` RTT when claiming `approval_jti` or `pop_jti`).
-  - Atomic single-use `consumed_jtis` claims that commit signed `DENY` audit entries (`APPROVAL_REPLAYED` / `TOKEN_ROLLBACK_DETECTED`) on replay.
-  - Two-phase `PreCallIntent` write-ahead leases and reclaimed-lease fencing (`DenialCode.EXECUTION_PERMIT_MISSING`).
-  - Monotonic per-agent `epoch_watermarks` (`max_bundle_epoch`, `max_revocation_epoch`) and out-of-band / opportunistic `FOR UPDATE SKIP LOCKED` hot-state pruning (`prune_expired()`).
-- **The database / cloud platform owns:**
-  - High availability, multi-AZ failover, and point-in-time recovery backups.
-  - Declarative range partitioning, cold export, and archival/retention of `ledger_entries`.
-  - Streaming committed `ledger_entries` to external immutable SIEM / WORM storage via WAL CDC or Databricks Lakebase Synced Tables. Kest intentionally runs **no** background SIEM polling loop inside PostgreSQL-backed pods so Cloud Run CPU freezes and Lakebase/Neon scale-to-zero work without idle queries.
-
-> **Stateless MCP servers:** Until cross-service MCP `Kest-Approval` / `Kest-Receipt` wire changes ship, multi-replica MCP servers share `PostgresCoalescedStore`, serializing concurrent calls on the same `(agent_id, session_id)` behind a short per-session PostgreSQL row lock.
+Because `ledger_entries` uses the partition-compatible composite PK `(created_at_utc, entry_id)`, retrying a unique violation (`23505`) after re-reading `clock_timestamp()` could silently insert a duplicate `entry_id` row across a Unix-second boundary. `PostgresCoalescedStore` retries **only** transient contention SQLSTATEs `40001` (serialization failure) and `40P01` (deadlock detected).
 
 ---
 
-## 2. Install, Provision Schema & Configure Least-Privilege Roles
+## 2. Installation, Provisioning & Durability Setup
 
 ### Install
 
@@ -56,7 +70,7 @@ The `postgres` extra installs `psycopg[binary,pool]>=3.2`. Base `kest` and `kest
 
 ### Zero-DDL Provisioning (`kest db schema`)
 
-Runtime pods **never** run DDL and **never** call session-level `SET search_path`. Every SQL query qualifies identifiers explicitly as `{schema}.<table>`. Provision the schema out-of-band using a migration role:
+Provision the schema out-of-band using a migration role (idempotent):
 
 ```bash
 # Standard schema (9 tables, schema_version = 1)
@@ -66,23 +80,9 @@ kest db schema --backend postgres --schema kest | psql "$MIGRATION_DSN"
 kest db schema --backend postgres --schema kest --partitioned | psql "$MIGRATION_DSN"
 ```
 
-| Table (`{schema}.*`) | Primary Key | Role |
-| :--- | :--- | :--- |
-| `kest_schema_version` | `(singleton_id)` | Version guard checked by `store.initialize()` (`schema_version = 1`). |
-| `session_state` | `(agent_id, session_id)` | Live hot session state, taints, COI locks, pinned bundle digest/epoch, `root_hash`. |
-| `unpersisted_handoff_heads` | `(agent_id, session_id)` | Chain heads for denied unseen `HandoffIn` attempts. |
-| `consumed_jtis` | `(agent_id, kind, jti)` | Single-use `pop` and `approval` replay guards. |
-| `epoch_watermarks` | `(agent_id)` | Monotonic `max_bundle_epoch` and `max_revocation_epoch`. |
-| `pruned_watermarks` | `(agent_id)` | Monotonic `max_pruned_created_utc` sealing pruned generated session IDs. |
-| `inflight_intents` | `(agent_id, entry_id)` | Active two-phase `PreCallIntent` leases (`worker_instance_id`, worst-case taints/zones). |
-| `session_tombstones` | `(agent_id, session_id)` | Sealed expired-session markers preventing reuse before TTL expiry. |
-| `ledger_entries` | `(created_at_utc, entry_id)` | Append-only signed JWS audit ledger (non-unique indexes `(agent_id, session_id, seq)` and `(session_id, entry_id)`). |
+### 3-Role Least-Privilege Grants & Append-Only Triggers
 
-> **Unsigned metadata vs. signed claims:** On `ledger_entries`, `agent_id`, `worker_instance_id`, and `trace_id` are unsigned operational metadata outside `LedgerEntryClaims`. Cryptographic signer identity is proven by `issuer_id` and `kid` inside `jws_compact`.
-
-### 3-Role Least-Privilege Grants
-
-`kest db schema` emits grant and RLS templates inside `--` SQL comments so piping directly into `psql` executes cleanly. Uncomment and apply three separate roles:
+`kest db schema` emits grant and RLS templates inside `--` SQL comments so piping directly into `psql` executes cleanly. Apply three separate roles:
 
 ```sql
 -- 1. Migration role owns schema `kest` and runs DDL above.
@@ -101,39 +101,43 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON
   TO kest_runtime_role;
 GRANT SELECT, INSERT ON kest.ledger_entries TO kest_runtime_role;
 REVOKE UPDATE, DELETE, TRUNCATE ON kest.ledger_entries FROM kest_runtime_role;
+-- Do NOT grant direct UPDATE/DELETE/TRUNCATE on child partitions to kest_runtime_role.
 
 -- 3. Verifier role (read-only audit for `kest verify` and `kest explain`):
 GRANT USAGE ON SCHEMA kest TO kest_verifier_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA kest TO kest_verifier_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA kest GRANT SELECT ON TABLES TO kest_verifier_role;
 ```
+
+> **Defense-in-depth append-only triggers:** `kest db schema` installs `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE` triggers calling `kest.ledger_entries_append_only_fn()` (`SECURITY INVOKER`, zero catalog lookups) so accidental or single-role mutations also raise `ledger_entries is append-only`. Table owners and superusers can still bypass triggers via `DETACH PARTITION`, `DROP TABLE`, `ALTER TABLE ... DISABLE TRIGGER`, `DROP TRIGGER`, `CREATE OR REPLACE FUNCTION`, or `session_replication_role = 'replica'`, so external immutable log shipping remains mandatory for privileged-rollback defense.
 
 ### Declarative Range Partitioning (`--partitioned`)
 
-PostgreSQL cannot convert a non-partitioned table in place. Passing `--partitioned` creates `ledger_entries` with `PARTITION BY RANGE (created_at_utc)` plus a `ledger_entries_default` catch-all partition so inserts succeed immediately. Add monthly child partitions ahead of time, then detach and export old months cleanly:
+PostgreSQL cannot convert a non-partitioned table in place. Passing `--partitioned` creates `ledger_entries` with `PARTITION BY RANGE (created_at_utc)` plus a `ledger_entries_default` catch-all partition (with its own `ledger_entries_default_no_truncate` trigger). PostgreSQL 14+ clones row-level `BEFORE UPDATE OR DELETE` triggers to child partitions, **not** statement-level `BEFORE TRUNCATE` triggers—attach one to every new monthly partition:
 
 ```sql
--- Create next month's partition before traffic rolls over (replace epoch bounds):
+-- Create next month's partition ahead of rollover (replace epoch bounds):
 CREATE TABLE IF NOT EXISTS kest.ledger_entries_2027_01
     PARTITION OF kest.ledger_entries
     FOR VALUES FROM (1798761600) TO (1801440000);
+CREATE OR REPLACE TRIGGER ledger_entries_2027_01_no_truncate
+    BEFORE TRUNCATE ON kest.ledger_entries_2027_01
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION kest.ledger_entries_append_only_fn();
 
--- Archive and detach an expired partition:
+-- Detach and archive an expired partition:
 -- Note: PostgreSQL rejects `DETACH PARTITION ... CONCURRENTLY` while a DEFAULT
--- partition (`ledger_entries_default`) exists. Either omit CONCURRENTLY (takes
--- a brief ACCESS EXCLUSIVE lock), or drain/drop `ledger_entries_default` first
--- once future monthly partitions are pre-created ahead of rollover.
+-- partition exists. Omit CONCURRENTLY (brief ACCESS EXCLUSIVE lock), or drain/drop
+-- `ledger_entries_default` first once future partitions are pre-created.
 ALTER TABLE kest.ledger_entries
     DETACH PARTITION kest.ledger_entries_2026_10;
--- Export kest.ledger_entries_2026_10 to JSONL / WORM storage, then drop when retention allows.
 ```
 
-After older partitions are detached, pass `--allow-archived-prefix` to `kest verify` and `kest explain` so surviving sessions starting at `seq > 0` verify cleanly.
-
-> **Prefer `runtime.new_session()` IDs:** Generated IDs embed their creation timestamp (`sess-<unix_sec_10d>-<hex32>`), allowing unseen-session checks to bound queries with `created_at_utc >= parsed_created_utc - 300` and prune older partitions. Custom opaque `session_id`s lack embedded timestamps and scan all active partitions on unseen-session probes.
+> **Prefer `runtime.new_session()` IDs:** Generated IDs embed their creation timestamp (`sess-<unix_sec_10d>-<hex32>`), allowing unseen-session checks to bound queries with `created_at_utc >= parsed_created_utc - 300` and prune older partitions. Custom opaque `session_id`s scan all active partitions on unseen-session probes.
 
 ### Optional DB-Enforced Multi-Agent RLS
 
-Agents sharing one `kest_runtime_role` rely on application-level `WHERE agent_id = %s` predicates. When untrusted agents share one schema and need database-enforced isolation, create one DB role per agent and bind Row Level Security (RLS) policies to server-authenticated `current_user` — **never** to client-settable custom GUCs such as `app.kest_agent_id`:
+When untrusted agents share one schema and need database-enforced isolation, create one DB role per agent and bind Row Level Security (RLS) policies to server-authenticated `current_user`—**never** to client-settable custom GUCs such as `app.kest_agent_id`:
 
 ```sql
 -- Apply to all 8 agent_id-keyed tables (excludes kest_schema_version):
@@ -142,24 +146,25 @@ CREATE POLICY kest_agent_isolation_ledger_entries ON kest.ledger_entries
     USING (agent_id = current_user) WITH CHECK (agent_id = current_user);
 
 -- MANDATORY on managed PostgreSQL (RDS/Aurora, Lakebase, Supabase, Neon):
--- Non-superuser roles typically cannot hold BYPASSRLS. Without a permissive
--- SELECT policy on all 8 tables, `kest verify` / `kest explain` vacuously read 0 rows.
+-- Non-superuser roles lack BYPASSRLS. Without a permissive SELECT policy on all
+-- 8 tables, `kest verify` / `kest explain` vacuously read 0 rows.
 CREATE POLICY kest_verifier_select_ledger_entries ON kest.ledger_entries
     FOR SELECT TO kest_verifier_role USING (true);
 ```
 
-`kest db schema --backend postgres` outputs the full commented set of 8 `kest_agent_isolation_<table>` policies and 8 companion `kest_verifier_select_<table>` policies. If DB role names cannot match `agent_id` strings verbatim, maintain a read-only mapping table owned by the migration role:
+`kest db schema --backend postgres` emits all 8 `kest_agent_isolation_<table>` policies and 8 companion `kest_verifier_select_<table>` policies. If DB role names cannot match `agent_id` strings verbatim, maintain a read-only mapping table owned by the migration role (`kest.kest_role_agents(db_role PRIMARY KEY, agent_id UNIQUE)`).
+
+### Server Timeout
+
+Prevent stalled or CPU-frozen serverless containers from holding per-session row locks indefinitely:
 
 ```sql
-CREATE TABLE kest.kest_role_agents (
-    db_role TEXT PRIMARY KEY,
-    agent_id TEXT NOT NULL UNIQUE
-);
+ALTER DATABASE kest_prod SET idle_in_transaction_session_timeout = '10s';
 ```
 
 ---
 
-## 3. Configuration, FastAPI Lifespan & Kubernetes `Deployment`
+## 3. Configuration & Production Wiring
 
 ### Constructor Parameters (`PostgresCoalescedStore`)
 
@@ -189,10 +194,13 @@ PostgresCoalescedStore(
 | :--- | :--- | :--- |
 | `from_conninfo(conninfo, ...)` | `min_size=0, max_size=10, max_lifetime=600.0, pool_timeout=5.0, pool_kwargs=None` | Convenience DSN factory (`owns_pool=True`). Enforces `prepare_threshold=None` and `open=False`; rejects overriding reserved pool keys (`conninfo`, `open`, `timeout`, `min_size`, `max_size`, `max_lifetime`). |
 | `owns_pool` | `False` (`True` in `from_conninfo`) | Keep `False` when injecting a caller-managed `AsyncConnectionPool` (e.g., IAM/OAuth token refresh) so `store.close()` leaves your pool open. |
-| `worker_instance_id` | `None` (resolves to `"kest-worker"`) | Pass pod/revision name (e.g., `os.environ.get("HOSTNAME")`). Explicit constructor values are never overwritten by `KestRuntime.from_bundle`. |
+| `worker_instance_id` | `None` (`"kest-worker"`) | Pass pod/revision name (e.g., `os.environ.get("HOSTNAME")`). Explicit constructor values are never overwritten by `KestRuntime.from_bundle(...)`. |
+| `session_ttl_seconds` / `lease_ttl_seconds` | `86_400` / `30` | Must be positive integers (rejects `bool` and `<= 0`). |
+| `custom_tombstone_ttl_seconds` | `604_800` | Tombstone retention for custom (non-`sess-<ts>-<hex>`) session IDs. |
 | `lock_timeout_ms` / `statement_timeout_ms` | `2000` / `5000` | Applied per transaction via `set_config(..., true)` (extended-query and pooler safe). |
-| `max_retries` / `base_delay_seconds` / `max_delay_seconds` | `3` / `0.02` / `0.25` | Bounded full-jitter retries for SQLSTATEs `23505`, `40001`, and `40P01`. `NeedRetryEvalError` and `KestDeniedError` bypass retries immediately. |
-| `opportunistic_prune_cooldown_seconds` | `60.0` (must be `>= 10.0` or `None`) | Runs one bounded `prune_expired()` inline after a committed write once the cooldown elapses. Set `None` when running an external pruning CronJob. |
+| `max_retries` / `base_delay_seconds` / `max_delay_seconds` | `3` / `0.02` / `0.25` | Bounded full-jitter retries for transient contention SQLSTATEs `40001` and `40P01`. Unique violations (`23505`), `NeedRetryEvalError`, and `KestDeniedError` fail fast without retry. |
+| `opportunistic_prune_cooldown_seconds` | `60.0` (`>= 10.0` or `None`) | Runs one bounded `prune_expired(batch_size=500)` inline after a committed write once the cooldown elapses. Set `None` when using a CronJob. |
+| `clock_override` | `None` | Keep `None` in production so transactions anchor to post-lock PostgreSQL `clock_timestamp()`. |
 | `telemetry` | `None` | Pass `KestTelemetry()` directly to `PostgresCoalescedStore`; `KestRuntime.__init__` does not overwrite store telemetry. |
 
 Caller-injected pools also have `conn.prepare_threshold = None` coerced automatically on connection acquire for transaction-mode pooler safety.
@@ -218,11 +226,9 @@ from kest import (
     SignerConfig,
 )
 
-# Pass a caller-owned AsyncConnectionPool (owns_pool=False) for AWS RDS IAM SigV4
-# or Databricks Lakebase OAuth token refresh — Kest embeds no cloud SDKs.
-# Keep cloud auth helper modules outside `kest audit static --target` (TID251), and
-# wrap background pool startup/token-refresh tasks in `internal_io_scope()` under
-# `kest audit runtime`.
+# Inject a caller-owned pool (owns_pool=False) for AWS RDS IAM SigV4 or Databricks
+# Lakebase OAuth token hooks—Kest embeds no cloud SDKs. Keep auth hooks outside
+# `kest audit static --target` (TID251) and wrap background refresh tasks in `internal_io_scope()`.
 pool = AsyncConnectionPool(
     conninfo=os.environ["KEST_PG_DSN"],
     min_size=0,                             # Preserves scale-to-zero on Lakebase / Neon
@@ -243,7 +249,7 @@ store = PostgresCoalescedStore(
     telemetry=telemetry,
     owns_pool=False,
 )
-# Alternative DSN-only setup (Kest creates and closes the pool with owns_pool=True):
+# Alternative DSN-only setup (Kest opens and closes the pool with owns_pool=True):
 # store = PostgresCoalescedStore.from_conninfo(
 #     os.environ["KEST_PG_DSN"], schema="kest", agent_id="research-agent", telemetry=telemetry
 # )
@@ -257,12 +263,11 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
         await store.initialize()
         yield
     finally:
-        await store.close()   # Marks store closed; does not close caller-owned pool
+        await store.close(timeout_seconds=10.0)  # Leaves caller-owned pool open
         await pool.close()
 
 
 app = FastAPI(lifespan=lifespan)
-# Load signed bundle strings and PKCS#8 PEM keys from your secret manager or mounted files.
 runtime = KestRuntime.from_bundle(
     trust_bundle_json,
     manifest_jws,
@@ -295,7 +300,6 @@ async def dispatch_tool(
 
 @app.get("/livez")
 def livez() -> dict[str, str]:
-    # Process liveness ONLY — never query PostgreSQL here.
     return {"status": "ok"}
 
 
@@ -306,8 +310,6 @@ async def readyz(response: Response) -> dict[str, Any]:
         response.status_code = 503
     return {"ready": ready, **store.health_status()}
 ```
-
-`store.health_status()` is synchronous and always returns 9 keys: `backend`, `initialized`, `closed`, `owns_pool`, `schema`, `agent_id`, `last_prune_at_utc`, `last_error` (scrubbed of `postgres(ql)://` DSN credentials, query tokens, `passfile`, `sslpassword`, `sslkey`, and auth headers), and `pool_stats`.
 
 ### Stateless Kubernetes `Deployment`
 
@@ -353,38 +355,59 @@ spec:
 
 ---
 
-## 4. Clock Authority, Lease Fencing, Pruning & External SIEM
+## 4. Health Probes (`/livez` vs. `/readyz`), Shutdown & Observability
 
-### Server Timeouts & Clock Authority
+Keep `/livez` DB-free so a transient database failover sheds traffic via `/readyz` instead of restarting every pod simultaneously.
 
-Set a database-level idle-in-transaction timeout so PostgreSQL automatically rolls back stalled transactions and releases per-session row locks if a serverless container (such as Cloud Run) freezes mid-transaction:
+- **`await store.check_readiness()`** returns `False` immediately before `initialize()` or while closing/closed; otherwise it executes a lightweight `kest_schema_version` query and scrubs any error into `last_error` (re-raising `KestDeniedError` if encountered).
+- **`await store.close(timeout_seconds=10.0)`** blocks new operations immediately (`_closing = True`), closes the pool only when `owns_pool=True`, and leaves `closed=False` if closing times out or is cancelled so callers can retry instead of leaking the pool.
 
-```sql
-ALTER DATABASE kest_prod SET idle_in_transaction_session_timeout = '10s';
-```
+### `health_status()` Keys (9 Keys)
 
-In production (`clock_override=None`), `KestRuntime` forwards raw `clock=None` to `store.configure_identity(...)`, so `PostgresCoalescedStore` evaluates `clock_timestamp()` **inside PostgreSQL strictly after acquiring the session lock**. All pods still require `±60s` NTP synchronization because `KestRuntime` evaluates JWS `exp`/`not_after` and generates `new_session()` IDs from pod wall clock.
+`store.health_status()` is synchronous and always returns 9 keys:
 
-### Cross-Replica Lease Recovery & Late-Worker Fencing
+| Key | Type | Meaning |
+| :--- | :--- | :--- |
+| `backend` | `"postgres"` | Store backend identifier. |
+| `initialized` | `bool` | `True` after `initialize()` validates server version and `kest_schema_version == 1`. |
+| `closed` | `bool` | `True` only after `close()` completes cleanly. |
+| `owns_pool` | `bool` | Whether `close()` closes the underlying `AsyncConnectionPool`. |
+| `schema` | `str` | Configured PostgreSQL schema name. |
+| `agent_id` | `str \| None` | Bound single-tenant `agent_id`. |
+| `last_prune_at_utc` | `int \| None` | Unix timestamp of the last completed `prune_expired()`. |
+| `last_error` | `str \| None` | Most recent error scrubbed of `postgres(ql)://` DSN credentials, query tokens, `passfile`, `sslpassword`, `sslkey`, and auth headers. |
+| `pool_stats` | `dict[str, Any]` | Snapshot from `pool.get_stats()` when exposed by the pool. |
 
-1. Before running a tool, Replica A commits a write-ahead `INTENT` entry and an `inflight_intents` row expiring at `now_utc + lease_ttl_seconds`.
-2. If Replica A stalls past `lease_expires_at_utc` (for example, during a Cloud Run CPU freeze), Replica B recovers the expired lease by applying conservative worst-case taints/COI locks and appending an `INDETERMINATE` entry.
-3. If Replica A later wakes up and calls `commit_post_response`, its fenced `DELETE ... FROM inflight_intents ... RETURNING entry_id` returns `0` rows (or `session_state` is absent). Replica A rolls back and raises `DenialCode.EXECUTION_PERMIT_MISSING` with **no** extra ledger row, incrementing `kest_lease_reclaimed_late_arrivals_total{store="postgres"}` without incrementing `kest_store_errors_total`.
-4. Unrecovered expired peer leases remain included in post-response Chinese Wall conflict checks until recovery runs, preventing concurrent `POST_RESPONSE_ZONE_VIOLATION` races.
+- **OpenTelemetry metrics** (pass the same `KestTelemetry()` instance to both `PostgresCoalescedStore` and `KestRuntime.from_bundle(...)`; `CoalescedCommitCoordinator` emits the `kest.store_backend="postgres"` span attribute and `kest_lease_reclaimed_late_arrivals_total` via runtime telemetry):
+  - `kest_postgres_pool_wait_duration_ms{store="postgres"}`
+  - `kest_postgres_tx_retries_total{store="postgres",sqlstate}`
+  - `kest_postgres_pruned_rows_total{store="postgres",table}`
+  - `kest_lease_reclaimed_late_arrivals_total{store="postgres"}` (runtime telemetry; does not increment `kest_store_errors_total`)
+  - `kest_store_errors_total{store="postgres"}`
+
+---
+
+## 5. Maintenance: Pruning, Lease Recovery & Platform SIEM
 
 ### Hot-State Pruning (`prune_expired`)
 
-`PostgresCoalescedStore` never runs inline `lazy_prune()` inside hot authorization transactions and never spawns background timer loops:
+`PostgresCoalescedStore` never runs inline `lazy_prune()` inside hot authorization transactions and spawns zero background timer loops:
 
-- **Default (opportunistic inline):** After a committed `commit_precall_reservation`, `commit_post_response`, or `commit_handoff_or_return`, if `opportunistic_prune_cooldown_seconds` (`60.0s` default) has elapsed, one bounded `prune_expired(batch_size=500)` runs inline via `FOR UPDATE SKIP LOCKED`. Pruning errors are scrubbed and recorded via `kest_store_errors_total{store="postgres"}` without failing the already-committed call (except `EXECUTION_PERMIT_MISSING`, which is re-raised). Idle pods emit zero queries.
-- **Dedicated CronJob:** Set `opportunistic_prune_cooldown_seconds=None` on serving pods and run a scheduled job looping until drained:
+- **Default (opportunistic inline):** After a committed write, if `opportunistic_prune_cooldown_seconds` (`60.0s` default) has elapsed, one bounded `prune_expired(batch_size=500)` runs via `FOR UPDATE SKIP LOCKED`. Pruning errors are scrubbed and recorded via `kest_store_errors_total{store="postgres"}` without failing the already-committed call (except `EXECUTION_PERMIT_MISSING`, which is re-raised). Idle pods emit zero queries.
+- **Dedicated CronJob:** Set `opportunistic_prune_cooldown_seconds=None` on serving pods and loop until drained:
   ```python
   while True:
       res = await store.prune_expired(batch_size=500)
       if not res.has_more:
           break
   ```
-- Expired `session_state` rows (having no unresolved `inflight_intents`, including expired leases awaiting `INDETERMINATE` recovery) move into `session_tombstones` with tiered TTLs (`2 * session_ttl_seconds` for generated IDs; `custom_tombstone_ttl_seconds` default `604_800` for custom IDs) and advance `pruned_watermarks.max_pruned_created_utc` only for generated IDs with `parsed_created_utc <= now_utc`.
+
+Expired `session_state` rows (with zero unresolved `inflight_intents`) move into `session_tombstones` using tiered TTLs (`2 * session_ttl_seconds` for generated IDs; `custom_tombstone_ttl_seconds` for custom IDs) and advance `pruned_watermarks.max_pruned_created_utc` only when `parsed_created_utc <= now_utc`.
+
+### Clock Authority & Cross-Replica Lease Recovery
+
+- In production (`clock_override=None`), every store transaction evaluates `clock_timestamp()` **strictly after acquiring the session lock**. Keep pod NTP synchronized within `±60s` because `KestRuntime` evaluates JWS `exp`/`not_after` and generates `new_session()` IDs from pod wall clock.
+- If Replica A freezes past `lease_expires_at_utc`, Replica B reclaims the lease with conservative worst-case taints/COI locks and appends `INDETERMINATE`. When Replica A wakes up and calls `commit_post_response`, its fenced `DELETE FROM inflight_intents ... RETURNING entry_id` returns `0` rows, rolling back and raising `EXECUTION_PERMIT_MISSING` with no extra ledger row. Unrecovered expired peer leases stay included in post-response Chinese Wall checks until recovery runs.
 
 ### Managed-PostgreSQL Matrix & External SIEM Delegation
 
@@ -398,30 +421,56 @@ In production (`clock_override=None`), `KestRuntime` forwards raw `clock=None` t
 
 If your platform does not use WAL CDC or Synced Tables, poll `WHERE created_at_utc >= watermark - overlap` and deduplicate downstream on `entry_id`.
 
-### OpenTelemetry Metrics & Span Attributes
+---
 
-Attach `telemetry=KestTelemetry()` to both `PostgresCoalescedStore` and `KestRuntime.from_bundle(...)` to emit:
+## 6. Verification & Forensics (`kest verify` & `kest explain`)
 
-- **Span attribute:** `kest.store_backend="postgres"` on `kest.evaluate` spans.
-- **PostgreSQL & lease metrics:** `kest_postgres_pool_wait_duration_ms{store="postgres"}`, `kest_postgres_tx_retries_total{store="postgres",sqlstate}`, `kest_postgres_pruned_rows_total{store="postgres",table}`, `kest_lease_reclaimed_late_arrivals_total{store="postgres"}`, and `kest_store_errors_total{store="postgres"}`.
+Verify directly against a read-only `kest_verifier_role` DSN (runs in a single `REPEATABLE READ READ ONLY` transaction with `prepare_threshold=None`) or offline from consistent JSONL exports:
+
+```bash
+# Direct read-only PostgreSQL verification
+kest verify \
+  --pg-dsn-env KEST_VERIFIER_DSN \
+  --schema kest \
+  --trust-bundle ./trust_bundle.json \
+  --json
+
+# After detaching older partitions
+kest verify \
+  --pg-dsn-env KEST_VERIFIER_DSN \
+  --schema kest \
+  --trust-bundle ./trust_bundle.json \
+  --allow-archived-prefix \
+  --json
+
+# Disambiguate agent_id when multiple agents share a session_id after handoff_in
+kest explain \
+  --pg-dsn-env KEST_VERIFIER_DSN \
+  --schema kest \
+  --agent-id research-agent \
+  --session-id sess-1797656920-a1b2c3... \
+  --trust-bundle ./trust_bundle.json \
+  --json
+```
+
+See [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) for the single-transaction `psql` JSONL export snippet, `--witness-pg-dsn-env` / `--witness-jsonl` cross-mode checks, and `completeness_scope: "active_heads_checked"` details.
 
 ---
 
-## 5. Common Pitfalls
+## 7. Common Pitfalls & Related References
 
-- **Enabling RLS without `kest_verifier_select_<table>` policies:** Managed PostgreSQL non-superusers lack `BYPASSRLS`, so `kest verify` and `kest explain` silently read `0` rows unless the verifier role has explicit `FOR SELECT TO kest_verifier_role USING (true)` policies on all 8 `agent_id`-keyed tables.
-- **Wiring `check_readiness()` to `/livez`:** A transient database failover will restart every healthy pod simultaneously instead of shedding traffic until PostgreSQL recovers. Always keep `/livez` DB-free and wire `check_readiness()` to `/readyz`.
-- **Sharing one `PostgresCoalescedStore` instance across multiple `agent_id`s:** `configure_identity()` rejects binding a second distinct `agent_id` with `ValueError`. Instantiate one `PostgresCoalescedStore` per `agent_id` (multiple stores can share the same injected `AsyncConnectionPool`).
-- **Using session-level `SET search_path` or prepared statements behind poolers:** Transaction-mode poolers multiplex backend connections across clients. Rely on Kest's `{schema}.<table>` qualification and `prepare_threshold=None`.
-- **Using custom opaque `session_id`s on large partitioned tables:** Prefer `runtime.new_session()` so unseen-session probes include `created_at_utc` partition pruning.
-- **Putting cloud IAM/OAuth token-refresh helpers inside `kest audit static --target`:** Raw HTTP/cloud SDK imports inside scanned agent tool packages trigger `TID251`. Keep pool auth hooks outside the scanned agent package and wrap background refresh tasks in `internal_io_scope()` under `kest audit runtime`.
+- **Forgetting `BEFORE TRUNCATE` on new monthly partitions:** PostgreSQL 14+ does not clone statement-level `TRUNCATE` triggers from the parent `ledger_entries` table. Attach one to every new partition you create.
+- **Enabling RLS without `kest_verifier_select_<table>` policies:** Managed PostgreSQL non-superusers lack `BYPASSRLS`, so `kest verify` and `kest explain` silently read `0` rows without explicit `FOR SELECT TO kest_verifier_role USING (true)` policies on all 8 `agent_id`-keyed tables.
+- **Wiring `check_readiness()` to `/livez`:** A transient database failover will restart every healthy pod simultaneously. Keep `/livez` DB-free.
+- **Sharing one `PostgresCoalescedStore` instance across multiple `agent_id`s:** `configure_identity()` rejects binding a second `agent_id` with `ValueError`. Instantiate one store per `agent_id` (they may share one injected `AsyncConnectionPool`).
+- **Using session-level `SET search_path` or prepared statements behind poolers:** Transaction-mode poolers multiplex backend connections. Rely on Kest's `{schema}.<table>` qualification and `prepare_threshold=None`.
+- **Using custom opaque `session_id`s on large partitioned tables:** Prefer `runtime.new_session()` so unseen-session probes prune old partitions via `created_at_utc`.
+- **Putting cloud IAM/OAuth token-refresh helpers inside `kest audit static --target`:** Raw HTTP/cloud SDK imports trigger `TID251`. Keep pool auth hooks outside scanned agent packages and wrap background refresh tasks in `internal_io_scope()`.
 
----
+### Related References
 
-## Related References
-
-- [Shadow Mode, Rollout & Revocation](/guides/production-rollout/) — Fleet `BundleRing` rolling upgrades, zero-grace `revocation_epoch`, and production checklist.
-- [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) — Live `--pg-dsn-env` verification, `REPEATABLE READ READ ONLY` JSONL exports, witness checks, and `completeness_scope`.
+- [Choosing a Store: SQLite vs. PostgreSQL](/guides/choosing-a-store/) — Decision flowchart, shared guarantees, and SQLite → PostgreSQL migration path.
 - [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) — Single-host `SqliteCoalescedStore`, generation rotation, archival, and async SIEM tailing.
-- [Python SDK (`kest_runtime`)](/reference/python-sdk/) — Full `PostgresCoalescedStore`, `PruneResult`, and `KestTelemetry` reference.
-- [`kest` CLI Reference](/reference/cli/) — `kest db schema`, `kest verify`, and `kest explain` flags, JSON schemas, and exit codes.
+- [Shadow Mode, Rollout & Revocation](/guides/production-rollout/) — Fleet `BundleRing` rolling upgrades and zero-grace `revocation_epoch`.
+- [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) — JSONL snapshot exports, witness checks, and `completeness_scope`.
+- [Python SDK (`kest_runtime`)](/reference/python-sdk/) · [`kest` CLI Reference](/reference/cli/)

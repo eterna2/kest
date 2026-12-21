@@ -192,7 +192,6 @@ kest explain \
 
 - **Every CLI CI gate end-to-end (`dev-keygen`, `manifest verify`, `policy check`, `audit static`, `audit runtime`, `skills install`):** [CI Policy Check, Audits & Skills](/examples/ci-audit-and-policy-check/)
 - **Bidirectional `--witness-ledger` verification + `kest explain` canary check:** [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/) · [Enterprise Research Agent (E2E)](/examples/research-agent/)
-- **Multi-segment rotation, archival & cold-PVC restore:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
-- **Stateless multi-replica PostgreSQL setup & snapshot exports:** [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
+- **Choosing a store & backend operations:** [Choosing a Store (SQLite vs. PostgreSQL)](/guides/choosing-a-store/) · [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) · [PostgreSQL Stateless Deployments](/guides/postgres-deployments/)
 - **Engineering Deep Dive:** [Tamper-Evident Forensics with Merkle DAGs](/blog/tamper-evident-agent-forensics-merkle-dags/)
-- **Next:** [SQLite Ledger Operations](/guides/sqlite-ledger-operations/)
+- **Next:** [Choosing a Store: SQLite vs. PostgreSQL](/guides/choosing-a-store/)

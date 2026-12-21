@@ -83,7 +83,7 @@ except KestDeniedError as exc:
 
 ## Production Multi-Replica Deployment
 
-Run stateless MCP server replicas behind a load balancer using `PostgresCoalescedStore` rather than a `StatefulSet` PVC. Concurrent calls targeting the same `(agent_id, session_id)` serialize behind a short per-session PostgreSQL row lock, and single-use `pop_jti` / `approval_jti` replays are rejected across all replicas via `consumed_jtis`. See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
+Run stateless MCP server replicas behind a load balancer using `PostgresCoalescedStore` rather than a `StatefulSet` PVC. Concurrent calls targeting the same `(agent_id, session_id)` serialize behind a short per-session PostgreSQL row lock, and single-use `pop_jti` / `approval_jti` replays are rejected across all replicas via `consumed_jtis`. See [Choosing a Store](/guides/choosing-a-store/) and [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
 
 ## Common Pitfalls
 

@@ -97,7 +97,7 @@ pop_jws = await triage_rt.identity_verifier.sign_pop(
 
 ## Production Multi-Replica Deployment
 
-For horizontally scaled FastAPI services (`Deployment`, Cloud Run, ECS), back `KestRuntime` with `PostgresCoalescedStore` instead of local SQLite so every replica shares `consumed_jtis` (preventing cross-pod `Kest-PoP` replay), taints, Chinese Wall locks, and `epoch_watermarks`. Keep `/livez` DB-free and wire `/readyz` to `await store.check_readiness()`. See [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
+For horizontally scaled FastAPI services (`Deployment`, Cloud Run, ECS), back `KestRuntime` with `PostgresCoalescedStore` instead of local SQLite so every replica shares `consumed_jtis` (preventing cross-pod `Kest-PoP` replay), taints, Chinese Wall locks, and `epoch_watermarks`. Keep `/livez` DB-free and wire `/readyz` to `await store.check_readiness()`. See [Choosing a Store](/guides/choosing-a-store/) and [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
 
 ## Common Pitfalls
 

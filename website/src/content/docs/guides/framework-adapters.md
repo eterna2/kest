@@ -33,5 +33,5 @@ Kest keeps core policy evaluation in a pure-Rust kernel (`kest-kernel`) and ship
 ## Next Steps
 
 - Pick your stack guide above, or inspect exact constructor signatures in the [Adapters API Reference](/reference/adapters/).
-- Choose your production state store: [PostgreSQL Stateless Deployments](/guides/postgres-deployments/) (multi-replica) or [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) (single-host).
+- Choose your production state store: [Choosing a Store: SQLite vs. PostgreSQL](/guides/choosing-a-store/) ([SQLite](/guides/sqlite-ledger-operations/) · [PostgreSQL](/guides/postgres-deployments/)).
 - End-to-end multi-adapter blueprints: [Enterprise Research Agent (E2E)](/examples/research-agent/) and [Enterprise DevSecOps Agent (E2E)](/examples/devsecops-agent/).

@@ -452,7 +452,7 @@ Kest publishes **4 separate Python distributions** so production containers stay
 | [![PyPI - kest-devtools](https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools)](https://pypi.org/project/kest-devtools/) | `pip install "kest[cli]"` *(or `kest-devtools`)* | **Dev workstations & CI pipelines.** `kest` CLI (`verify`, `explain`, `manifest`, `policy check`, `audit static`/`runtime`, `dev-keygen`, `skills install`) + 3 bundled customer skills. |
 | [![PyPI - kest-kernel](https://img.shields.io/pypi/v/kest-kernel?label=kest-kernel)](https://pypi.org/project/kest-kernel/) | `pip install kest-kernel` *(auto-pulled)* | **Custom low-level runtimes only.** Compiled pure-data Rust/PyO3 `abi3-py311` wheel (`CompiledBundle`, `DenialCode`, JCS/Ed25519/ES256, Cedar 4.15, Merkle verifier) with zero I/O. |
 
-**Optional extras on `kest`:** `kest[fastapi]`, `kest[mcp]`, `kest[langgraph]`, `kest[postgres]`, `kest[cli]` (alias `kest[devtools]`), `kest[all]`.
+**Optional extras on `kest`:** `kest[fastapi]`, `kest[mcp]`, `kest[langgraph]`, `kest[postgres]`, `kest[cli]` (alias `kest[devtools]`), `kest[all]`. See [Choosing a Store: SQLite vs. PostgreSQL](https://kest.sh/guides/choosing-a-store/) to pick between single-host `SqliteCoalescedStore` and multi-replica `PostgresCoalescedStore`.
 
 **Built-in adapters (`kest_runtime.adapters.*`):**
 - **FastAPI / ASGI** (`kest_runtime.adapters.fastapi`): `KestMiddleware`, `get_current_session`
