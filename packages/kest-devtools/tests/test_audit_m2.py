@@ -177,6 +177,7 @@ def test_audit_static_detects_unwrapped_and_reward_hacking(tmp_path: Path) -> No
         "fail_open_excepts",
         "unguarded_permits",
         "missing_max_depth",
+        "tool_classifications",
         "findings",
     }
     assert bad_out["unwrapped_tools"] >= 1
@@ -304,6 +305,8 @@ def test_audit_static_detects_unwrapped_and_reward_hacking(tmp_path: Path) -> No
     assert clean_out["fail_open_excepts"] == []
     assert clean_out["unguarded_permits"] == []
     assert clean_out["missing_max_depth"] == []
+    assert isinstance(clean_out["tool_classifications"], list)
+    assert clean_out["tool_classifications"]
     assert clean_out["findings"] == []
 
 

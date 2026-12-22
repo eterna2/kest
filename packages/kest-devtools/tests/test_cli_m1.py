@@ -666,8 +666,10 @@ def test_starter_template_fixtures_evaluate_cleanly(tmp_path: Path) -> None:
         "research-allow-public-read": None,
         "research-deny-lethal-trifecta": kest_kernel.DenialCode.LETHAL_TRIFECTA_BLOCK,
         "research-deny-chinese-wall": kest_kernel.DenialCode.CHINESE_WALL_CONFLICT,
+        "research-deny-unchartered-subagent": kest_kernel.DenialCode.SUBAGENT_UNCHARTERED,
         "secops-allow-internal-logs": None,
         "secops-deny-confused-deputy-iam": kest_kernel.DenialCode.CONFUSED_DEPUTY_BLOCK,
+        "secops-deny-unchartered-subagent": kest_kernel.DenialCode.SUBAGENT_UNCHARTERED,
     }
     now_utc = 1_700_000_000
     for tpl_name in ("research", "devsecops"):

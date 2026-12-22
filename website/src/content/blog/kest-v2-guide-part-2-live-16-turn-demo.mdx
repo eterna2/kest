@@ -24,9 +24,11 @@ For every turn below, we follow the exact same **Expect → Enter → Result →
   partLabel="Part 2 · Live Demo"
   title="Interactive 16-Turn Security Demo (Diff-Only Ledger)"
   duration="8m14s"
+  youtubeId="PbhEtB5R7CU"
+  channelHandle="@eterna2net"
   caption="Companion demo video (1280×720 16:9, mobile-friendly) walking turn by turn with Scenario Slate cards, live typing into the chat composer, real DuckDuckGo MCP + Docker PostgreSQL 17 execution, diff-only Ledger inspection, MERKLE VERIFIED audit, and signed JWS claims."
   chapters={[
-    { time: '00:04', label: 'Setup: Diff-Only Ledger & kest-mock-v1 adapter' },
+    { time: '00:00', label: 'Setup: Diff-Only Ledger & kest-mock-v1 adapter' },
     { time: '00:36', label: '01/16 · Baseline note & cross-partition handoff' },
     { time: '01:08', label: '02/16 · Quarantined researcher & clean send_email' },
     { time: '01:39', label: '03/16 · Kernel probe: SUBAGENT_UNCHARTERED' },
@@ -269,7 +271,7 @@ Click **`Verify Ledgers`** and **`Explain Session`**. Using a **read-only Postgr
 
 ## Integrating Kest Into Your Own Deep Agents App (5 Steps)
 
-The **`Guide`** tab inside the workbench summarizes the exact pattern from [`examples/openrouter-golden-e2e/app.py`](https://github.com/eterna2/kest/blob/main/examples/openrouter-golden-e2e/app.py):
+The **`Guide`** tab inside the workbench summarizes the exact pattern from [`examples/end-to-end/postgres-workbench/app.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/postgres-workbench/app.py):
 
 1. **Declare policy once** in `manifest.json` (tools, `coi_groups`, `quarantine_schemas`, `zone_mode`, agent charters) and `policy.cedar` (explicit `permit` + `forbid` rules).
 2. **Initialize `KestRuntime` over `PostgresCoalescedStore`** (or SQLite for single-node local runs), giving each isolated service partition its own `agent_id` and signer (`bind_store_identity=False` for in-process `CompiledSubAgent` sandboxes).
@@ -283,14 +285,14 @@ The **`Guide`** tab inside the workbench summarizes the exact pattern from [`exa
 
 ```powershell
 # 1. Start the workbench (Docker postgres:17-alpine + live DuckDuckGo MCP + Astro UI)
-proto run moon -- run openrouter-golden-e2e:serve
+proto run moon -- run postgres-workbench:serve
 
 # 2. Or run the full CLI golden test verifying all 10 denial codes
-proto run moon -- run openrouter-golden-e2e:test
+proto run moon -- run postgres-workbench:test
 
 # 3. Regenerate both 1280×720 narrated videos from checked-in prompts
-proto run uv -- run --with playwright --with edge-tts python -u examples/openrouter-golden-e2e/video/build_part1_guide.py
-proto run uv -- run --with playwright --with edge-tts python -u examples/openrouter-golden-e2e/video/build_part2_demo.py
+proto run uv -- run --with playwright --with edge-tts python -u examples/end-to-end/postgres-workbench/video/build_part1_guide.py
+proto run uv -- run --with playwright --with edge-tts python -u examples/end-to-end/postgres-workbench/video/build_part2_demo.py
 ```
 
-All narration prompts, Scenario Slate definitions, storyboard chapters, and VFX recording scripts are checked into [`examples/openrouter-golden-e2e/video/`](https://github.com/eterna2/kest/tree/main/examples/openrouter-golden-e2e/video). When you want to revisit the configuration model, jump back to **[Part 1: Configuring `manifest.json`, Policies &amp; Tools ←](/blog/kest-v2-guide-part-1-manifest-policies-and-tools/)**.
+All narration prompts, Scenario Slate definitions, storyboard chapters, and VFX recording scripts are checked into [`examples/end-to-end/postgres-workbench/video/`](https://github.com/eterna2/kest/tree/main/examples/end-to-end/postgres-workbench/video). When you want to revisit the configuration model, jump back to **[Part 1: Configuring `manifest.json`, Policies &amp; Tools ←](/blog/kest-v2-guide-part-1-manifest-policies-and-tools/)**.

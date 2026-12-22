@@ -10,7 +10,7 @@ Exact CLI JSON contracts, Stage 1B precedence, and CI audit triage rules matchin
 | `kest explain --json` | `session_id`, `events[*]`, `causal_summary` (`first_untrusted_entry_id`, `locked_coi_groups`, `denied_entry_id`, `denial_code`, `bundle_epoch_changes`, `session_state_complete`) | Missing session, `segment_meta` failure, or signature verification failure |
 | `kest manifest verify --json` | `valid`, `bundle_epoch`, `revocation_epoch`, `error_code` | Invalid signature, expired bundle/shadow window, or missing `--agent` |
 | `kest policy check --json` | `base_bundle_epoch`, `candidate_bundle_epoch`, `added_tools`, `added_zones`, `added_egress_classes`, `added_mutation_classes`, `increased_max_depth`, `widened_cedar_rules`, `fixture_results` | Fixture regression (`actual != expected`) or epoch downgrade |
-| `kest audit static --json` | `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `findings` | Any bypass, wildcard, fail-open handler, or unwrapped tool |
+| `kest audit static --json` | `unwrapped_tools`, `unclassified_tools`, `wildcard_findings`, `fail_open_excepts`, `unguarded_permits`, `missing_max_depth`, `tool_classifications`, `findings` | Any bypass, wildcard, fail-open handler, or unwrapped tool |
 
 *(Note: `explain` prefers `DENY` over `SHADOW_WOULD_DENY` when populating `causal_summary.denial_code`. `segment_chain_verified` is `null` for unrotated single-file `--ledger` runs and always `null` for `--pg-dsn-env` / `--jsonl` primary runs—even if a SQLite witness fails segment validation, which still populates `failures` and sets `merkle_verified: false`. On `--ledger` primary runs, it is `true`/`false` across rotated streams and witness segment checks.)*
 

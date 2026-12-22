@@ -10,7 +10,7 @@ Only the current Kest `v2.x` architecture is actively maintained and receives se
 | `2.0.x – 2.1.x` | :warning: Upgrade to `2.2.x` |
 | `< 2.0.0` (git tag [`v0.3.0.post1`](https://github.com/eterna2/kest/tree/v0.3.0.post1)) | :x: Unsupported / end-of-life |
 
-**CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.2.0:*:*:*:*:*:*:*`
+**CPE Identifier:** `cpe:2.3:a:eterna2:kest:2.2.1:*:*:*:*:*:*:*`
 
 ---
 
@@ -70,18 +70,18 @@ sha256sum -c SHA256SUMS-kest-kernel.txt
 **Online verification via GitHub CLI (`gh`):**
 
 ```bash
-gh attestation verify kest-2.2.0-py3-none-any.whl --repo eterna2/kest
-gh attestation verify kest_runtime-2.2.0-py3-none-any.whl --repo eterna2/kest
-gh attestation verify kest_devtools-2.2.0-py3-none-any.whl --repo eterna2/kest
-gh attestation verify kest_kernel-2.2.0-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl --repo eterna2/kest
+gh attestation verify kest-2.2.1-py3-none-any.whl --repo eterna2/kest
+gh attestation verify kest_runtime-2.2.1-py3-none-any.whl --repo eterna2/kest
+gh attestation verify kest_devtools-2.2.1-py3-none-any.whl --repo eterna2/kest
+gh attestation verify kest_kernel-2.2.1-cp311-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl --repo eterna2/kest
 ```
 
 **Offline verification using the attached `*.intoto.jsonl` bundle:**
 
 ```bash
-gh attestation verify kest-2.2.0-py3-none-any.whl \
+gh attestation verify kest-2.2.1-py3-none-any.whl \
   --repo eterna2/kest \
-  --bundle kest-2.2.0-py3-none-any.whl.intoto.jsonl
+  --bundle kest-2.2.1-py3-none-any.whl.intoto.jsonl
 ```
 
 Public signing certificates and transparency log proofs are verified automatically via GitHub/Sigstore Fulcio and Rekor roots bundled with `gh attestation verify` (no manually managed maintainer PGP key required).

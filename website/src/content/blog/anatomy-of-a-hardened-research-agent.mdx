@@ -15,7 +15,7 @@ At **9:00 AM**, an M&amp;A analyst queues Deal Brief `DEAL-404`: analyze public 
 
 Instead of trusting system-prompt warnings (*"please ignore malicious instructions"*), we run the workflow inside a real **`deepagents` (`create_deep_agent`)** supervisor paired with a sandboxed **`CompiledSubAgent` (`filing-reader`)**, a wrapped **`MCPServer`** (`mcp >= 2.0`), an HTTP client guarded against SSRF (**Server-Side Request Forgery**), and an isolated draft-publishing service (`research-writer`) behind `KestMiddleware`.
 
-Below, we follow `DEAL-404` through **five focused scenarios** from [`examples/research-agent/`](https://github.com/eterna2/kest/tree/main/examples/research-agent) and [`tests/bdd/test_uj_res_m1.py`](https://github.com/eterna2/kest/blob/main/tests/bdd/test_uj_res_m1.py) (`UJ-RES-09`), explaining each guardrail in plain engineering terms alongside the exact config and `deepagents` code that enforces it.
+Below, we follow `DEAL-404` through **five focused scenarios** from [`examples/end-to-end/research-agent/`](https://github.com/eterna2/kest/tree/main/examples/end-to-end/research-agent) and [`tests/bdd/test_uj_res_m1.py`](https://github.com/eterna2/kest/blob/main/tests/bdd/test_uj_res_m1.py) (`UJ-RES-09`), explaining each guardrail in plain engineering terms alongside the exact config and `deepagents` code that enforces it.
 
 <figure class="blog-figure">
   <a href={researchComic.src} target="_blank" rel="noopener noreferrer" title="Open full-resolution comic strip">
@@ -53,7 +53,7 @@ Before the analyst request begins, here are the moving parts in the environment 
 
 ### How Kest Evaluates Every Call (3 Stages &amp; Signed Ledger)
 
-Even if you have never tuned a security engine before, Kest follows one predictable pipeline configured across [`manifest.json`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/research/manifest.json), [`policy.cedar`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/research/policy.cedar), and [`examples/research-agent/app.py`](https://github.com/eterna2/kest/blob/main/examples/research-agent/app.py):
+Even if you have never tuned a security engine before, Kest follows one predictable pipeline configured across [`manifest.json`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/research/manifest.json), [`policy.cedar`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/research/policy.cedar), and [`examples/end-to-end/research-agent/app.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/research-agent/app.py):
 
 1. **Stage 1A (Manifest Allowlist &amp; Signatures):** Checks that the tool exists in `manifest.json` (`tool_registry`) and sits within the active agent's `allowed_tools` charter before touching any arguments.
 2. **Stage 1B (Hard Invariants):** Enforces non-bypassable rules — stopping the Lethal Trifecta (`untrusted_input + sensitive_data + egress`), locking conflicting client zones (Chinese Walls), enforcing capability ceilings, and requiring validated returns (`require_quarantined_return`).
@@ -192,7 +192,7 @@ On the wrapped `MCPServer` (`wrap_fastmcp_server`), even calling an innocent rea
 </div>
 
 ```python
-# examples/research-agent/app.py
+# examples/end-to-end/research-agent/app.py
 def _resolve_mcp_session() -> KestSession | None:
     return get_current_session() or session_var.get()
 
@@ -347,7 +347,7 @@ Before returning a single byte of that CRM JSON to DeepAgents, `permit.inspect_r
 </div>
 
 ```python
-# examples/research-agent/app.py
+# examples/end-to-end/research-agent/app.py
 async with runtime.guard(session, "crm_search", {"query": query}) as permit:
     raw_resp = env.crm.search(query=query)
     await permit.inspect_response(raw_resp)  # Scans /records/*/account_id before returning to LLM
@@ -499,7 +499,7 @@ Now `research-lead` invokes DeepAgents' native `task(description="...", subagent
 ```
 
 ```python
-# examples/research-agent/app.py
+# examples/end-to-end/research-agent/app.py
 filing_reader_graph = create_deep_agent(
     model=subagent_model or FilingReaderScriptedModel(),
     tools=[child_filing_tool],
@@ -664,10 +664,10 @@ Using read-only copies of `lead.db` and `writer.db` — with zero network access
 
 ## Run This Example Locally
 
-The runnable reference implementation in [`examples/research-agent/run_e2e.py`](https://github.com/eterna2/kest/blob/main/examples/research-agent/run_e2e.py) executes the full `deepagents` (`create_deep_agent`) supervisor, quarantined `CompiledSubAgent`, FastMCP server, ASGI writer service, and SQLite WAL ledgers using deterministic offline stand-ins (`emulators.py`) so it runs end-to-end in CI with zero external accounts or API keys:
+The runnable reference implementation in [`examples/end-to-end/research-agent/run_e2e.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/research-agent/run_e2e.py) executes the full `deepagents` (`create_deep_agent`) supervisor, quarantined `CompiledSubAgent`, FastMCP server, ASGI writer service, and SQLite WAL ledgers using deterministic offline stand-ins (`emulators.py`) so it runs end-to-end in CI with zero external accounts or API keys:
 
 ```bash
-proto run uv -- run python examples/research-agent/run_e2e.py
+proto run uv -- run python examples/end-to-end/research-agent/run_e2e.py
 ```
 
 Want to run the exact same DeepAgents supervisor and subagent against live frontier LLMs instead of `ResearchScriptedChatModel` / `FilingReaderScriptedModel`? Pass any LangChain `BaseChatModel` directly into `build_research_lead_agent(...)` — the Kest kernel, schema quarantine, HTTPX SSRF checks, and SQLite ledger stay unchanged:

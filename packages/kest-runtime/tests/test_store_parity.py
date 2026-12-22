@@ -115,6 +115,9 @@ class _ParityPgBackend(_InMemoryPgBackend):
             if existing is not None and existing == (p[3], p[4]):
                 del self.jtis[key]
             return []
+        if "SELECT 1 FROM" in q and "ledger_entries" in q and "entry_id = %s" in q:
+            found = any(r[2] == p[0] and r[4] == p[1] and r[1] == p[2] for r in self.ledger)
+            return [(1,)] if found else []
         return super().handle(q, params)
 
 
@@ -1377,4 +1380,170 @@ async def test_update_epoch_watermarks_validation_and_migrated_check(tmp_path: P
             await mig_store.close()
     finally:
         await sq.close()
+        await pg.close()
+
+
+@pytest.mark.asyncio
+async def test_memory_validation_and_get_snapshot_kwonly_parity(tmp_path: Path) -> None:
+    for kw in (
+        "session_ttl_seconds",
+        "lease_ttl_seconds",
+        "custom_tombstone_ttl_seconds",
+        "max_unpersisted_handoff_heads",
+        "max_tombstone_rows",
+    ):
+        for bad in (0, -1, True):
+            with pytest.raises(ValueError, match=kw):
+                kwargs: dict[str, Any] = {kw: bad}
+                InMemoryCoalescedStore(**kwargs)
+
+    mem = InMemoryCoalescedStore()
+    sq = SqliteCoalescedStore(tmp_path / "kw.db", agent_id="agent-a")
+    pg, _ = await _make_pg_store()
+    await sq.initialize()
+    try:
+        for store in (mem, sq, pg):
+            with pytest.raises(TypeError):
+                await store.get_snapshot("sess-kw", "root", 1_700_000_000, 60)  # type: ignore[call-arg]
+    finally:
+        await sq.close()
+        await pg.close()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_acknowledge_archived_rejects_bad_hex_and_seal_pending(
+    tmp_path: Path,
+) -> None:
+    from kest_runtime.stores.base import RotationConfig
+
+    rot = RotationConfig(
+        segment_max_bytes=1024 * 1024,
+        soft_max_disk_bytes=2 * 1024 * 1024,
+        max_disk_bytes=4 * 1024 * 1024,
+    )
+    sq = SqliteCoalescedStore(
+        tmp_path / "ack.db",
+        agent_id="agent-a",
+        rotation=rot,
+        segment_signer=lambda _claims: "hdr.bdy.sig",
+    )
+    await sq.initialize()
+    try:
+        await sq.rotate_now()
+        with pytest.raises(ValueError, match="64-character hex digest"):
+            await sq.acknowledge_archived(1, "not-a-sha256")
+        sq._set_generation_reader_state(1, "seal_pending")
+        assert await sq.acknowledge_archived(1, "0" * 64) is False
+    finally:
+        await sq.close()
+
+
+@pytest.mark.asyncio
+async def test_sqlite_fresh_gen1_baseline_sentinel_survives_crash_window(
+    tmp_path: Path,
+) -> None:
+    from kest_runtime.stores.base import RotationConfig
+
+    db_path = tmp_path / "fresh.db"
+    rot = RotationConfig(
+        segment_max_bytes=1024 * 1024,
+        soft_max_disk_bytes=2 * 1024 * 1024,
+        max_disk_bytes=4 * 1024 * 1024,
+    )
+    sq = SqliteCoalescedStore(db_path, agent_id="agent-a", rotation=rot)
+    await sq.initialize()
+    gen1_path = db_path.parent / f"{db_path.name}.segments" / "gen-000001.db"
+    try:
+        # Simulate crash immediately after CURRENT flip before baseline hydration:
+        # fresh gen-000001 writes baseline_bytes=-1, never 0 (migrated-v2.0 sentinel).
+        def _set_neg_one() -> None:
+            conn = sq._ensure_conn_sync()
+            conn.execute("UPDATE segment_meta SET baseline_bytes = -1 WHERE singleton_id = 1")
+            conn.commit()
+
+        await sq._on_worker(_set_neg_one)
+    finally:
+        await sq.close()
+
+    sq2 = SqliteCoalescedStore(db_path, agent_id="agent-a", rotation=rot)
+    await sq2.initialize()
+    try:
+        with sqlite3.connect(str(gen1_path)) as c:
+            row = c.execute(
+                "SELECT baseline_bytes FROM segment_meta WHERE singleton_id = 1"
+            ).fetchone()
+        assert row is not None and int(row[0]) > 0
+        assert sq2._generation_baseline_bytes > 0
+    finally:
+        await sq2.close()
+
+
+@pytest.mark.asyncio
+async def test_has_entry_parity_and_rotated_sqlite(tmp_path: Path) -> None:
+    from kest_runtime.stores.base import RotationConfig
+
+    mem = InMemoryCoalescedStore()
+    sq = SqliteCoalescedStore(tmp_path / "he.db", agent_id="agent-a")
+    pg, _ = await _make_pg_store()
+    rot = RotationConfig(
+        segment_max_bytes=1024 * 1024,
+        soft_max_disk_bytes=2 * 1024 * 1024,
+        max_disk_bytes=4 * 1024 * 1024,
+    )
+    sq_rot = SqliteCoalescedStore(
+        tmp_path / "he_rot.db",
+        agent_id="agent-a",
+        rotation=rot,
+        segment_signer=lambda _claims: "hdr.bdy.sig",
+    )
+    await sq.initialize()
+    await sq_rot.initialize()
+    try:
+        sid = "sess-has-entry"
+        rec = LedgerRecord(
+            entry_id="ent-he-1",
+            session_id=sid,
+            seq=0,
+            parent_hashes=[],
+            event_kind="OUTCOME",
+            denial_code=None,
+            entry_sha256="a" * 64,
+            jws_compact=_dummy_signer(
+                LedgerSignInput(
+                    entry_id="ent-he-1",
+                    session_id=sid,
+                    scope_id="root",
+                    seq=0,
+                    parent_hashes=[],
+                    event_kind="OUTCOME",
+                    action_kind="ToolCall",
+                    denial_code=None,
+                    tool_id="read_pub",
+                    zone_id=None,
+                    bundle_epoch=1,
+                    manifest_digest="m" * 64,
+                    enforcement_mode="enforce",
+                    matched_cedar_rule_ids=[],
+                    payload_sha256="b" * 64,
+                    approval_jti=None,
+                    approver_kid=None,
+                    witnessed_peer=None,
+                    created_at_utc=1_700_000_000,
+                )
+            ),
+            created_at_utc=1_700_000_000,
+        )
+        for store in (mem, sq, pg, sq_rot):
+            assert await store.has_entry(sid, "ent-he-1") is False
+            await store.append_entry(rec)
+            assert await store.has_entry(sid, "ent-he-1") is True
+            assert await store.has_entry(sid, "ent-missing") is False
+        await sq_rot.rotate_now()
+        assert await sq_rot.has_entry(sid, "ent-he-1") is True
+        for store in (sq, pg):
+            with pytest.raises(ValueError, match="entry_id"):
+                await store.has_entry(sid, "bad\x00eid")
+    finally:
+        await sq.close()
+        await sq_rot.close()
         await pg.close()

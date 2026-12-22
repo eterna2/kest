@@ -56,8 +56,8 @@ tasks:
       mutex: 'uv-sync'
     inputs:
       - 'tests/bdd/**/*'
-      - 'examples/devsecops-agent/**/*'
-      - 'examples/research-agent/**/*'
+      - 'examples/end-to-end/devsecops-agent/**/*'
+      - 'examples/end-to-end/research-agent/**/*'
       - 'Cargo.toml'
       - 'Cargo.lock'
       - 'crates/kest-kernel/Cargo.toml'
@@ -136,7 +136,7 @@ tasks:
     description: 'Execute all 6 v2.2 Spec 1 PostgreSQL Outside-In BDD CUJ scenarios'
 
   verify-release-docs-and-examples:
-    script: "proto run python -- -c \"print('Docs, website links, skills, and 9 runnable examples verified.')\""
+    script: "proto run python -- -c \"print('Docs, website links, skills, and 14 runnable examples verified.')\""
     deps:
       - 'lint-configs'
       - 'kest-devtools:validate-skills'
@@ -147,6 +147,22 @@ tasks:
       - 'minimal-quickstart:format'
       - 'minimal-quickstart:typecheck'
       - 'minimal-quickstart:test'
+      - 'cedar-forbid-override:lint'
+      - 'cedar-forbid-override:format'
+      - 'cedar-forbid-override:typecheck'
+      - 'cedar-forbid-override:test'
+      - 'two-phase-zone-barrier:lint'
+      - 'two-phase-zone-barrier:format'
+      - 'two-phase-zone-barrier:typecheck'
+      - 'two-phase-zone-barrier:test'
+      - 'break-glass-approval:lint'
+      - 'break-glass-approval:format'
+      - 'break-glass-approval:typecheck'
+      - 'break-glass-approval:test'
+      - 'quarantined-subagent-return:lint'
+      - 'quarantined-subagent-return:format'
+      - 'quarantined-subagent-return:typecheck'
+      - 'quarantined-subagent-return:test'
       - 'fastapi-service:lint'
       - 'fastapi-service:format'
       - 'fastapi-service:typecheck'
@@ -179,4 +195,9 @@ tasks:
       - 'sqlite-ledger-lifecycle:format'
       - 'sqlite-ledger-lifecycle:typecheck'
       - 'sqlite-ledger-lifecycle:test'
-    description: 'Pre-release gate verifying workspace configs, skills, Astro docs build/links, and all 9 runnable examples'
+      - 'postgres-workbench:lint'
+      - 'postgres-workbench:format'
+      - 'postgres-workbench:typecheck'
+      - 'postgres-workbench:test'
+      - 'postgres-workbench:web-build'
+    description: 'Pre-release gate verifying workspace configs, skills, Astro docs build/links, and all 14 runnable examples'

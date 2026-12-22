@@ -216,12 +216,13 @@ def check_optional_row_cap_pure(
     entry_id: str,
     trace_id: str,
     detail: str,
+    code: DenialCode = DenialCode.LEDGER_WRITE_FAILED,
 ) -> None:
     """Enforce a local-store row cap; no-op when ``max_rows is None`` (PostgreSQL)."""
     if max_rows is None:
         return
     if current_count >= max_rows:
-        raise KestDeniedError(DenialCode.LEDGER_WRITE_FAILED, entry_id, trace_id, detail)
+        raise KestDeniedError(code, entry_id, trace_id, detail)
 
 
 def check_unseen_session_admission_pure(
@@ -986,14 +987,13 @@ def tx_commit_precall_reservation(
             entry_id=entry_id,
             trace_id=trace_id,
         )
-        if parse_generated_session_created_utc(
-            snapshot.session_id
-        ) is None and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend):
-            raise KestDeniedError(
-                DenialCode.LEDGER_WRITE_FAILED,
-                entry_id,
-                trace_id,
-                "session tombstones table saturated",
+        if parse_generated_session_created_utc(snapshot.session_id) is None:
+            check_optional_row_cap_pure(
+                backend.count_session_tombstones(),
+                _backend_max_tombstone_rows(backend),
+                entry_id=entry_id,
+                trace_id=trace_id,
+                detail="session tombstones table saturated",
             )
     else:
         inflight_all = backend.get_inflight(snapshot.session_id)
@@ -1237,16 +1237,14 @@ def _guard_unpersisted_handoff_deny(
                     trace_id,
                     "session expired and sealed",
                 )
-    if (
-        backend.get_unpersisted_handoff_head(state.session_id) is None
-        and backend.count_unpersisted_handoff_heads()
-        >= _backend_max_unpersisted_handoff_heads(backend)
-    ):
-        raise KestDeniedError(
-            DenialCode.SESSION_LOCKED,
-            entry_id,
-            trace_id,
-            "unpersisted handoff heads table saturated",
+    if backend.get_unpersisted_handoff_head(state.session_id) is None:
+        check_optional_row_cap_pure(
+            backend.count_unpersisted_handoff_heads(),
+            _backend_max_unpersisted_handoff_heads(backend),
+            entry_id=entry_id,
+            trace_id=trace_id,
+            detail="unpersisted handoff heads table saturated",
+            code=DenialCode.SESSION_LOCKED,
         )
 
 
@@ -1537,13 +1535,13 @@ def tx_commit_handoff_or_return(
         if (
             action_kind != "HandoffIn"
             and parse_generated_session_created_utc(snapshot.session_id) is None
-            and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
         ):
-            raise KestDeniedError(
-                DenialCode.LEDGER_WRITE_FAILED,
-                entry_id,
-                trace_id,
-                "session tombstones table saturated",
+            check_optional_row_cap_pure(
+                backend.count_session_tombstones(),
+                _backend_max_tombstone_rows(backend),
+                entry_id=entry_id,
+                trace_id=trace_id,
+                detail="session tombstones table saturated",
             )
     else:
         inflight_all = backend.get_inflight(snapshot.session_id)
@@ -1738,16 +1736,13 @@ def tx_commit_handoff_or_return(
             )
         pending_pop_jti = (jti_str, jti_exp)
 
-    if (
-        is_new_session
-        and parse_generated_session_created_utc(snapshot.session_id) is None
-        and backend.count_session_tombstones() >= _backend_max_tombstone_rows(backend)
-    ):
-        raise KestDeniedError(
-            DenialCode.LEDGER_WRITE_FAILED,
-            entry_id,
-            trace_id,
-            "session tombstones table saturated",
+    if is_new_session and parse_generated_session_created_utc(snapshot.session_id) is None:
+        check_optional_row_cap_pure(
+            backend.count_session_tombstones(),
+            _backend_max_tombstone_rows(backend),
+            entry_id=entry_id,
+            trace_id=trace_id,
+            detail="session tombstones table saturated",
         )
 
     jws, outcome_sha256, seq, parent_hashes = _sign_entry_jws(

@@ -2635,15 +2635,25 @@ def _verify_partitioned_stream(
                 indeg[nxt] -= 1
                 if indeg[nxt] == 0:
                     ready_queue.append(nxt)
+        # Track cyclic co-resident sessions so mutual A <-> B handoffs verify in one Rust pass each
+        # and still fail closed if any cyclic peer fails signature, column, or chain verification.
+        cyclic_keys: set[tuple[str, str]] = {
+            k for k in deferred_by_key if k not in visited_deferred
+        }
+        cyclic_session_ok: dict[tuple[str, str], bool] = {}
+        cyclic_witness_refs: list[tuple[dict[str, Any], set[tuple[str, str]]]] = []
         # Fall back to original order on any cyclic dependency so tampered cycles fail closed
         for ds_item in deferred_sessions:
             if (ds_item.agent_id, ds_item.session_id) not in visited_deferred:
                 ordered_deferred.append(ds_item)
 
         for ds in ordered_deferred:
+            ds_key = (ds.agent_id, ds.session_id)
+            ds_in_cycle = ds_key in cyclic_keys
             ds_target_keys = {(t_sid, t_eid) for t_sid, t_eid, _ in ds.targets}
             # Key partitions by (source_id, display_label, agent_id) to prevent cross-DB collisions
             partitions: dict[tuple[int, str, str], list[dict[str, Any]]] = {}
+            target_cyclic_peers: dict[tuple[str, str], set[tuple[str, str]]] = {}
             for src_id, w_label, w_aid, w_row in resolved_witness_rows:
                 if (str(w_row.get("session_id")), str(w_row.get("entry_id"))) in ds_target_keys:
                     partitions.setdefault((src_id, w_label, w_aid), []).append(w_row)
@@ -2652,16 +2662,26 @@ def _verify_partitioned_stream(
                     continue
                 if witness_agent_ids and c_aid not in witness_agent_ids:
                     continue
+                c_key = (c_aid, c_sid)
+                allow_cyclic_peer = (
+                    ds_in_cycle
+                    and c_key in cyclic_keys
+                    and not any(x is None for x in deferred_by_key[c_key].row_info)
+                )
                 if not (
                     c_aid in verified_coresident_agents
-                    or (c_aid, c_sid) in verified_heads
-                    or (c_aid, c_sid) in verified_extra_coresident_sessions
+                    or c_key in verified_heads
+                    or c_key in verified_extra_coresident_sessions
+                    or allow_cyclic_peer
                 ):
                     continue
                 c_label = f"{primary_label}:{c_aid}"
                 for cr in c_rows:
-                    if (str(cr.get("session_id")), str(cr.get("entry_id"))) in ds_target_keys:
+                    t_key = (str(cr.get("session_id")), str(cr.get("entry_id")))
+                    if t_key in ds_target_keys:
                         partitions.setdefault((0, c_label, c_aid), []).append(cr)
+                        if allow_cyclic_peer:
+                            target_cyclic_peers.setdefault(t_key, set()).add(c_key)
 
             # Check ambiguity across ALL candidate witness rows matching (session_id, entry_id)
             ambiguous_targets: set[tuple[str, str]] = set()
@@ -2713,6 +2733,7 @@ def _verify_partitioned_stream(
             verified_entries += int(rep.get("verified_entries", 0))
             indeterminate_entries += int(rep.get("indeterminate_entries", 0))
             sessions_verified += int(rep.get("sessions_verified", 0))
+            ds_checks_ok = not ambiguous_targets
             for chk in rep.get("witness_checks", []):
                 t_sid_c = str(chk.get("session_id", ""))
                 t_eid_c = str(chk.get("witnessed_entry_id", ""))
@@ -2726,8 +2747,15 @@ def _verify_partitioned_stream(
                         w_i = -1
                     if 0 <= w_i < len(ordered_parts):
                         chk["peer_ledger"] = ordered_parts[w_i][0]
+                if not chk.get("verified"):
+                    ds_checks_ok = False
                 witness_checks.append(chk)
+                cyc_peers = target_cyclic_peers.get((t_sid_c, t_eid_c))
+                if ds_in_cycle and cyc_peers:
+                    cyclic_witness_refs.append((chk, cyc_peers))
             ds_col_fail = [x for x in ds.row_info if x is None]
+            if ds_in_cycle:
+                cyclic_session_ok[ds_key] = not s_failures and not ds_col_fail and ds_checks_ok
             _finalize_primary_slice(
                 ds.agent_id,
                 ds.session_id,
@@ -2736,6 +2764,30 @@ def _verify_partitioned_stream(
                 [{"reason": "col_fail"}] if ds_col_fail else [],
                 s_failures,
             )
+
+        if cyclic_witness_refs:
+            changed = True
+            while changed:
+                changed = False
+                for chk, peer_keys in cyclic_witness_refs:
+                    if not chk.get("verified"):
+                        continue
+                    if any(not cyclic_session_ok.get(pk, False) for pk in peer_keys):
+                        chk["verified"] = False
+                        chk["reason"] = "co-resident cyclic witness session failed verification"
+                        changed = True
+                        for ck_k, ok_flag in list(cyclic_session_ok.items()):
+                            if ok_flag and any(
+                                ck_k == (d.agent_id, d.session_id)
+                                and any(
+                                    t_sid == str(chk.get("session_id", ""))
+                                    and t_eid == str(chk.get("witnessed_entry_id", ""))
+                                    for t_sid, t_eid, _ in d.targets
+                                )
+                                for d in ordered_deferred
+                                if (d.agent_id, d.session_id) in cyclic_keys
+                            ):
+                                cyclic_session_ok[ck_k] = False
 
     # Emit unmatched reverse witness expectations (after both immediate & deferred slices finalized)
     for (r_sid, r_eid), revs in reverse_expectations.items():

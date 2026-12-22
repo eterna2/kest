@@ -1161,6 +1161,141 @@ def test_gate2_regression_suite_offline(tmp_path: Path, monkeypatch: pytest.Monk
     )
 
 
+def test_verify_mutual_cycle_valid_and_tampered() -> None:
+    from kest_devtools.verify import _verify_partitioned_stream
+
+    class _FakeCursor:
+        def __init__(self, rows: list[tuple[Any, ...]]) -> None:
+            self._rows = rows
+
+        def __enter__(self) -> Self:
+            return self
+
+        def __exit__(self, *_: object) -> None:
+            return None
+
+        def execute(self, _q: Any, _p: Any) -> None:
+            return None
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return list(self._rows)
+
+        def __iter__(self) -> Any:
+            return iter(self._rows)
+
+    class _FakeSql:
+        class SQL:
+            def __init__(self, s: str) -> None:
+                self.s = s
+
+            def __add__(self, other: Any) -> _FakeSql.SQL:
+                return _FakeSql.SQL(self.s + other.s)
+
+            def format(self, *args: Any) -> _FakeSql.SQL:
+                return self
+
+            def join(self, parts: Any) -> _FakeSql.SQL:
+                return self
+
+        class Identifier:
+            def __init__(self, s: str) -> None:
+                self.s = s
+
+    class _FakePsycopg:
+        sql = _FakeSql
+
+    class _FakeConn:
+        def __init__(self, rows: list[dict[str, Any]]) -> None:
+            self._rows = [
+                (
+                    r["entry_id"],
+                    r["agent_id"],
+                    r["session_id"],
+                    r["seq"],
+                    r["parent_hashes_json"],
+                    r["event_kind"],
+                    r["denial_code"],
+                    r["entry_sha256"],
+                    r["jws_compact"],
+                    r["created_at_utc"],
+                )
+                for r in rows
+            ]
+
+        def cursor(self, name: str | None = None) -> _FakeCursor:
+            return _FakeCursor(self._rows)
+
+    env = _make_env()
+    a0 = _sign_row(
+        env["la_signer"],
+        agent_id="agent-a",
+        session_id="cyc-s",
+        entry_id="a0",
+        seq=0,
+        parent_hashes=[],
+    )
+    b0 = _sign_row(
+        env["lb_signer"],
+        agent_id="agent-b",
+        session_id="cyc-s",
+        entry_id="b0",
+        seq=0,
+        parent_hashes=[a0["entry_sha256"]],
+        witnessed_peer={"session_id": "cyc-s", "entry_id": "a0", "tip_hash": a0["entry_sha256"]},
+    )
+    a1 = _sign_row(
+        env["la_signer"],
+        agent_id="agent-a",
+        session_id="cyc-s",
+        entry_id="a1",
+        seq=1,
+        parent_hashes=[a0["entry_sha256"], b0["entry_sha256"]],
+        witnessed_peer={"session_id": "cyc-s", "entry_id": "b0", "tip_hash": b0["entry_sha256"]},
+        created_at_utc=1_700_000_002,
+    )
+    rep_ok, rc_ok = _verify_partitioned_stream(
+        trust_bundle_json=env["trust_json"],
+        primary_label="pg:kest",
+        primary_row_iter=iter([a0, a1, b0]),
+        enforce_primary_sorted=False,
+        primary_witness_source_kind="pg",
+        primary_witness_conn=_FakeConn([a0, b0]),
+        primary_witness_schema="kest",
+        psycopg_mod=_FakePsycopg,
+    )
+    assert rc_ok == 0, rep_ok
+    assert rep_ok["merkle_verified"] is True
+    assert len(rep_ok["witness_checks"]) == 2
+    assert all(w["verified"] is True for w in rep_ok["witness_checks"])
+
+    # Broken tail on agent-b (missing seq 1 -> gap at seq 2) must fail agent-a's cyclic witness too
+    b2_gap = _sign_row(
+        env["lb_signer"],
+        agent_id="agent-b",
+        session_id="cyc-s",
+        entry_id="b2",
+        seq=2,
+        parent_hashes=[b0["entry_sha256"]],
+        created_at_utc=1_700_000_003,
+    )
+    rep_bad, rc_bad = _verify_partitioned_stream(
+        trust_bundle_json=env["trust_json"],
+        primary_label="pg:kest",
+        primary_row_iter=iter([a0, a1, b0, b2_gap]),
+        enforce_primary_sorted=False,
+        primary_witness_source_kind="pg",
+        primary_witness_conn=_FakeConn([a0, b0]),
+        primary_witness_schema="kest",
+        psycopg_mod=_FakePsycopg,
+    )
+    assert rc_bad == 1
+    assert rep_bad["merkle_verified"] is False
+    assert any(
+        w.get("verified") is False and "cyclic witness session failed" in str(w.get("reason"))
+        for w in rep_bad["witness_checks"]
+    )
+
+
 @pytest.mark.asyncio
 async def test_live_pg_readonly_verify_and_explain(
     pg_env: tuple[str, str, str, str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch

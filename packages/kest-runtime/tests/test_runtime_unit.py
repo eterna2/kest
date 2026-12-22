@@ -890,3 +890,124 @@ async def test_runtime_clock_forwarding_backend_metrics_and_scrub() -> None:
     }
     assert "kest_lease_reclaimed_late_arrivals_total" in metric_names
     assert "kest_store_errors_total" not in metric_names
+
+
+@pytest.mark.asyncio
+async def test_langgraph_tool_node_inspects_two_phase_response() -> None:
+    from kest_runtime.adapters.langgraph import KestToolNode
+
+    m_priv, m_pub_json = kest_kernel.generate_keypair("EdDSA")
+    p_priv, p_pub_json = kest_kernel.generate_keypair("EdDSA")
+    w_priv, w_pub_json = kest_kernel.generate_keypair("EdDSA")
+    l_priv, l_pub_json = kest_kernel.generate_keypair("EdDSA")
+    m_pub = json.loads(m_pub_json)
+    p_pub = json.loads(p_pub_json)
+    w_pub = json.loads(w_pub_json)
+    l_pub = json.loads(l_pub_json)
+    trust_json = json.dumps(
+        {
+            "schema_version": "2.0",
+            "bundle_id": "lg-bundle",
+            "manifest_signers": [
+                {"kid": "m1", "alg": "EdDSA", "jwk": m_pub, "not_after": 2_000_000_000}
+            ],
+            "policy_signers": [
+                {"kid": "p1", "alg": "EdDSA", "jwk": p_pub, "not_after": 2_000_000_000}
+            ],
+            "approval_signers": [],
+            "ledger_verifiers": [
+                {
+                    "kid": "l1",
+                    "alg": "EdDSA",
+                    "jwk": l_pub,
+                    "not_after": 2_000_000_000,
+                    "issuer_id": "lg-svc",
+                }
+            ],
+        }
+    )
+    manifest_json = json.dumps(
+        {
+            "schema_version": "2.0",
+            "bundle_epoch": 1,
+            "revocation_epoch": 1,
+            "exp": 2_000_000_000,
+            "coi_groups": {"clients": ["Client_A", "Client_B"]},
+            "quarantine_schemas": {},
+            "tool_registry": {
+                "crm_lookup": {
+                    "sensitivity": "sensitive",
+                    "adds_taints": [],
+                    "egress_class": "none",
+                    "mutation_class": "none",
+                    "allow_private_egress": False,
+                    "zone_mode": {
+                        "kind": "two_phase",
+                        "request_arg_pointer": "/tenant",
+                        "require_precall_scope": False,
+                        "pointer": "/tenant",
+                        "zone_map": {"a": "Client_A", "b": "Client_B"},
+                    },
+                }
+            },
+            "agents": {
+                "agent-lg": {
+                    "identities": [
+                        {"kid": "w1", "alg": "EdDSA", "jwk": w_pub, "not_after": 2_000_000_000}
+                    ],
+                    "enforcement_mode": "enforce",
+                    "allowed_tools": ["crm_lookup"],
+                    "allowed_zones": ["Client_A", "Client_B"],
+                    "allowed_egress_classes": ["none"],
+                    "allowed_mutation_classes": ["none"],
+                    "allowed_quarantine_schemas": [],
+                    "require_quarantined_return": False,
+                    "allow_ephemeral_children": False,
+                    "max_depth": 1,
+                }
+            },
+        }
+    )
+    policy_json = json.dumps(
+        {
+            "schema_version": "2.0",
+            "bundle_epoch": 1,
+            "revocation_epoch": 1,
+            "exp": 2_000_000_000,
+            "cedar_schema_sha256": SCHEMA_SHA,
+            "cedar_policies": "permit(principal, action, resource);",
+        }
+    )
+    m_jws = kest_kernel.sign_jws_jcs(
+        "application/kest-manifest+jws", "m1", "EdDSA", m_priv, manifest_json
+    )
+    p_jws = kest_kernel.sign_jws_jcs(
+        "application/kest-policy+jws", "p1", "EdDSA", p_priv, policy_json
+    )
+    rt = KestRuntime.from_bundle(
+        trust_json,
+        m_jws,
+        p_jws,
+        agent_id="agent-lg",
+        workload_signer=SignerConfig(kid="w1", alg="EdDSA", private_pkcs8_pem=w_priv),
+        ledger_signer=SignerConfig(
+            kid="l1", alg="EdDSA", private_pkcs8_pem=l_priv, issuer_id="lg-svc"
+        ),
+        coordinator=CoalescedCommitCoordinator(InMemoryCoalescedStore()),
+        clock=lambda: 1_700_000_000,
+    )
+
+    def crm_lookup(tenant: str) -> dict[str, str]:
+        return {"tenant": tenant} if tenant == "a" else {"missing": "zone"}
+
+    node = KestToolNode(rt, [crm_lookup])
+    ok_out = await node.ainvoke(
+        {"session_id": "s-lg-ok", "tool_calls": [{"name": "crm_lookup", "args": {"tenant": "a"}}]}
+    )
+    assert ok_out["tool_results"] == [{"tenant": "a"}]
+
+    bad_out = await node.ainvoke(
+        {"session_id": "s-lg-bad", "tool_calls": [{"name": "crm_lookup", "args": {"tenant": "b"}}]}
+    )
+    assert isinstance(bad_out["tool_results"][0], KestDeniedError)
+    assert bad_out["tool_results"][0].code == DenialCode.UNTAGGED_MULTITENANT_RESPONSE

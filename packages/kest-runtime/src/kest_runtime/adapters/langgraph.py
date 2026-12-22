@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import json
 from collections.abc import Awaitable, Callable, Sequence
 from typing import Any, TypedDict
 
@@ -52,6 +53,16 @@ class Lineage:
         )
 
 
+def _serialize_tool_result(result: Any) -> bytes:
+    if isinstance(result, (bytes, bytearray)):
+        return bytes(result)
+    if isinstance(result, str):
+        return result.encode("utf-8")
+    if hasattr(result, "model_dump"):
+        return json.dumps(result.model_dump(mode="json"), default=str).encode("utf-8")
+    return json.dumps(result, default=str).encode("utf-8")
+
+
 class KestToolNode:
     """LangGraph tool-node dispatcher running concurrent branches under copy_context()."""
 
@@ -80,7 +91,7 @@ class KestToolNode:
                 session.trace_id or ("0" * 32),
                 f"no registered handler for tool '{tool_name}'",
             )
-        async with self.runtime.guard(session, tool_name, args):
+        async with self.runtime.guard(session, tool_name, args) as permit:
             if handler is None:
                 raise KestDeniedError(
                     DenialCode.TOOL_UNCLASSIFIED,
@@ -90,7 +101,9 @@ class KestToolNode:
                 )
             res = handler(**args)
             if hasattr(res, "__await__"):
-                return await res
+                res = await res
+            if permit.is_two_phase:
+                await permit.inspect_response(_serialize_tool_result(res))
             return res
 
     async def ainvoke(

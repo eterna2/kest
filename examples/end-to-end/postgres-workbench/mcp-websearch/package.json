@@ -1,0 +1,9 @@
+{
+  "name": "kest-openrouter-golden-mcp-websearch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned open-websearch MCP server for the Kest Golden E2E example (registered as untrusted_input)",
+  "dependencies": {
+    "open-websearch": "2.2.0"
+  }
+}

@@ -2561,3 +2561,75 @@ async def test_shared_store_bind_store_identity_flag(tmp_path: Path) -> None:
         assert store._segment_signer is parent_signer
     finally:
         await store.close()
+
+
+@pytest.mark.asyncio
+async def test_coordinator_generic_store_exception_annotates_aborted_span(
+    tmp_path: Path,
+) -> None:
+    env = _make_signed_env()
+    now = [1_700_000_000]
+    tel, span_exp, _metric_reader = _make_otel_harness()
+
+    class ExplodingStore(SqliteCoalescedStore):
+        def __init__(self, path: Path) -> None:
+            super().__init__(path, session_ttl_seconds=100)
+            self.fail_read = False
+            self.fail_commit = False
+
+        async def get_epoch_watermarks(self) -> tuple[int, int]:
+            if self.fail_read:
+                raise RuntimeError("boom read password=secret")
+            return await super().get_epoch_watermarks()
+
+        async def commit_precall_reservation(self, *args: Any, **kwargs: Any) -> Any:
+            if self.fail_commit:
+                raise RuntimeError("boom commit password=secret")
+            return await super().commit_precall_reservation(*args, **kwargs)
+
+    store = ExplodingStore(tmp_path / "exploding.db")
+    await store.initialize()
+    try:
+        rt = KestRuntime.from_bundle(
+            str(env["trust"]),
+            str(env["m_jws"]),
+            str(env["p_jws"]),
+            agent_id="agent-a",
+            workload_signer=env["w_signer"],
+            ledger_signer=env["l_signer"],
+            coordinator=CoalescedCommitCoordinator(store),
+            clock=lambda: now[0],
+            telemetry=tel,
+        )
+        sess = rt.new_session("s-boom")
+
+        store.fail_read = True
+        with pytest.raises(KestDeniedError) as read_exc:
+            async with rt.guard(sess, "read_pub", {}):
+                pass
+        assert read_exc.value.code == DenialCode.SESSION_STORE_UNAVAILABLE
+        assert isinstance(read_exc.value.__cause__, RuntimeError)
+        assert "secret" not in read_exc.value.detail
+        read_attrs = span_exp.get_finished_spans()[-1].attributes
+        assert read_attrs is not None
+        assert read_attrs["kest.decision"] == "Deny"
+        assert read_attrs["kest.denial_code"] == "SESSION_STORE_UNAVAILABLE"
+        assert read_attrs["kest.event_kind"] == "ToolCall"
+        assert read_attrs["kest.entry_id"] == read_exc.value.entry_id
+
+        store.fail_read = False
+        store.fail_commit = True
+        with pytest.raises(KestDeniedError) as commit_exc:
+            async with rt.guard(sess, "read_pub", {}):
+                pass
+        assert commit_exc.value.code == DenialCode.LEDGER_WRITE_FAILED
+        assert isinstance(commit_exc.value.__cause__, RuntimeError)
+        assert "secret" not in commit_exc.value.detail
+        commit_attrs = span_exp.get_finished_spans()[-1].attributes
+        assert commit_attrs is not None
+        assert commit_attrs["kest.decision"] == "Deny"
+        assert commit_attrs["kest.denial_code"] == "LEDGER_WRITE_FAILED"
+        assert commit_attrs["kest.event_kind"] == "ToolCall"
+        assert commit_attrs["kest.entry_id"] == commit_exc.value.entry_id
+    finally:
+        await store.close()

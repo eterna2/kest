@@ -15,15 +15,17 @@ import StepFlowDiagram from '../../components/devsecops/StepFlowDiagram.astro';
 
 System prompts are polite requests; they are not security boundaries. **Kest v2.2** puts a fail-closed Rust security kernel between your multi-agent framework (`create_deep_agent`, LangGraph, MCP) and every tool call, subagent handoff, upward return, and database commit.
 
-This two-part engineering guide mirrors our companion landscape videos step by step using the minimal **5-tool, single-session PostgreSQL workbench** in [`examples/openrouter-golden-e2e/`](https://github.com/eterna2/kest/tree/main/examples/openrouter-golden-e2e). **Part 1** teaches you how to read and configure the signed security contract (`manifest.json v2.0` and `policy.cedar`) and every tool before running a single prompt. **[Part 2](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** then drives all 16 security scenarios live inside one continuous PostgreSQL session.
+This two-part engineering guide mirrors our companion landscape videos step by step using the minimal **5-tool, single-session PostgreSQL workbench** in [`examples/end-to-end/postgres-workbench/`](https://github.com/eterna2/kest/tree/main/examples/end-to-end/postgres-workbench). **Part 1** teaches you how to read and configure the signed security contract (`manifest.json v2.0` and `policy.cedar`) and every tool before running a single prompt. **[Part 2](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** then drives all 16 security scenarios live inside one continuous PostgreSQL session.
 
 <VideoEmbed
   partLabel="Part 1 · Guide"
   title="Overview, Policies, manifest.json & All 5 Tools"
   duration="4m30s"
+  youtubeId="jREGx7vKrzE"
+  channelHandle="@eterna2net"
   caption="Companion walkthrough video (1280×720 16:9, mobile-friendly) covering the workbench layout, 4-layer Policies, the Full Manifest Reference Guide, raw manifest.json / policy.cedar, agent charters, coi:regions, research_summary_v1, and each of the 5 minimal tools."
   chapters={[
-    { time: '00:01', label: 'Workbench overview & isolated PG sessions' },
+    { time: '00:00', label: 'Workbench overview & isolated PG sessions' },
     { time: '00:26', label: 'Policies tab & 12 inbuilt invariants' },
     { time: '00:55', label: 'Full Manifest Reference Guide (01–06 + zone_mode)' },
     { time: '01:46', label: 'Signed manifest.json & policy.cedar source modal' },
@@ -40,7 +42,7 @@ This two-part engineering guide mirrors our companion landscape videos step by s
 
 ## 1. The Workbench Mental Model
 
-When you run `proto run moon -- run openrouter-golden-e2e:serve`, Kest launches a local FastAPI + Astro workbench backed by **real PostgreSQL 17** (Docker `postgres:17-alpine`) and a real pinned **`open-websearch` (`2.2.0`) MCP server**. The UI is organized into three panes designed to make invisible kernel decisions concrete:
+When you run `proto run moon -- run postgres-workbench:serve`, Kest launches a local FastAPI + Astro workbench backed by **real PostgreSQL 17** (Docker `postgres:17-alpine`) and a real pinned **`open-websearch` (`2.2.0`) MCP server**. The UI is organized into three panes designed to make invisible kernel decisions concrete:
 
 - **Left Rail (`Contexts`):** Every conversation opens a fresh, isolated PostgreSQL `session_id` with its own taint set, COI locks, `consumed_jtis`, and Merkle chain.
 - **Center (`Agent Chat`):** Type prompts manually, launch the 1-click 16-step walkthrough, trigger direct kernel probes (`+ Actions`) or break-glass approvals (`Approval`), and switch per turn between live **`openrouter/free`** (`langchain-openrouter`) and the deterministic local **`kest-mock-v1`** adapter. Even on `kest-mock-v1`, every Kest policy check, Ed25519 signature, live DuckDuckGo MCP search, and PostgreSQL commit runs for real.
@@ -303,7 +305,7 @@ While `untrusted_input` is active, `CONFUSED_DEPUTY_BLOCK` stops every call unle
 
 ## 5. Walking Through `policy.cedar`
 
-All five organization rules live in [`policy/policy.cedar`](https://github.com/eterna2/kest/blob/main/examples/openrouter-golden-e2e/policy/policy.cedar). Notice the ledger maps internal indices `policy0`–`policy4` directly to these readable `@id(...)` names:
+All five organization rules live in [`policy/policy.cedar`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/postgres-workbench/policy/policy.cedar). Notice the ledger maps internal indices `policy0`–`policy4` directly to these readable `@id(...)` names:
 
 ```cedar
 // policy0 — safe internal reads & tools

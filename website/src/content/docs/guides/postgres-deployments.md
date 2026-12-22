@@ -3,7 +3,14 @@ title: PostgreSQL Stateless Deployments
 description: Deploy multi-replica Kest v2.2 agents and MCP servers on PostgreSQL 14+ behind transaction-mode poolers with zero runtime DDL, least-privilege roles, append-only triggers, RLS, lease fencing, SKIP LOCKED pruning, and external CDC/SIEM shipping.
 ---
 
-`PostgresCoalescedStore` is Kest's **Tier 2 multi-replica stateless store**. It lets horizontally scaled Python agent pods or MCP server replicas share one PostgreSQL `14+` database—with zero PVCs—behind transaction-mode connection poolers (PgBouncer, Supavisor, RDS Proxy).
+`PostgresCoalescedStore` is Kest's **Tier 2 multi-replica stateless store**. It lets horizontally scaled Python agent pods or MCP server replicas share one PostgreSQL `14+` database—with zero PersistentVolumeClaims (PVCs)—behind transaction-mode connection poolers (PgBouncer, Supavisor, RDS Proxy).
+
+> **Quickstart (TL;DR)**
+> 1. Install `uv add "kest[postgres]"` (or `uv add "kest[cli,postgres]"` for DBA/CI hosts).
+> 2. Provision tables out-of-band via a migration Job: `kest db schema --backend postgres --schema kest | psql "$MIGRATION_DSN"`.
+> 3. Apply the 3-role least-privilege grants (migration owner, runtime append-only, verifier read-only) plus optional RLS.
+> 4. Instantiate `PostgresCoalescedStore` with a `psycopg_pool.AsyncConnectionPool` (`prepare_threshold=None`) or `from_conninfo(...)`.
+> 5. Wrap it in `KestRuntime.from_bundle(..., coordinator=CoalescedCommitCoordinator(store), clock=None)` — keep `clock=None` in production so PostgreSQL `clock_timestamp()` remains authoritative.
 
 > **Deciding between backends?** See [Choosing a Store: SQLite vs. PostgreSQL](/guides/choosing-a-store/) for the decision flowchart, shared coalesced-store guarantees, and migration checklist. For local development, CLI/edge agents, or `replicas: 1` PVC-pinned workers, use [`SqliteCoalescedStore`](/guides/sqlite-ledger-operations/).
 
@@ -11,7 +18,7 @@ description: Deploy multi-replica Kest v2.2 agents and MCP servers on PostgreSQL
 
 ## 1. How `PostgresCoalescedStore` Works
 
-`PostgresCoalescedStore` runs **zero DDL** at runtime and never sets session-level `search_path`. Every SQL query qualifies tables explicitly as `{schema}.<table>` and runs under `READ COMMITTED` with `psycopg` v3 extended-query pipelining (`conn.pipeline()`).
+`PostgresCoalescedStore` runs **zero DDL** (data definition language) at runtime and never sets session-level `search_path`. Every SQL query qualifies tables explicitly as `{schema}.<table>` and runs under `READ COMMITTED` with `psycopg` v3 extended-query pipelining (`conn.pipeline()`).
 
 ```text
   Stateless Replicas (Pod A, Pod B, Pod C)
@@ -28,14 +35,16 @@ description: Deploy multi-replica Kest v2.2 agents and MCP servers on PostgreSQL
               └── Platform owns: partitioning, HA/PITR backups, WAL CDC / Synced Tables
 ```
 
+*Glossary:* **PITR** = point-in-time recovery; **WAL CDC** = Write-Ahead Log change data capture.
+
 ### Schema & Built-in Integrity Guards
 
-Typical commits take `2–3` SQL round-trips for existing non-JTI sessions (`+1` RTT with transaction-scoped injective length-prefixed `pg_advisory_xact_lock` on unseen `seq = 0` sessions; `+1` RTT when claiming `approval_jti` or `pop_jti`).
+Typical commits take **2 pipelined SQL round-trips (RTTs) inside `BEGIN`/`COMMIT`** for existing non-JTI (JWT ID) sessions (`+1` RTT for `_fetch_unseen_bundle` with transaction-scoped injective length-prefixed `pg_advisory_xact_lock` on unseen `seq = 0` sessions; `+1` RTT for `claim_jti` when claiming `approval_jti` or `pop_jti`; `+1` RTT for `delete_jti` on conflict; and `+1` RTT for `has_entry` on cross-branch `HandoffIn`).
 
 | Table (`{schema}.*`) | Primary Key | Role & Guards |
 | :--- | :--- | :--- |
 | `kest_schema_version` | `(singleton_id = 1)` | Version guard verified by `initialize()` and `check_readiness()` (`schema_version = 1`). |
-| `session_state` | `(agent_id, session_id)` | Live hot session state, taints, COI locks, pinned bundle digest/epoch, `root_hash`, `CHECK (>= 0)` bounds. |
+| `session_state` | `(agent_id, session_id)` | Live hot session state, taints, Conflict of Interest (COI) locks, pinned bundle digest/epoch, `root_hash`, `CHECK (>= 0)` bounds. |
 | `unpersisted_handoff_heads` | `(agent_id, session_id)` | Chain heads for denied unseen `HandoffIn` attempts (`next_seq >= 0`). |
 | `consumed_jtis` | `(agent_id, kind, jti)` | Single-use `pop` and `approval` replay guards (`CHECK (kind IN ('pop', 'approval'))`). |
 | `epoch_watermarks` | `(agent_id)` | Monotonic `max_bundle_epoch`, `max_revocation_epoch`, and `updated_at_utc` (`CHECK (>= 0)`). |
@@ -82,7 +91,7 @@ kest db schema --backend postgres --schema kest --partitioned | psql "$MIGRATION
 
 ### 3-Role Least-Privilege Grants & Append-Only Triggers
 
-`kest db schema` emits grant and RLS templates inside `--` SQL comments so piping directly into `psql` executes cleanly. Apply three separate roles:
+`kest db schema` emits grant and Row Level Security (RLS) templates inside `--` SQL comments so piping directly into `psql` executes cleanly. Apply three separate roles:
 
 ```sql
 -- 1. Migration role owns schema `kest` and runs DDL above.
@@ -106,6 +115,7 @@ REVOKE UPDATE, DELETE, TRUNCATE ON kest.ledger_entries FROM kest_runtime_role;
 -- 3. Verifier role (read-only audit for `kest verify` and `kest explain`):
 GRANT USAGE ON SCHEMA kest TO kest_verifier_role;
 GRANT SELECT ON ALL TABLES IN SCHEMA kest TO kest_verifier_role;
+-- Run AS the migration role that creates future tables/partitions:
 ALTER DEFAULT PRIVILEGES IN SCHEMA kest GRANT SELECT ON TABLES TO kest_verifier_role;
 ```
 
@@ -137,7 +147,7 @@ ALTER TABLE kest.ledger_entries
 
 ### Optional DB-Enforced Multi-Agent RLS
 
-When untrusted agents share one schema and need database-enforced isolation, create one DB role per agent and bind Row Level Security (RLS) policies to server-authenticated `current_user`—**never** to client-settable custom GUCs such as `app.kest_agent_id`:
+When untrusted agents share one schema and need database-enforced isolation, create one DB role per agent and bind RLS policies to server-authenticated `current_user`—**never** to client-settable custom grand unified configuration (GUC) parameters such as `app.kest_agent_id`:
 
 ```sql
 -- Apply to all 8 agent_id-keyed tables (excludes kest_schema_version):
@@ -146,8 +156,9 @@ CREATE POLICY kest_agent_isolation_ledger_entries ON kest.ledger_entries
     USING (agent_id = current_user) WITH CHECK (agent_id = current_user);
 
 -- MANDATORY on managed PostgreSQL (RDS/Aurora, Lakebase, Supabase, Neon):
--- Non-superuser roles lack BYPASSRLS. Without a permissive SELECT policy on all
--- 8 tables, `kest verify` / `kest explain` vacuously read 0 rows.
+-- Non-superuser roles lack BYPASSRLS (privilege that skips RLS policies).
+-- Without a permissive SELECT policy on all 8 tables, `kest verify` / `kest explain`
+-- vacuously read 0 rows.
 CREATE POLICY kest_verifier_select_ledger_entries ON kest.ledger_entries
     FOR SELECT TO kest_verifier_role USING (true);
 ```
@@ -192,7 +203,7 @@ PostgresCoalescedStore(
 
 | Parameter / Factory | Default | Production Guidance |
 | :--- | :--- | :--- |
-| `from_conninfo(conninfo, ...)` | `min_size=0, max_size=10, max_lifetime=600.0, pool_timeout=5.0, pool_kwargs=None` | Convenience DSN factory (`owns_pool=True`). Enforces `prepare_threshold=None` and `open=False`; rejects overriding reserved pool keys (`conninfo`, `open`, `timeout`, `min_size`, `max_size`, `max_lifetime`). |
+| `from_conninfo(conninfo, ...)` | `min_size=0, max_size=10, max_lifetime=600.0, pool_timeout=5.0, pool_kwargs=None` | Convenience data source name (DSN) factory (`owns_pool=True`). Enforces `prepare_threshold=None` and `open=False`; rejects overriding reserved pool keys (`conninfo`, `open`, `timeout`, `min_size`, `max_size`, `max_lifetime`). |
 | `owns_pool` | `False` (`True` in `from_conninfo`) | Keep `False` when injecting a caller-managed `AsyncConnectionPool` (e.g., IAM/OAuth token refresh) so `store.close()` leaves your pool open. |
 | `worker_instance_id` | `None` (`"kest-worker"`) | Pass pod/revision name (e.g., `os.environ.get("HOSTNAME")`). Explicit constructor values are never overwritten by `KestRuntime.from_bundle(...)`. |
 | `session_ttl_seconds` / `lease_ttl_seconds` | `86_400` / `30` | Must be positive integers (rejects `bool` and `<= 0`). |
@@ -200,20 +211,23 @@ PostgresCoalescedStore(
 | `lock_timeout_ms` / `statement_timeout_ms` | `2000` / `5000` | Applied per transaction via `set_config(..., true)` (extended-query and pooler safe). |
 | `max_retries` / `base_delay_seconds` / `max_delay_seconds` | `3` / `0.02` / `0.25` | Bounded full-jitter retries for transient contention SQLSTATEs `40001` and `40P01`. Unique violations (`23505`), `NeedRetryEvalError`, and `KestDeniedError` fail fast without retry. |
 | `opportunistic_prune_cooldown_seconds` | `60.0` (`>= 10.0` or `None`) | Runs one bounded `prune_expired(batch_size=500)` inline after a committed write once the cooldown elapses. Set `None` when using a CronJob. |
-| `clock_override` | `None` | Keep `None` in production so transactions anchor to post-lock PostgreSQL `clock_timestamp()`. |
+| `clock_override` | `None` | Keep `None` in production so transactions anchor to post-lock PostgreSQL `clock_timestamp()`. **Warning:** passing `clock=` to `KestRuntime.from_bundle(...)` silently sets `_clock_override` and disables `clock_timestamp()` whenever `clock_override=None` (`runtime.py:119-123`, `postgres_store.py:623-624`). |
 | `telemetry` | `None` | Pass `KestTelemetry()` directly to `PostgresCoalescedStore`; `KestRuntime.__init__` does not overwrite store telemetry. |
 
 Caller-injected pools also have `conn.prepare_threshold = None` coerced automatically on connection acquire for transaction-mode pooler safety.
 
+> **Do not pass `clock=` in production PostgreSQL deployments:** `KestRuntime.__init__` forwards `clock=` to `store.configure_identity(...)`, which silently assigns `_clock_override = clock` when `clock_override=None` (`packages/kest-runtime/src/kest_runtime/runtime.py:119-123`, `packages/kest-runtime/src/kest_runtime/stores/postgres_store.py:623-624`). That disables PostgreSQL `clock_timestamp()` across all transactions. Leave both `clock_override=None` and `clock=None` in production.
+
 ### Production FastAPI Service Walkthrough
 
 ```python
+import inspect
 import os
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from fastapi import FastAPI, Response
+from fastapi import FastAPI, Request, Response
 from psycopg_pool import AsyncConnectionPool
 
 from kest import (
@@ -226,37 +240,58 @@ from kest import (
     SignerConfig,
 )
 
-# Inject a caller-owned pool (owns_pool=False) for AWS RDS IAM SigV4 or Databricks
-# Lakebase OAuth token hooks—Kest embeds no cloud SDKs. Keep auth hooks outside
-# `kest audit static --target` (TID251) and wrap background refresh tasks in `internal_io_scope()`.
-pool = AsyncConnectionPool(
-    conninfo=os.environ["KEST_PG_DSN"],
-    min_size=0,                             # Preserves scale-to-zero on Lakebase / Neon
-    max_size=10,
-    max_lifetime=600.0,
-    timeout=5.0,
-    open=False,
-    kwargs={"prepare_threshold": None},     # Safe behind PgBouncer / Supavisor / RDS Proxy
-    # configure=my_async_iam_or_oauth_hook,
-)
+# Placeholder values loaded from your secret manager / config at startup:
+#   trust_bundle_json: str, manifest_jws: str, policy_jws: str,
+#   wl_pem: str, ld_pem: str
 
-telemetry = KestTelemetry()
-store = PostgresCoalescedStore(
-    pool,
-    schema="kest",
-    agent_id="research-agent",
-    worker_instance_id=os.environ.get("HOSTNAME", "research-agent-0"),
-    telemetry=telemetry,
-    owns_pool=False,
-)
-# Alternative DSN-only setup (Kest opens and closes the pool with owns_pool=True):
-# store = PostgresCoalescedStore.from_conninfo(
-#     os.environ["KEST_PG_DSN"], schema="kest", agent_id="research-agent", telemetry=telemetry
-# )
+# Inject a caller-owned pool (owns_pool=False) for AWS RDS IAM SigV4 (Identity and
+# Access Management Signature Version 4) or Databricks Lakebase OAuth token hooks—
+# Kest embeds no cloud SDKs. Keep auth hooks outside `kest audit static --target`
+# (TID251), and avoid running background refresh I/O inside `kest audit runtime` tests
+# (do not import private `kest_runtime._internal_io`).
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Read KEST_PG_DSN inside lifespan so importing the module never raises KeyError.
+    dsn = os.environ["KEST_PG_DSN"]
+    pool = AsyncConnectionPool(
+        conninfo=dsn,
+        min_size=0,                             # Preserves scale-to-zero on Lakebase / Neon
+        max_size=10,
+        max_lifetime=600.0,
+        timeout=5.0,
+        open=False,
+        kwargs={"prepare_threshold": None},     # Safe behind PgBouncer / Supavisor / RDS Proxy
+        # configure=my_async_iam_or_oauth_hook,
+    )
+    telemetry = KestTelemetry()
+    store = PostgresCoalescedStore(
+        pool,
+        schema="kest",
+        agent_id="research-agent",
+        worker_instance_id=os.environ.get("HOSTNAME", "research-agent-0"),
+        telemetry=telemetry,
+        owns_pool=False,
+    )
+    # Alternative DSN-only setup (Kest opens and closes the pool with owns_pool=True):
+    # store = PostgresCoalescedStore.from_conninfo(
+    #     dsn, schema="kest", agent_id="research-agent", telemetry=telemetry
+    # )
+    app.state.store = store
+    app.state.runtime = KestRuntime.from_bundle(
+        trust_bundle_json,
+        manifest_jws,
+        policy_jws,
+        agent_id="research-agent",
+        workload_signer=SignerConfig(kid="wl-1", alg="EdDSA", private_pkcs8_pem=wl_pem),
+        ledger_signer=SignerConfig(
+            kid="ld-1", alg="EdDSA", private_pkcs8_pem=ld_pem, issuer_id="kest-prod"
+        ),
+        coordinator=CoalescedCommitCoordinator(store),
+        telemetry=telemetry,
+        # Keep clock=None in production so PostgreSQL clock_timestamp() stays authoritative.
+    )
     try:
         await pool.open(wait=True)
         # Fail-closed startup check: verifies PostgreSQL >= 14 and kest_schema_version == 1.
@@ -268,29 +303,20 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
 
 
 app = FastAPI(lifespan=lifespan)
-runtime = KestRuntime.from_bundle(
-    trust_bundle_json,
-    manifest_jws,
-    policy_jws,
-    agent_id="research-agent",
-    workload_signer=SignerConfig(kid="wl-1", alg="EdDSA", private_pkcs8_pem=wl_pem),
-    ledger_signer=SignerConfig(
-        kid="ld-1", alg="EdDSA", private_pkcs8_pem=ld_pem, issuer_id="kest-prod"
-    ),
-    coordinator=CoalescedCommitCoordinator(store),
-    telemetry=telemetry,
-)
 
 
 async def dispatch_tool(
+    runtime: KestRuntime,
     session: KestSession,
     tool_name: str,
     tool_args: dict[str, Any],
-    tools: dict[str, Callable[..., bytes]],
+    tools: dict[str, Callable[..., Any]],
 ) -> str:
     try:
         async with runtime.guard(session, tool_name, tool_args) as permit:
-            raw_bytes = tools[tool_name](**tool_args)
+            # Assumes sync handlers returning bytes; await async handlers if needed.
+            result = tools[tool_name](**tool_args)
+            raw_bytes: bytes = await result if inspect.isawaitable(result) else result
             await permit.inspect_response(raw_bytes)
             return raw_bytes.decode("utf-8")
     except KestDeniedError as exc:
@@ -304,7 +330,8 @@ def livez() -> dict[str, str]:
 
 
 @app.get("/readyz")
-async def readyz(response: Response) -> dict[str, Any]:
+async def readyz(request: Request, response: Response) -> dict[str, Any]:
+    store: PostgresCoalescedStore = request.app.state.store
     ready = await store.check_readiness()
     if not ready:
         response.status_code = 503
@@ -378,7 +405,7 @@ Keep `/livez` DB-free so a transient database failover sheds traffic via `/ready
 | `last_error` | `str \| None` | Most recent error scrubbed of `postgres(ql)://` DSN credentials, query tokens, `passfile`, `sslpassword`, `sslkey`, and auth headers. |
 | `pool_stats` | `dict[str, Any]` | Snapshot from `pool.get_stats()` when exposed by the pool. |
 
-- **OpenTelemetry metrics** (pass the same `KestTelemetry()` instance to both `PostgresCoalescedStore` and `KestRuntime.from_bundle(...)`; `CoalescedCommitCoordinator` emits the `kest.store_backend="postgres"` span attribute and `kest_lease_reclaimed_late_arrivals_total` via runtime telemetry):
+- **OpenTelemetry (OTel) metrics** (pass the same `KestTelemetry()` instance to both `PostgresCoalescedStore` and `KestRuntime.from_bundle(...)`; `CoalescedCommitCoordinator` emits the `kest.store_backend="postgres"` span attribute and `kest_lease_reclaimed_late_arrivals_total` via runtime telemetry):
   - `kest_postgres_pool_wait_duration_ms{store="postgres"}`
   - `kest_postgres_tx_retries_total{store="postgres",sqlstate}`
   - `kest_postgres_pruned_rows_total{store="postgres",table}`
@@ -462,10 +489,10 @@ See [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) for the si
 - **Forgetting `BEFORE TRUNCATE` on new monthly partitions:** PostgreSQL 14+ does not clone statement-level `TRUNCATE` triggers from the parent `ledger_entries` table. Attach one to every new partition you create.
 - **Enabling RLS without `kest_verifier_select_<table>` policies:** Managed PostgreSQL non-superusers lack `BYPASSRLS`, so `kest verify` and `kest explain` silently read `0` rows without explicit `FOR SELECT TO kest_verifier_role USING (true)` policies on all 8 `agent_id`-keyed tables.
 - **Wiring `check_readiness()` to `/livez`:** A transient database failover will restart every healthy pod simultaneously. Keep `/livez` DB-free.
-- **Sharing one `PostgresCoalescedStore` instance across multiple `agent_id`s:** `configure_identity()` rejects binding a second `agent_id` with `ValueError`. Instantiate one store per `agent_id` (they may share one injected `AsyncConnectionPool`).
+- **Sharing one `PostgresCoalescedStore` instance across multiple `agent_id`s:** `configure_identity()` rejects binding a second `agent_id` with `ValueError`. Separate agents instantiate one store per `agent_id` (they may share one injected `AsyncConnectionPool`). By contrast, an in-process child subagent sharing the parent's `PostgresCoalescedStore`/partition must pass `bind_store_identity=False` to `KestRuntime.from_bundle(...)` (see `examples/end-to-end/postgres-workbench/app.py`).
 - **Using session-level `SET search_path` or prepared statements behind poolers:** Transaction-mode poolers multiplex backend connections. Rely on Kest's `{schema}.<table>` qualification and `prepare_threshold=None`.
 - **Using custom opaque `session_id`s on large partitioned tables:** Prefer `runtime.new_session()` so unseen-session probes prune old partitions via `created_at_utc`.
-- **Putting cloud IAM/OAuth token-refresh helpers inside `kest audit static --target`:** Raw HTTP/cloud SDK imports trigger `TID251`. Keep pool auth hooks outside scanned agent packages and wrap background refresh tasks in `internal_io_scope()`.
+- **Putting cloud IAM/OAuth token-refresh helpers inside `kest audit static --target`:** Raw HTTP/cloud SDK imports trigger `TID251`. Keep pool auth hooks outside scanned agent packages, and keep background refresh I/O out of `kest audit runtime` tests—do **not** import private `kest_runtime._internal_io` (banned by `TID251`).
 
 ### Related References
 
@@ -473,4 +500,5 @@ See [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) for the si
 - [SQLite Ledger Operations](/guides/sqlite-ledger-operations/) — Single-host `SqliteCoalescedStore`, generation rotation, archival, and async SIEM tailing.
 - [Shadow Mode, Rollout & Revocation](/guides/production-rollout/) — Fleet `BundleRing` rolling upgrades and zero-grace `revocation_epoch`.
 - [Auditing, CI Gates & Forensics](/guides/auditing-and-forensics/) — JSONL snapshot exports, witness checks, and `completeness_scope`.
+- [PostgreSQL 17 Workbench (E2E)](/examples/postgres-workbench/) — Live interactive workbench with Docker PostgreSQL 17, `deepagents`, and `open-websearch@2.2.0` MCP.
 - [Python SDK (`kest_runtime`)](/reference/python-sdk/) · [`kest` CLI Reference](/reference/cli/)

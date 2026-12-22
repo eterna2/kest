@@ -78,6 +78,7 @@ _PRESSURE_LABELS: tuple[PressureLabel, PressureLabel, PressureLabel] = (
 )
 _STORE_ID_RE = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
 _GEN_FILE_RE = re.compile(r"\Agen-(\d{6})\.db\Z")
+_SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
@@ -1421,14 +1422,22 @@ class SqliteCoalescedStore:
             self._reader_cond.notify_all()
 
     def _begin_unlink_and_wait(
-        self, generation: int, timeout_seconds: float
+        self,
+        generation: int,
+        timeout_seconds: float,
+        *,
+        release_caller_ref: bool = False,
     ) -> Literal["ready", "absent", "not_sealed_ro", "timeout"]:
         deadline = time.monotonic() + timeout_seconds
         with self._reader_cond:
             entry = self._gen_readers.get(generation)
             if entry is None:
                 return "absent"
+            if release_caller_ref:
+                entry.refcount = max(0, entry.refcount - 1)
             if entry.state != "sealed_ro":
+                if release_caller_ref:
+                    self._reader_cond.notify_all()
                 return "not_sealed_ro"
             entry.state = "unlinking"
             while entry.refcount > 0:
@@ -1544,18 +1553,7 @@ class SqliteCoalescedStore:
         finally:
             self._release_generation_reader(generation)
 
-    def unlink_archived_segment_sync(self, generation: int) -> tuple[bool, str | None]:
-        seg_path = self._generation_db_path(generation)
-        unlink_state = self._begin_unlink_and_wait(generation, self._unlink_drain_timeout_seconds)
-        if unlink_state == "absent":
-            return (False, None)
-        if unlink_state == "not_sealed_ro":
-            return (False, None)
-        if unlink_state == "timeout":
-            err = f"timed out waiting for readers on generation {generation} before unlink"
-            self.record_archive_error_sync(err)
-            return (False, err)
-
+    def _finish_unlink_sync(self, generation: int, seg_path: Path) -> tuple[bool, str | None]:
         try:
             seg_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -1576,6 +1574,17 @@ class SqliteCoalescedStore:
             include_tmp_scan=True,
         )
         return (True, None)
+
+    def unlink_archived_segment_sync(self, generation: int) -> tuple[bool, str | None]:
+        seg_path = self._generation_db_path(generation)
+        unlink_state = self._begin_unlink_and_wait(generation, self._unlink_drain_timeout_seconds)
+        if unlink_state in ("absent", "not_sealed_ro"):
+            return (False, None)
+        if unlink_state == "timeout":
+            err = f"timed out waiting for readers on generation {generation} before unlink"
+            self.record_archive_error_sync(err)
+            return (False, err)
+        return self._finish_unlink_sync(generation, seg_path)
 
     def record_archive_attempt_sync(
         self,
@@ -2218,7 +2227,7 @@ class SqliteCoalescedStore:
                 prev_segment_id=None,
                 prev_segment_sha256=None,
                 opened_at_utc=now_utc,
-                baseline_bytes=0,
+                baseline_bytes=-1,
             )
             _fsync_file_rdwr(tmp_gen1)
             os.replace(tmp_gen1, gen1_path)
@@ -2344,7 +2353,7 @@ class SqliteCoalescedStore:
                 prev_segment_id=prev_seg_id,
                 prev_segment_sha256=prev_sha256,
                 opened_at_utc=now_utc,
-                baseline_bytes=0,
+                baseline_bytes=-1,
             )
             _fsync_file_rdwr(tmp_next_path)
             os.replace(tmp_next_path, next_path)
@@ -2659,7 +2668,10 @@ class SqliteCoalescedStore:
                         _apply_schema_and_migrate_sync(conn)
                         self._clamp_ahead_tailer_cursors_sync(conn, active_gen, now_utc)
 
-                        if was_fresh_gen1:
+                        needs_baseline_hydration = was_fresh_gen1 or (
+                            active_gen == 1 and int(meta_row[5]) < 0
+                        )
+                        if needs_baseline_hydration:
                             # Materialize WAL + SHM sidecars first so baseline_bytes includes the 32KB -shm
                             conn.execute("BEGIN IMMEDIATE")
                             conn.execute(
@@ -2696,7 +2708,7 @@ class SqliteCoalescedStore:
                         persisted_worker = str(hydrated[1])
                         self._segment_opened_at_utc = int(hydrated[2])
                         self._generation_baseline_bytes = (
-                            baseline if was_fresh_gen1 else int(hydrated[3])
+                            baseline if needs_baseline_hydration else int(hydrated[3])
                         )
 
                         need_reconcile = False
@@ -3336,6 +3348,7 @@ class SqliteCoalescedStore:
         session_id: str,
         scope_id: str,
         now_utc: int,
+        *,
         session_ttl_seconds: int | None = None,
         allow_unseen_handoff: bool = False,
     ) -> SessionSnapshotData | None:
@@ -3747,6 +3760,56 @@ class SqliteCoalescedStore:
 
         return await asyncio.to_thread(_read_multi_sync)
 
+    async def has_entry(self, session_id: str, entry_id: str) -> bool:
+        validate_no_nul("session_id", session_id)
+        validate_no_nul("entry_id", entry_id)
+
+        if self.rotation is None:
+
+            def query(_b: _SqliteTxBackend, conn: sqlite3.Connection) -> bool:
+                row = conn.execute(
+                    "SELECT 1 FROM ledger_entries WHERE session_id = ? AND entry_id = ? LIMIT 1",
+                    (session_id, entry_id),
+                ).fetchone()
+                return row is not None
+
+            return await self._on_worker(lambda: self._run_readonly_sync(query))
+
+        if self._conn is None or self._pending_cutover:
+            await self._on_worker(self._ensure_conn_sync)
+
+        def _has_multi_sync() -> bool:
+            with internal_io_scope():
+                with self._reader_cond:
+                    candidate_gens = sorted(self._gen_readers.keys(), reverse=True)
+                for gen in candidate_gens:
+                    if not self._acquire_generation_reader(
+                        gen,
+                        allowed_states=("active", "seal_pending", "sealed_ro"),
+                        wait_if_draining=True,
+                        timeout_seconds=self._reader_drain_timeout_seconds,
+                    ):
+                        continue
+                    seg_path = self._generation_db_path(gen)
+                    try:
+                        if not seg_path.is_file():
+                            continue
+                        uri = f"{seg_path.resolve().as_uri()}?mode=ro"
+                        with contextlib.closing(sqlite3.connect(uri, uri=True)) as ro_conn:
+                            ro_conn.execute("PRAGMA busy_timeout = 5000;")
+                            row = ro_conn.execute(
+                                "SELECT 1 FROM ledger_entries "
+                                "WHERE session_id = ? AND entry_id = ? LIMIT 1",
+                                (session_id, entry_id),
+                            ).fetchone()
+                            if row is not None:
+                                return True
+                    finally:
+                        self._release_generation_reader(gen)
+                return False
+
+        return await asyncio.to_thread(_has_multi_sync)
+
     # ------------------------------------------------------------------
     # Operational Helpers: rotate_now, acknowledge_archived, backup, health, close
     # ------------------------------------------------------------------
@@ -3782,6 +3845,10 @@ class SqliteCoalescedStore:
             )
 
         norm_expected = expected_sha256.strip().lower()
+        if _SHA256_HEX_RE.fullmatch(norm_expected) is None:
+            raise ValueError(
+                f"expected_sha256 must be a 64-character hex digest, got {expected_sha256!r}"
+            )
 
         def _ack_sync() -> bool:
             with internal_io_scope():
@@ -3791,12 +3858,13 @@ class SqliteCoalescedStore:
 
                 if not self._acquire_generation_reader(
                     generation,
-                    allowed_states=("sealed_ro", "seal_pending"),
+                    allowed_states=("sealed_ro",),
                     wait_if_draining=True,
                     timeout_seconds=self._reader_drain_timeout_seconds,
                 ):
                     return False
 
+                released_for_unlink = False
                 try:
                     if not seg_path.is_file():
                         return False
@@ -3814,10 +3882,23 @@ class SqliteCoalescedStore:
                             f"SHA-256 mismatch for generation {generation}: "
                             f"expected {norm_expected!r}, got {actual_sha!r}"
                         )
+                    released_for_unlink = True
+                    unlink_state = self._begin_unlink_and_wait(
+                        generation,
+                        self._unlink_drain_timeout_seconds,
+                        release_caller_ref=True,
+                    )
                 finally:
-                    self._release_generation_reader(generation)
+                    if not released_for_unlink:
+                        self._release_generation_reader(generation)
 
-                unlinked, _err = self.unlink_archived_segment_sync(generation)
+                if unlink_state in ("absent", "not_sealed_ro"):
+                    return False
+                if unlink_state == "timeout":
+                    err = f"timed out waiting for readers on generation {generation} before unlink"
+                    self.record_archive_error_sync(err)
+                    return False
+                unlinked, _err = self._finish_unlink_sync(generation, seg_path)
                 return unlinked
 
         return await asyncio.to_thread(_ack_sync)

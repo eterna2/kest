@@ -1184,6 +1184,27 @@ def run_static_audit(
     except OSError as exc:
         raise DevtoolsUsageError(f"Failed writing {inv_out}: {exc}") from exc
 
+    tool_classifications: list[dict[str, Any]] = []
+    if isinstance(raw_registry, dict):
+        for tool_id in sorted(raw_registry):
+            spec = raw_registry[tool_id]
+            if not isinstance(spec, dict):
+                continue
+            zm = spec.get("zone_mode")
+            zone_kind = zm.get("kind") if isinstance(zm, dict) else None
+            tool_classifications.append(
+                {
+                    "tool_id": str(tool_id),
+                    "sensitivity": spec.get("sensitivity"),
+                    "adds_taints": list(spec.get("adds_taints", []))
+                    if isinstance(spec.get("adds_taints"), list)
+                    else [],
+                    "egress_class": spec.get("egress_class"),
+                    "mutation_class": spec.get("mutation_class"),
+                    "zone_mode": zone_kind,
+                }
+            )
+
     report = {
         "unwrapped_tools": unwrapped_tools,
         "unclassified_tools": unclassified_tools,
@@ -1191,6 +1212,7 @@ def run_static_audit(
         "fail_open_excepts": fail_open_excepts,
         "unguarded_permits": unguarded_permits,
         "missing_max_depth": sorted(set(missing_max_depth)),
+        "tool_classifications": tool_classifications,
         "findings": findings,
     }
     ok = (

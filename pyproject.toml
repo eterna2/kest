@@ -1,6 +1,6 @@
 [project]
 name = "kest-monorepo"
-version = "2.2.0"
+version = "2.2.1"
 description = "Kest v2 Enterprise Contextual Policy & Lineage Engine monorepo workspace"
 requires-python = ">=3.11,<3.16"
 dependencies = []
@@ -24,8 +24,9 @@ members = [
   "packages/kest",
   "packages/kest-runtime",
   "packages/kest-devtools",
-  "examples/research-agent",
-  "examples/devsecops-agent",
+  "examples/end-to-end/research-agent",
+  "examples/end-to-end/devsecops-agent",
+  "examples/end-to-end/postgres-workbench",
 ]
 
 [tool.pytest.ini_options]

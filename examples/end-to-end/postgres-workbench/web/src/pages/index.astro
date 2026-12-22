@@ -1,0 +1,288 @@
+---
+import KestLogo from '../components/KestLogo.astro';
+import '../styles/app.css';
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <title>kest v2.2 — Golden E2E Workbench</title>
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&family=JetBrains+Mono:wght@400;500;600&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div class="app-shell">
+      <header class="site-header">
+        <div class="header-inner">
+          <div class="header-left">
+            <button
+              class="icon-btn"
+              id="sidebar-toggle"
+              type="button"
+              aria-label="Toggle conversations sidebar"
+              aria-expanded="true"
+              title="Toggle sidebar"
+            >
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="3" y="4" width="18" height="16" rx="2"></rect>
+                <line x1="9" y1="4" x2="9" y2="20"></line>
+              </svg>
+            </button>
+            <div class="site-brand">
+              <KestLogo size={23} />
+              <span class="brand-name">kest</span>
+              <span class="brand-sub">Workbench</span>
+            </div>
+          </div>
+
+          <div class="status-strip" id="status-strip">
+            <span class="status-quiet" id="llm-pill">loading…</span>
+            <span class="status-sep" aria-hidden="true">·</span>
+            <span class="status-quiet" id="pg-pill">postgres</span>
+            <span class="visually-hidden" id="models-pill" hidden>—</span>
+          </div>
+
+          <div class="header-actions">
+            <button
+              class="icon-btn theme-toggle"
+              id="theme-toggle"
+              type="button"
+              aria-label="Toggle color theme"
+              title="Light / Dark"
+            >
+              <span class="icon-moon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                </svg>
+              </span>
+              <span class="icon-sun" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+                  <circle cx="12" cy="12" r="4"></circle>
+                  <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+                </svg>
+              </span>
+              <span class="visually-hidden">Switch color scheme</span>
+            </button>
+            <button class="btn sm quiet-btn" id="verify-all-btn" type="button">Verify Ledgers</button>
+            <button
+              class="btn sm quiet-btn"
+              id="new-conv-header-btn"
+              type="button"
+              hidden
+            >+ New</button>
+          </div>
+        </div>
+      </header>
+
+      <div class="workspace" id="workspace">
+        <aside class="sidebar" id="sidebar" aria-label="Isolated conversation contexts">
+          <div class="sidebar-head">
+            <button class="sidebar-new-btn" id="new-conv-btn" type="button">
+              <span aria-hidden="true">+</span>
+              <span>New Conversation</span>
+            </button>
+          </div>
+          <div class="sidebar-section-label">Contexts</div>
+          <nav class="conv-list" id="conv-list" aria-label="Conversation history"></nav>
+          <div class="sidebar-foot">
+            <span class="sidebar-foot-note">Isolated PostgreSQL sessions</span>
+          </div>
+        </aside>
+
+        <section class="pane pane-chat is-empty" id="pane-chat" aria-label="Agent Chat">
+          <div class="pane-header pane-header-quiet">
+            <span class="session-id-quiet mono" id="active-session-id">—</span>
+          </div>
+
+          <div class="chat-stage" id="chat-stage">
+            <div class="chat-scroll" id="chat-scroll">
+              <div class="chat-inner" id="chat-log">
+                <div class="empty-note">Starting workbench…</div>
+              </div>
+            </div>
+
+            <div class="composer-dock" id="composer-dock">
+              <div class="composer-inner">
+                <div class="followup-strip" id="followup-strip" hidden></div>
+
+                <div class="composer-popover" id="actions-popover" hidden role="dialog" aria-label="Tools and scenario prompts">
+                  <div class="popover-head">
+                    <span class="popover-title">Actions</span>
+                    <span class="popover-hint">Click to run · Insert to edit</span>
+                  </div>
+                  <div class="popover-list" id="actions-popover-list"></div>
+                </div>
+
+                <div class="composer-popover composer-popover-sm" id="approval-popover" hidden role="dialog" aria-label="Approval receipt controls">
+                  <div class="popover-head">
+                    <span class="popover-title">Break-Glass Approval</span>
+                  </div>
+                  <div class="approval-popover-body">
+                    <div class="mono muted-text" id="approval-detail">No receipt attached to this session.</div>
+                    <div class="approval-popover-actions">
+                      <button class="btn sm" id="mint-v2-btn" type="button">Mint v2.0 Approval</button>
+                      <button class="btn sm ghost" id="mint-v1-btn" type="button">Test v1.0 Bad Schema</button>
+                      <button class="btn sm ghost" id="replay-btn" type="button" disabled>Replay Used</button>
+                    </div>
+                  </div>
+                </div>
+
+                <form class="composer-card" id="chat-form">
+                  <textarea
+                    id="prompt-input"
+                    placeholder="How can Kest help you test today?"
+                    rows="2"
+                  ></textarea>
+                  <div class="composer-toolbar">
+                    <div class="composer-tools-left">
+                      <button
+                        class="composer-ghost-btn"
+                        id="actions-toggle-btn"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="actions-popover"
+                      >
+                        <span aria-hidden="true">+</span>
+                        <span>Actions</span>
+                      </button>
+                      <button
+                        class="composer-ghost-btn"
+                        id="approval-toggle-btn"
+                        type="button"
+                        aria-expanded="false"
+                        aria-controls="approval-popover"
+                      >
+                        <span id="approval-status">Approval: none</span>
+                      </button>
+                    </div>
+                    <div class="composer-tools-right">
+                      <select
+                        class="composer-select"
+                        id="model-select"
+                        aria-label="Select LLM provider"
+                        title="Choose which LLM backend handles each turn"
+                      ></select>
+                      <button class="send-btn" id="send-btn" type="submit" aria-label="Send message" title="Send (Enter)">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 19V5"></path>
+                          <path d="m5 12 7-7 7 7"></path>
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                </form>
+
+                <div class="welcome-chips" id="welcome-starters" hidden></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <div
+          class="splitter"
+          id="pane-splitter"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="Resize chat and inspector panes"
+          tabindex="0"
+          title="Drag to resize · Double-click to reset"
+        ></div>
+
+        <section class="pane pane-right" aria-label="PostgreSQL Inspector">
+          <div class="tabs" role="tablist" aria-label="PostgreSQL inspector sections">
+            <button class="tab-btn active" data-tab="taints" type="button" role="tab" aria-selected="true" title="Session state, taints, COI locks, safety checks &amp; JTIs">State</button>
+            <button class="tab-btn" data-tab="ledgers" type="button" role="tab" aria-selected="false" title="Signed append-only ledger diffs &amp; all partitions">Ledger</button>
+            <button class="tab-btn" data-tab="audit" type="button" role="tab" aria-selected="false" title="kest verify &amp; kest explain cryptographic proofs">Audit</button>
+            <span class="tab-divider" aria-hidden="true"></span>
+            <button class="tab-btn" data-tab="manifest" type="button" role="tab" aria-selected="false" title="manifest.json tool, agent, COI &amp; schema cards">Manifest</button>
+            <button class="tab-btn" data-tab="policies" type="button" role="tab" aria-selected="false" title="policy.cedar permit/forbid rules">Policies</button>
+            <span class="tab-divider" aria-hidden="true"></span>
+            <button class="tab-btn" data-tab="guide" type="button" role="tab" aria-selected="false" title="Quick guide to integrating Kest with Deep Agents">Guide</button>
+          </div>
+
+          <div class="tab-body">
+            <div class="tab-panel active" id="tab-taints"></div>
+            <div class="tab-panel" id="tab-ledgers">
+              <div class="toolbar">
+                <div class="seg-group" role="group" aria-label="Ledger scope">
+                  <button class="seg-btn active" id="scope-conv-btn" type="button">This Chat</button>
+                  <button class="seg-btn" id="scope-all-btn" type="button">All Partitions</button>
+                </div>
+                <label class="toolbar-check">
+                  <input type="checkbox" id="diff-only-toggle" />
+                  <span>Diff only</span>
+                </label>
+                <select class="toolbar-select" id="agent-filter" aria-label="Filter by agent_id partition">
+                  <option value="all">all agents</option>
+                  <option value="orchestrator">orchestrator</option>
+                  <option value="compliance-writer">compliance-writer</option>
+                </select>
+                <button class="btn xs ghost" id="refresh-pg-btn" type="button">Refresh</button>
+              </div>
+              <div id="ledger-container"></div>
+            </div>
+            <div class="tab-panel" id="tab-manifest"></div>
+            <div class="tab-panel" id="tab-policies"></div>
+            <div class="tab-panel" id="tab-audit"></div>
+            <div class="tab-panel" id="tab-guide"></div>
+          </div>
+        </section>
+      </div>
+    </div>
+
+    <div class="hover-detail-card" id="hover-detail-card" hidden role="tooltip"></div>
+
+    <dialog class="source-modal" id="source-modal" aria-label="Source viewer">
+      <div class="source-modal-head">
+        <div class="source-modal-left">
+          <div class="seg-group" role="group" aria-label="Source file switcher">
+            <button class="seg-btn active" id="modal-src-manifest-btn" type="button">manifest.json</button>
+            <button class="seg-btn" id="modal-src-cedar-btn" type="button">policy.cedar</button>
+          </div>
+          <span class="source-modal-meta mono" id="source-modal-meta">read-only</span>
+        </div>
+        <div class="source-modal-actions">
+          <button class="btn xs ghost" id="modal-copy-btn" type="button">Copy</button>
+          <button class="icon-btn" id="modal-close-btn" type="button" aria-label="Close source viewer" title="Close (Esc)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="source-modal-focus" id="source-modal-focus" hidden></div>
+      <div class="source-modal-explainer" id="source-modal-explainer" hidden></div>
+      <div class="source-modal-body" id="source-modal-body"></div>
+    </dialog>
+
+    <dialog class="guide-modal" id="manifest-guide-modal" aria-label="Full manifest.json reference guide">
+      <div class="source-modal-head">
+        <div class="source-modal-left">
+          <span class="guide-modal-title">Manifest Reference Guide</span>
+          <span class="pill ok">manifest.json v2.0</span>
+        </div>
+        <div class="source-modal-actions">
+          <button class="btn xs primary" id="guide-modal-view-json-btn" type="button">View JSON ↗</button>
+          <button class="icon-btn" id="guide-modal-close-btn" type="button" aria-label="Close manifest guide" title="Close (Esc)">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round">
+              <path d="M18 6 6 18"></path>
+              <path d="m6 6 12 12"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+      <div class="guide-modal-body" id="manifest-guide-body"></div>
+    </dialog>
+
+    <script src="../scripts/workbench.ts"></script>
+  </body>
+</html>

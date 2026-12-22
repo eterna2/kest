@@ -416,6 +416,9 @@ class _PgQueries:
             "denial_code, entry_sha256, jws_compact, created_at_utc, trace_id "
             "FROM {} WHERE agent_id = %s AND session_id = %s ORDER BY seq ASC LIMIT %s"
         ).format(self.t_ledger)
+        self.exists_entry = sql.SQL(
+            "SELECT 1 FROM {} WHERE agent_id = %s AND session_id = %s AND entry_id = %s LIMIT 1"
+        ).format(self.t_ledger)
 
         # Atomic SKIP LOCKED pruning CTEs
         self.prune_sessions = sql.SQL(
@@ -846,6 +849,7 @@ class PostgresCoalescedStore:
         try:
             await self.prune_expired(batch_size=500)
         except KestDeniedError as exc:
+            # Surface runtime-tripwire violations loudly rather than masking unscoped hook I/O.
             if exc.code == DenialCode.EXECUTION_PERMIT_MISSING:
                 raise
             _logger.debug(
@@ -1311,13 +1315,11 @@ class PostgresCoalescedStore:
                         self._q.select_inflight, (agent_id, snapshot.session_id)
                     )
                     c_ep = await conn.execute(self._q.select_epoch, (agent_id,))
-                    c_pw = await conn.execute(self._q.select_pruned_watermark, (agent_id,))
                     await c_to.fetchone()
                     sess_row = await c_sess.fetchone()
                     clk_row = await c_clk.fetchone()
                     infl_rows = await c_infl.fetchall()
                     ep_row = await c_ep.fetchone()
-                    await c_pw.fetchone()
 
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 state = _row_to_stored_session(sess_row) if sess_row is not None else None
@@ -1796,13 +1798,11 @@ class PostgresCoalescedStore:
                         self._q.select_inflight, (agent_id, snapshot.session_id)
                     )
                     c_ep = await conn.execute(self._q.select_epoch, (agent_id,))
-                    c_pw = await conn.execute(self._q.select_pruned_watermark, (agent_id,))
                     await c_to.fetchone()
                     sess_row = await c_sess.fetchone()
                     clk_row = await c_clk.fetchone()
                     infl_rows = await c_infl.fetchall()
                     ep_row = await c_ep.fetchone()
-                    await c_pw.fetchone()
 
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 state = _row_to_stored_session(sess_row) if sess_row is not None else None
@@ -2225,6 +2225,22 @@ class PostgresCoalescedStore:
                     await c_to.fetchone()
                     rows = await cur.fetchall()
                 return [_row_to_ledger(r) for r in rows]
+
+        return await self._run_with_retries(_op, error_code=DenialCode.SESSION_STORE_UNAVAILABLE)
+
+    async def has_entry(self, session_id: str, entry_id: str) -> bool:
+        agent_id = self._require_ready()
+        _validate_no_nul("session_id", session_id)
+        _validate_no_nul("entry_id", entry_id)
+
+        async def _op(conn: Any) -> bool:
+            async with conn.transaction(), conn.pipeline():
+                c_to = await conn.execute(
+                    self._q.set_statement_timeout, (f"{self.statement_timeout_ms}ms",)
+                )
+                cur = await conn.execute(self._q.exists_entry, (agent_id, session_id, entry_id))
+                await c_to.fetchone()
+                return (await cur.fetchone()) is not None
 
         return await self._run_with_retries(_op, error_code=DenialCode.SESSION_STORE_UNAVAILABLE)
 
