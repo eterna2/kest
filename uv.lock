@@ -15,6 +15,7 @@ members = [
     "kest",
     "kest-devtools",
     "kest-example-devsecops-agent",
+    "kest-example-postgres-workbench",
     "kest-example-research-agent",
     "kest-kernel",
     "kest-monorepo",
@@ -1071,6 +1072,15 @@ wheels = [
 ]
 
 [[package]]
+name = "jsonpath-python"
+version = "1.1.6"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/98/18/4ca8742534a5993ff383f7602e325ce2d5d7cc93d72ac5e1cdedbea8a458/jsonpath_python-1.1.6.tar.gz", hash = "sha256:dded9932b4ec41fb8726e09c83afa4e6be618f938c2db287cc2a81723c639671", size = 88178, upload-time = "2026-05-07T01:26:34.482Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/55/8a/1270a6803bd821cbfcdda387eaa13cb41a7b1f7b9bd145979b3bfb9d6cb7/jsonpath_python-1.1.6-py3-none-any.whl", hash = "sha256:a1c50afd8d3fbbaf47a4873bc890dcb3c15da96f5c020327977d844d8731a2d4", size = 14453, upload-time = "2026-05-07T01:26:33.306Z" },
+]
+
+[[package]]
 name = "jsonpointer"
 version = "3.12"
 source = { registry = "https://pypi.org/simple" }
@@ -1108,7 +1118,7 @@ wheels = [
 
 [[package]]
 name = "kest"
-version = "2.2.0"
+version = "2.2.1"
 source = { editable = "packages/kest" }
 dependencies = [
     { name = "kest-runtime" },
@@ -1154,7 +1164,7 @@ provides-extras = ["fastapi", "mcp", "langgraph", "postgres", "cli", "devtools",
 
 [[package]]
 name = "kest-devtools"
-version = "2.2.0"
+version = "2.2.1"
 source = { editable = "packages/kest-devtools" }
 dependencies = [
     { name = "kest-runtime" },
@@ -1181,7 +1191,7 @@ provides-extras = ["postgres"]
 [[package]]
 name = "kest-example-devsecops-agent"
 version = "2.0.0"
-source = { virtual = "examples/devsecops-agent" }
+source = { virtual = "examples/end-to-end/devsecops-agent" }
 dependencies = [
     { name = "kest-devtools" },
     { name = "kest-runtime", extra = ["all"] },
@@ -1194,9 +1204,30 @@ requires-dist = [
 ]
 
 [[package]]
+name = "kest-example-postgres-workbench"
+version = "2.0.0"
+source = { virtual = "examples/end-to-end/postgres-workbench" }
+dependencies = [
+    { name = "deepagents" },
+    { name = "kest-devtools" },
+    { name = "kest-runtime", extra = ["all"] },
+    { name = "langchain-openrouter" },
+    { name = "uvicorn" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "deepagents", specifier = ">=0.7" },
+    { name = "kest-devtools", editable = "packages/kest-devtools" },
+    { name = "kest-runtime", extras = ["all"], editable = "packages/kest-runtime" },
+    { name = "langchain-openrouter", specifier = ">=0.3.1" },
+    { name = "uvicorn", specifier = ">=0.30" },
+]
+
+[[package]]
 name = "kest-example-research-agent"
 version = "2.0.0"
-source = { virtual = "examples/research-agent" }
+source = { virtual = "examples/end-to-end/research-agent" }
 dependencies = [
     { name = "deepagents" },
     { name = "kest-devtools" },
@@ -1212,12 +1243,12 @@ requires-dist = [
 
 [[package]]
 name = "kest-kernel"
-version = "2.2.0"
+version = "2.2.1"
 source = { editable = "crates/kest-py" }
 
 [[package]]
 name = "kest-monorepo"
-version = "2.2.0"
+version = "2.2.1"
 source = { virtual = "." }
 
 [package.dev-dependencies]
@@ -1250,7 +1281,7 @@ dev = [
 
 [[package]]
 name = "kest-runtime"
-version = "2.2.0"
+version = "2.2.1"
 source = { editable = "packages/kest-runtime" }
 dependencies = [
     { name = "httpx" },
@@ -1360,6 +1391,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/66/bc/2cd365e649a52d4d515f59b87ba457c770e7a1cd0b3b3474936d2623045b/langchain_google_genai-4.6.0.tar.gz", hash = "sha256:dafaa7bef5bdf0f2ae2467c9f4c5338b6afabf67c2c6381145580bc5c66f840b", size = 551344, upload-time = "2026-12-08T14:46:07.618Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/07/ae/4afe4f896c117619b750184c15d4cb173498817784943e9925ed3b7ecb0e/langchain_google_genai-4.6.0-py3-none-any.whl", hash = "sha256:f675cbdb5c82151a97e52126bdcd52ef133ad777993cf3f7327b68d997d698b1", size = 185735, upload-time = "2026-12-08T14:46:06.616Z" },
+]
+
+[[package]]
+name = "langchain-openrouter"
+version = "0.3.1"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "langchain-core" },
+    { name = "openrouter" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/45/a4/8bc93da6b29afc80641560a7464923ec8605ff282f4acbd5909c7d7e3e7e/langchain_openrouter-0.3.1.tar.gz", hash = "sha256:a22e50b73bce0469cff34bc8fc54b33766d5f6ef288e72e440cb1ccb7c62c190", size = 206550, upload-time = "2026-12-21T06:57:38.499Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/70/18/7531cefe3c4a38d1ed4c9b8da7ec58e0ff66e8e59948337caccc3882f6b7/langchain_openrouter-0.3.1-py3-none-any.whl", hash = "sha256:6b47b85209f9ca4698e028c5c8ea112051dea10b58f3fc9344ee2a089d565365", size = 31653, upload-time = "2026-12-21T06:57:37.321Z" },
 ]
 
 [[package]]
@@ -1927,6 +1971,21 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/d0/6f/43edf3be2748d0e40974a5ee046a8bb4c9961a4bdd3e7d5c6dcbf32d1af6/mypy_extensions-1.2.0.tar.gz", hash = "sha256:c6e275a07f1c2fc096b62940452d0eaa3f3af7de45d704787866240a7c6d5a51", size = 6566, upload-time = "2026-11-03T16:26:33.692Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b5/99/7b1adac7e97ce7bbda34792dc6e9b2f5cc5cffd1875883f78a818b2a2687/mypy_extensions-1.2.0-py3-none-any.whl", hash = "sha256:993e7a20aa5671eb41a7132cf555af30062da99729601601b9a8382b11cae768", size = 5114, upload-time = "2026-11-03T16:26:32.731Z" },
+]
+
+[[package]]
+name = "openrouter"
+version = "1.3.334"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "httpcore" },
+    { name = "httpx" },
+    { name = "jsonpath-python" },
+    { name = "pydantic" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/82/1c/8c377b721792e6449c592d9c59ddb08a842e2b78dff63db3af5bf47ea0d2/openrouter-1.3.334.tar.gz", hash = "sha256:9b210ee493820feb5274f33500a7a3e04be80f7e077ee4830a91366030a828e5", size = 832665, upload-time = "2026-12-21T15:21:27.529Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ed/d9/d9f453e6f427a714ac806a8be6862ae32ffc9e8e91515cf4f3d030b8db3b/openrouter-1.3.334-py3-none-any.whl", hash = "sha256:77b39de6c9f9e07b31bf8ecaebb963b10738aff49f975cc95c0045a576fb8688", size = 1796531, upload-time = "2026-12-21T15:21:25.697Z" },
 ]
 
 [[package]]

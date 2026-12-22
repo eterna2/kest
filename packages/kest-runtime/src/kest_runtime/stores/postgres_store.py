@@ -17,20 +17,27 @@ from psycopg import sql
 from kest_runtime._internal_io import internal_io_scope
 from kest_runtime.errors import KestDeniedError
 from kest_runtime.stores._engine import (
-    MAX_FUTURE_CLOCK_SKEW_SECONDS,
     NeedRetryEvalError,
     StoredSessionState,
     _apply_state_mutations,
     _collect_lineage_taints,
     _extract_unverified_jws_payload,
-    _inflight_conflict_zone,
-    _merge_observed_zones,
     _normalize_trace_id,
     _sign_entry_jws,
+    apply_deny_state_mutations_pure,
     check_unseen_session_admission_pure,
+    compute_tombstone_expiry_pure,
+    exceeds_result_return_quota_pure,
+    has_coi_conflict_pure,
     hydrate_new_stored_session_pure,
+    is_bundle_rollback_pure,
     parse_generated_session_created_utc,
     plan_expired_lease_recovery_pure,
+    should_retry_taint_growth_pure,
+    validate_identity_str,
+    validate_no_nul,
+    validate_nonneg_int,
+    validate_positive_int,
 )
 from kest_runtime.stores._postgres_schema import (
     POSTGRES_SCHEMA_VERSION,
@@ -53,7 +60,8 @@ if TYPE_CHECKING:
 
 _T = TypeVar("_T")
 _logger = logging.getLogger(__name__)
-_RETRYABLE_SQLSTATES: frozenset[str] = frozenset({"23505", "40001", "40P01"})
+_CONTENTION_SQLSTATES: frozenset[str] = frozenset({"40001", "40P01"})
+_RETRYABLE_SQLSTATES: frozenset[str] = _CONTENTION_SQLSTATES
 _RESERVED_POOL_KWARGS: frozenset[str] = frozenset(
     {"conninfo", "open", "timeout", "min_size", "max_size", "max_lifetime"}
 )
@@ -68,27 +76,19 @@ def _require_clock_row(row: Sequence[Any] | None) -> int:
 
 
 def _validate_positive_int(name: str, value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(f"{name} must be a positive integer, got {value!r}")
-    return value
+    return validate_positive_int(name, value)
 
 
 def _validate_nonneg_int(name: str, value: Any) -> int:
-    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
-        raise ValueError(f"{name} must be a non-negative integer, got {value!r}")
-    return value
+    return validate_nonneg_int(name, value)
 
 
 def _validate_no_nul(name: str, value: str) -> str:
-    if not isinstance(value, str) or "\x00" in value:
-        raise ValueError(f"{name} must be a string without NUL bytes")
-    return value
+    return validate_no_nul(name, value)
 
 
 def _validate_identity_str(name: str, value: str) -> str:
-    if not isinstance(value, str) or not value or not value.strip() or "\x00" in value:
-        raise ValueError(f"{name} must be a non-empty string without NUL bytes")
-    return value
+    return validate_identity_str(name, value)
 
 
 def _validate_cooldown(value: float | None) -> float | None:
@@ -176,7 +176,7 @@ def _row_to_ledger(row: Sequence[Any]) -> LedgerRecord:
         entry_sha256=str(row[6]),
         jws_compact=str(row[7]),
         created_at_utc=int(row[8]),
-        trace_id=str(row[9]) if row[9] is not None else None,
+        trace_id=_normalize_trace_id(str(row[9]) if row[9] is not None else None),
     )
 
 
@@ -324,9 +324,10 @@ class _PgQueries:
             "INSERT INTO {} (agent_id, session_id, sealed_at_utc, expires_at_utc) "
             "VALUES (%s, %s, %s, %s) "
             "ON CONFLICT (agent_id, session_id) DO UPDATE SET "
-            "sealed_at_utc = EXCLUDED.sealed_at_utc, "
+            "sealed_at_utc = CASE WHEN EXCLUDED.expires_at_utc >= {}.expires_at_utc "
+            "THEN EXCLUDED.sealed_at_utc ELSE {}.sealed_at_utc END, "
             "expires_at_utc = GREATEST({}.expires_at_utc, EXCLUDED.expires_at_utc)"
-        ).format(self.t_tombstone, self.t_tombstone)
+        ).format(self.t_tombstone, self.t_tombstone, self.t_tombstone, self.t_tombstone)
 
         self.select_handoff = sql.SQL(
             "SELECT root_hash, next_seq, tip_hash FROM {} WHERE agent_id = %s AND session_id = %s"
@@ -356,6 +357,10 @@ class _PgQueries:
             "WHERE {}.expires_at_utc < %s "
             "RETURNING jti"
         ).format(self.t_jtis, self.t_jtis)
+        self.delete_jti = sql.SQL(
+            "DELETE FROM {} WHERE agent_id = %s AND kind = %s AND jti = %s "
+            "AND session_id = %s AND expires_at_utc = %s"
+        ).format(self.t_jtis)
 
         self.insert_ledger = sql.SQL(
             "INSERT INTO {} ("
@@ -375,11 +380,13 @@ class _PgQueries:
         ).format(self.t_ledger)
         self.select_ledger_root_any = sql.SQL(
             "SELECT entry_sha256 FROM {} "
-            "WHERE agent_id = %s AND session_id = %s AND seq = 0 LIMIT 1"
+            "WHERE agent_id = %s AND session_id = %s AND seq = 0 "
+            "ORDER BY created_at_utc ASC, entry_id ASC LIMIT 1"
         ).format(self.t_ledger)
         self.select_ledger_root_bounded = sql.SQL(
             "SELECT entry_sha256 FROM {} "
-            "WHERE agent_id = %s AND session_id = %s AND created_at_utc >= %s AND seq = 0 LIMIT 1"
+            "WHERE agent_id = %s AND session_id = %s AND created_at_utc >= %s AND seq = 0 "
+            "ORDER BY created_at_utc ASC, entry_id ASC LIMIT 1"
         ).format(self.t_ledger)
         self.exists_non_deny_any = sql.SQL(
             "SELECT EXISTS (SELECT 1 FROM {} "
@@ -408,6 +415,9 @@ class _PgQueries:
             "SELECT entry_id, session_id, seq, parent_hashes_json, event_kind, "
             "denial_code, entry_sha256, jws_compact, created_at_utc, trace_id "
             "FROM {} WHERE agent_id = %s AND session_id = %s ORDER BY seq ASC LIMIT %s"
+        ).format(self.t_ledger)
+        self.exists_entry = sql.SQL(
+            "SELECT 1 FROM {} WHERE agent_id = %s AND session_id = %s AND entry_id = %s LIMIT 1"
         ).format(self.t_ledger)
 
         # Atomic SKIP LOCKED pruning CTEs
@@ -512,6 +522,7 @@ class PostgresCoalescedStore:
         self._telemetry = telemetry
         self._owns_pool = bool(owns_pool)
         self._initialized = False
+        self._closing = False
         self._closed = False
         self._last_prune_at_utc: int | None = None
         self._last_prune_monotonic: float | None = None
@@ -605,15 +616,15 @@ class PostgresCoalescedStore:
                 f"cannot rebind to {validated_agent!r}"
             )
         self._agent_id = validated_agent
-        if worker_instance_id is not None and not self._explicit_worker_instance_id:
-            self._worker_instance_id = _validate_identity_str(
-                "worker_instance_id", worker_instance_id
-            )
+        if worker_instance_id is not None:
+            validated_worker = _validate_identity_str("worker_instance_id", worker_instance_id)
+            if not self._explicit_worker_instance_id:
+                self._worker_instance_id = validated_worker
         if clock is not None and not self._explicit_clock_override:
             self._clock_override = clock
 
     async def initialize(self) -> None:
-        if self._closed:
+        if self._closing or self._closed:
             raise KestDeniedError(
                 DenialCode.SESSION_STORE_UNAVAILABLE,
                 "",
@@ -678,23 +689,25 @@ class PostgresCoalescedStore:
 
     async def _cleanup_owned_pool_on_init_failure(self) -> None:
         if self._owns_pool:
-            self._closed = True
+            self._closing = True
             try:
                 with internal_io_scope():
                     await self._pool.close()
+                self._closed = True
             except Exception as exc:  # noqa: BLE001 - best-effort pool close after init failure
                 _logger.debug(
                     "Ignored pool close error after initialize failure: %s",
                     scrub_store_error(str(exc)),
                 )
 
-    async def close(self) -> None:
+    async def close(self, timeout_seconds: float = 10.0) -> None:
         if self._closed:
             return
-        self._closed = True
+        self._closing = True
         if self._owns_pool:
             with internal_io_scope():
-                await self._pool.close()
+                await asyncio.wait_for(self._pool.close(), timeout=max(0.0, timeout_seconds))
+        self._closed = True
 
     def health_status(self) -> dict[str, Any]:
         get_stats = getattr(self._pool, "get_stats", None)
@@ -712,7 +725,7 @@ class PostgresCoalescedStore:
         }
 
     async def check_readiness(self) -> bool:
-        if not self._initialized or self._closed:
+        if not self._initialized or self._closing or self._closed:
             return False
         try:
             with internal_io_scope():
@@ -741,7 +754,7 @@ class PostgresCoalescedStore:
             return False
 
     def _require_ready(self, *, entry_id: str = "", trace_id: str = "") -> str:
-        if self._closed or not self._initialized or self._agent_id is None:
+        if self._closing or self._closed or not self._initialized or self._agent_id is None:
             raise KestDeniedError(
                 DenialCode.SESSION_STORE_UNAVAILABLE,
                 entry_id,
@@ -773,6 +786,7 @@ class PostgresCoalescedStore:
         error_code: DenialCode,
         entry_id: str = "",
         trace_id: str = "",
+        retryable_sqlstates: frozenset[str] = _RETRYABLE_SQLSTATES,
     ) -> _T:
         attempt = 0
         while True:
@@ -784,7 +798,7 @@ class PostgresCoalescedStore:
                 raise
             except Exception as exc:
                 sqlstate = _extract_sqlstate(exc)
-                if sqlstate in _RETRYABLE_SQLSTATES and attempt < self.max_retries:
+                if sqlstate in retryable_sqlstates and attempt < self.max_retries:
                     attempt += 1
                     if self._telemetry is not None:
                         self._telemetry.record_postgres_tx_retry(sqlstate)
@@ -797,6 +811,29 @@ class PostgresCoalescedStore:
                 scrubbed = scrub_store_error(str(exc))
                 self._last_error = scrubbed
                 raise KestDeniedError(error_code, entry_id, trace_id, scrubbed) from exc
+
+    async def _ensure_root_hash_if_missing(
+        self,
+        conn: Any,
+        agent_id: str,
+        state: StoredSessionState,
+    ) -> None:
+        if state.next_seq == 0 or state.root_hash:
+            return
+        parsed = parse_generated_session_created_utc(state.session_id)
+        if parsed is not None:
+            cur = await conn.execute(
+                self._q.select_ledger_root_bounded,
+                (agent_id, state.session_id, parsed - _GENERATED_ID_PARTITION_PADDING_SECONDS),
+            )
+        else:
+            cur = await conn.execute(
+                self._q.select_ledger_root_any,
+                (agent_id, state.session_id),
+            )
+        row = await cur.fetchone()
+        if row is not None and row[0]:
+            state.root_hash = str(row[0])
 
     async def _maybe_opportunistic_prune(self) -> None:
         cooldown = self.opportunistic_prune_cooldown_seconds
@@ -812,6 +849,7 @@ class PostgresCoalescedStore:
         try:
             await self.prune_expired(batch_size=500)
         except KestDeniedError as exc:
+            # Surface runtime-tripwire violations loudly rather than masking unscoped hook I/O.
             if exc.code == DenialCode.EXECUTION_PERMIT_MISSING:
                 raise
             _logger.debug(
@@ -1277,13 +1315,11 @@ class PostgresCoalescedStore:
                         self._q.select_inflight, (agent_id, snapshot.session_id)
                     )
                     c_ep = await conn.execute(self._q.select_epoch, (agent_id,))
-                    c_pw = await conn.execute(self._q.select_pruned_watermark, (agent_id,))
                     await c_to.fetchone()
                     sess_row = await c_sess.fetchone()
                     clk_row = await c_clk.fetchone()
                     infl_rows = await c_infl.fetchall()
                     ep_row = await c_ep.fetchone()
-                    await c_pw.fetchone()
 
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 state = _row_to_stored_session(sess_row) if sess_row is not None else None
@@ -1346,6 +1382,7 @@ class PostgresCoalescedStore:
                         )
                     state.expires_at_utc = eff_now + self.session_ttl_seconds
 
+                await self._ensure_root_hash_if_missing(conn, agent_id, state)
                 active_inflight, expired_ids, indet_records = plan_expired_lease_recovery_pure(
                     state,
                     inflight_all,
@@ -1397,7 +1434,7 @@ class PostgresCoalescedStore:
                         denial_code=code.value,
                     )
 
-                if revocation_epoch < max_re or bundle_epoch + 1 < max_be:
+                if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
                     return await _commit_deny(
                         DenialCode.BUNDLE_ROLLBACK_DETECTED,
                         [f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
@@ -1405,11 +1442,7 @@ class PostgresCoalescedStore:
 
                 if effect.decision == "Deny":
                     code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-                    if mutations.get("lock_session"):
-                        state.is_locked = True
-                    obs = mutations.get("added_observed_zones", [])
-                    if obs:
-                        state.observed_zones = _merge_observed_zones(state.observed_zones, obs)
+                    apply_deny_state_mutations_pure(state, mutations)
                     return await _commit_deny(code, matched_rules)
 
                 if state.is_locked:
@@ -1418,52 +1451,57 @@ class PostgresCoalescedStore:
                         [f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
                     )
 
-                added_coi = dict(mutations.get("added_coi_locks", {}))
-                obs_conflict = any(
-                    (grp := zone_to_coi.get(oz)) is not None
-                    and grp in added_coi
-                    and added_coi[grp] != oz
-                    for oz in state.observed_zones
-                )
-                if effect.decision == "Allow" and (
-                    obs_conflict
-                    or _inflight_conflict_zone(
-                        active_inflight, added_coi, state.coi_locks, zone_to_coi
-                    )
-                ):
-                    return await _commit_deny(
-                        DenialCode.CHINESE_WALL_CONFLICT,
-                        [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-                    )
-
-                if egress_or_mutation:
-                    step1_taints = _collect_lineage_taints(
-                        snapshot.scope_taints,
-                        snapshot.scope_parents,
-                        snapshot.active_inflight,
-                        scope_id,
-                    )
-                    cur_taints = _collect_lineage_taints(
-                        state.scope_taints,
-                        state.scope_parents,
-                        active_inflight,
-                        scope_id,
-                    )
-                    if not cur_taints.issubset(step1_taints):
-                        raise NeedRetryEvalError
-
-                # Conditional JTI claim gate BEFORE signing ALLOW/INTENT
+                # Conditional JTI claim gate matches SQLite precedence: APPROVAL_REPLAYED
+                # fires before CHINESE_WALL_CONFLICT and NeedRetryEvalError. If a later
+                # check denies (CHINESE_WALL_CONFLICT), release our uncommitted row-locked
+                # claim; if NeedRetryEvalError is raised, transaction rollback releases it.
+                claimed_approval_jti: str | None = None
+                claimed_approval_exp = 0
                 if effect.consumed_approval_jti is not None:
                     jti_str, jti_exp = effect.consumed_approval_jti
+                    claimed_approval_exp = max(jti_exp + 60, eff_now + 60)
                     cur_jti = await conn.execute(
                         self._q.claim_jti,
-                        (agent_id, "approval", jti_str, state.session_id, jti_exp + 60, eff_now),
+                        (
+                            agent_id,
+                            "approval",
+                            jti_str,
+                            state.session_id,
+                            claimed_approval_exp,
+                            eff_now,
+                        ),
                     )
                     if (await cur_jti.fetchone()) is None:
                         return await _commit_deny(
                             DenialCode.APPROVAL_REPLAYED,
                             [f"kest:invariant:{DenialCode.APPROVAL_REPLAYED.value}"],
                         )
+                    claimed_approval_jti = jti_str
+
+                added_coi = dict(mutations.get("added_coi_locks", {}))
+                if effect.decision == "Allow" and has_coi_conflict_pure(
+                    state, active_inflight, added_coi, zone_to_coi
+                ):
+                    if claimed_approval_jti is not None:
+                        await conn.execute(
+                            self._q.delete_jti,
+                            (
+                                agent_id,
+                                "approval",
+                                claimed_approval_jti,
+                                state.session_id,
+                                claimed_approval_exp,
+                            ),
+                        )
+                    return await _commit_deny(
+                        DenialCode.CHINESE_WALL_CONFLICT,
+                        [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
+                    )
+
+                if egress_or_mutation and should_retry_taint_growth_pure(
+                    snapshot, state, active_inflight, scope_id
+                ):
+                    raise NeedRetryEvalError
 
                 state.state_version += 1
                 _apply_state_mutations(state, mutations)
@@ -1599,6 +1637,7 @@ class PostgresCoalescedStore:
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 state = _row_to_stored_session(sess_row)
                 state.expires_at_utc = eff_now + self.session_ttl_seconds
+                await self._ensure_root_hash_if_missing(conn, agent_id, state)
                 # Every remaining row in inflight_intents (other than intent_entry_id just deleted
                 # by c_del) is an unresolved reservation whose worst_zones must participate in the
                 # Chinese Wall check even if its lease expired before INDETERMINATE recovery ran.
@@ -1659,17 +1698,8 @@ class PostgresCoalescedStore:
                     )
 
                 added_coi = dict(mutations.get("added_coi_locks", {}))
-                obs_conflict = any(
-                    (grp := zone_to_coi.get(oz)) is not None
-                    and grp in added_coi
-                    and added_coi[grp] != oz
-                    for oz in state.observed_zones
-                )
-                if effect.decision == "Allow" and (
-                    obs_conflict
-                    or _inflight_conflict_zone(
-                        remaining_active, added_coi, state.coi_locks, zone_to_coi
-                    )
+                if effect.decision == "Allow" and has_coi_conflict_pure(
+                    state, remaining_active, added_coi, zone_to_coi
                 ):
                     state.state_version += 1
                     state.is_locked = True
@@ -1768,13 +1798,11 @@ class PostgresCoalescedStore:
                         self._q.select_inflight, (agent_id, snapshot.session_id)
                     )
                     c_ep = await conn.execute(self._q.select_epoch, (agent_id,))
-                    c_pw = await conn.execute(self._q.select_pruned_watermark, (agent_id,))
                     await c_to.fetchone()
                     sess_row = await c_sess.fetchone()
                     clk_row = await c_clk.fetchone()
                     infl_rows = await c_infl.fetchall()
                     ep_row = await c_ep.fetchone()
-                    await c_pw.fetchone()
 
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 state = _row_to_stored_session(sess_row) if sess_row is not None else None
@@ -1842,9 +1870,7 @@ class PostgresCoalescedStore:
                     state.expires_at_utc = eff_now + self.session_ttl_seconds
 
                 persist_deny = not (is_new_session and action_kind == "HandoffIn")
-                is_new_unseen_chain = (
-                    is_new_session and unpersisted_head is None and ledger_head == (0, None)
-                )
+                await self._ensure_root_hash_if_missing(conn, agent_id, state)
                 active_inflight, expired_ids, indet_records = plan_expired_lease_recovery_pure(
                     state,
                     inflight_all,
@@ -1861,18 +1887,6 @@ class PostgresCoalescedStore:
                     *,
                     persist: bool,
                 ) -> tuple[CommitResult, Any, str | None]:
-                    if not persist and is_new_unseen_chain:
-                        created_utc = parse_generated_session_created_utc(state.session_id)
-                        if created_utc is not None and (
-                            created_utc > eff_now + MAX_FUTURE_CLOCK_SKEW_SECONDS
-                            or created_utc < eff_now - 2 * self.session_ttl_seconds
-                        ):
-                            raise KestDeniedError(
-                                DenialCode.SESSION_LOCKED,
-                                entry_id,
-                                trace_id,
-                                "session expired and sealed",
-                            )
                     deny_rec, root_h = self._sign_to_record(
                         state,
                         entry_signer,
@@ -1924,7 +1938,7 @@ class PostgresCoalescedStore:
                         None,
                     )
 
-                if revocation_epoch < max_re or bundle_epoch + 1 < max_be:
+                if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
                     return await _commit_deny(
                         DenialCode.BUNDLE_ROLLBACK_DETECTED,
                         [f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
@@ -1933,11 +1947,7 @@ class PostgresCoalescedStore:
 
                 if effect.decision == "Deny":
                     code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-                    obs = mutations.get("added_observed_zones", [])
-                    if obs:
-                        state.observed_zones = _merge_observed_zones(state.observed_zones, obs)
-                    if mutations.get("lock_session"):
-                        state.is_locked = True
+                    apply_deny_state_mutations_pure(state, mutations)
                     return await _commit_deny(code, matched_rules, persist=persist_deny)
 
                 if state.is_locked:
@@ -1947,58 +1957,45 @@ class PostgresCoalescedStore:
                         persist=persist_deny,
                     )
 
-                if action_kind == "HandoffIn":
-                    added_coi = dict(mutations.get("added_coi_locks", {}))
-                    added_obs = list(mutations.get("added_observed_zones", []))
-                    coi_check = dict(added_coi)
-                    for z in added_obs:
-                        grp = zone_to_coi.get(z)
-                        if grp is not None:
-                            if grp in coi_check and coi_check[grp] != z:
-                                return await _commit_deny(
-                                    DenialCode.CHINESE_WALL_CONFLICT,
-                                    [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-                                    persist=persist_deny,
-                                )
-                            coi_check.setdefault(grp, z)
-                    obs_conflict = any(
-                        (grp := zone_to_coi.get(oz)) is not None
-                        and grp in coi_check
-                        and coi_check[grp] != oz
-                        for oz in state.observed_zones
+                if action_kind == "HandoffIn" and has_coi_conflict_pure(
+                    state,
+                    active_inflight,
+                    dict(mutations.get("added_coi_locks", {})),
+                    zone_to_coi,
+                    added_observed_zones=list(mutations.get("added_observed_zones", [])),
+                ):
+                    return await _commit_deny(
+                        DenialCode.CHINESE_WALL_CONFLICT,
+                        [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
+                        persist=persist_deny,
                     )
-                    if obs_conflict or _inflight_conflict_zone(
-                        active_inflight, coi_check, state.coi_locks, zone_to_coi
-                    ):
-                        return await _commit_deny(
-                            DenialCode.CHINESE_WALL_CONFLICT,
-                            [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-                            persist=persist_deny,
-                        )
 
-                if action_kind == "ResultReturn":
-                    inc_ret = int(mutations.get("increment_quarantined_returns", 0))
-                    inc_bytes = int(mutations.get("increment_quarantined_bytes", 0))
-                    if (
-                        max_quarantined_returns is not None
-                        and state.quarantined_returns + inc_ret > max_quarantined_returns
-                    ) or (
-                        max_quarantined_return_bytes is not None
-                        and state.quarantined_return_bytes + inc_bytes
-                        > max_quarantined_return_bytes
-                    ):
-                        return await _commit_deny(
-                            DenialCode.UPWARD_TAINT_REJECTED,
-                            [f"kest:invariant:{DenialCode.UPWARD_TAINT_REJECTED.value}"],
-                            persist=True,
-                        )
+                if action_kind == "ResultReturn" and exceeds_result_return_quota_pure(
+                    state, mutations, max_quarantined_returns, max_quarantined_return_bytes
+                ):
+                    return await _commit_deny(
+                        DenialCode.UPWARD_TAINT_REJECTED,
+                        [f"kest:invariant:{DenialCode.UPWARD_TAINT_REJECTED.value}"],
+                        persist=True,
+                    )
 
-                # Conditional PoP JTI claim gate BEFORE signing OUTCOME
+                # Conditional PoP JTI claim gate BEFORE signing OUTCOME; released below if
+                # lineage_finalizer exceeds the 2048-byte ceiling.
+                claimed_pop_jti: str | None = None
+                claimed_pop_exp = 0
                 if effect.consumed_pop_jti is not None:
                     jti_str, jti_exp = effect.consumed_pop_jti
+                    claimed_pop_exp = max(jti_exp + 60, eff_now + 60)
                     cur_jti = await conn.execute(
                         self._q.claim_jti,
-                        (agent_id, "pop", jti_str, state.session_id, jti_exp + 60, eff_now),
+                        (
+                            agent_id,
+                            "pop",
+                            jti_str,
+                            state.session_id,
+                            claimed_pop_exp,
+                            eff_now,
+                        ),
                     )
                     if (await cur_jti.fetchone()) is None:
                         return await _commit_deny(
@@ -2006,6 +2003,7 @@ class PostgresCoalescedStore:
                             [f"kest:invariant:{DenialCode.TOKEN_ROLLBACK_DETECTED.value}"],
                             persist=persist_deny,
                         )
+                    claimed_pop_jti = jti_str
 
                 # Sign OUTCOME without mutating state yet (so lineage_finalizer size check can DENY cleanly)
                 jws, outcome_sha256, seq, parent_hashes = _sign_entry_jws(
@@ -2053,6 +2051,17 @@ class PostgresCoalescedStore:
                         outcome_sha256, state.state_version + 1, live_taints, live_coi_locks
                     )
                     if len(signed_lineage.encode("utf-8")) > 2048:
+                        if claimed_pop_jti is not None:
+                            await conn.execute(
+                                self._q.delete_jti,
+                                (
+                                    agent_id,
+                                    "pop",
+                                    claimed_pop_jti,
+                                    state.session_id,
+                                    claimed_pop_exp,
+                                ),
+                            )
                         return await _commit_deny(
                             DenialCode.MANIFEST_CEILING_EXCEEDED,
                             [f"kest:invariant:{DenialCode.MANIFEST_CEILING_EXCEEDED.value}"],
@@ -2129,6 +2138,9 @@ class PostgresCoalescedStore:
         now_utc: int,
     ) -> None:
         agent_id = self._require_ready()
+        be = _validate_nonneg_int("max_bundle_epoch", max_bundle_epoch)
+        re_ = _validate_nonneg_int("max_revocation_epoch", max_revocation_epoch)
+        _validate_nonneg_int("now_utc", now_utc)
 
         async def _op(conn: Any) -> None:
             async with conn.transaction():
@@ -2143,7 +2155,7 @@ class PostgresCoalescedStore:
                 eff_now = self._resolve_now(_require_clock_row(clk_row))
                 await conn.execute(
                     self._q.upsert_epoch,
-                    (agent_id, int(max_bundle_epoch), int(max_revocation_epoch), eff_now),
+                    (agent_id, be, re_, eff_now),
                 )
 
         await self._run_with_retries(_op, error_code=DenialCode.LEDGER_WRITE_FAILED)
@@ -2179,7 +2191,10 @@ class PostgresCoalescedStore:
                 await c_to.fetchone()
 
         await self._run_with_retries(
-            _op, error_code=DenialCode.LEDGER_WRITE_FAILED, entry_id=record.entry_id
+            _op,
+            error_code=DenialCode.LEDGER_WRITE_FAILED,
+            entry_id=record.entry_id,
+            retryable_sqlstates=_CONTENTION_SQLSTATES,
         )
 
     async def read_session_entries(
@@ -2213,6 +2228,22 @@ class PostgresCoalescedStore:
 
         return await self._run_with_retries(_op, error_code=DenialCode.SESSION_STORE_UNAVAILABLE)
 
+    async def has_entry(self, session_id: str, entry_id: str) -> bool:
+        agent_id = self._require_ready()
+        _validate_no_nul("session_id", session_id)
+        _validate_no_nul("entry_id", entry_id)
+
+        async def _op(conn: Any) -> bool:
+            async with conn.transaction(), conn.pipeline():
+                c_to = await conn.execute(
+                    self._q.set_statement_timeout, (f"{self.statement_timeout_ms}ms",)
+                )
+                cur = await conn.execute(self._q.exists_entry, (agent_id, session_id, entry_id))
+                await c_to.fetchone()
+                return (await cur.fetchone()) is not None
+
+        return await self._run_with_retries(_op, error_code=DenialCode.SESSION_STORE_UNAVAILABLE)
+
     async def prune_expired(self, batch_size: int = 500) -> PruneResult:
         agent_id = self._require_ready()
         bs = _validate_positive_int("batch_size", batch_size)
@@ -2239,21 +2270,26 @@ class PostgresCoalescedStore:
                     sess_rows = await c_sess.fetchall()
 
                 if sess_rows:
-                    max_created_utc = 0
+                    max_created_utc: int | None = None
                     async with conn.pipeline():
                         for s_row in sess_rows:
                             sid = str(s_row[0])
-                            parsed = parse_generated_session_created_utc(sid)
-                            if parsed is not None:
-                                tomb_exp = eff_now + 2 * self.session_ttl_seconds
-                                if parsed <= eff_now and parsed > max_created_utc:
-                                    max_created_utc = parsed
-                            else:
-                                tomb_exp = eff_now + self.custom_tombstone_ttl_seconds
+                            tomb_exp, wm_candidate = compute_tombstone_expiry_pure(
+                                sid,
+                                eff_now,
+                                session_ttl_seconds=self.session_ttl_seconds,
+                                custom_tombstone_ttl_seconds=self.custom_tombstone_ttl_seconds,
+                            )
+                            if wm_candidate is not None:
+                                max_created_utc = (
+                                    wm_candidate
+                                    if max_created_utc is None
+                                    else max(max_created_utc, wm_candidate)
+                                )
                             await conn.execute(
                                 self._q.upsert_tombstone, (agent_id, sid, eff_now, tomb_exp)
                             )
-                        if max_created_utc > 0:
+                        if max_created_utc is not None:
                             await conn.execute(
                                 self._q.upsert_pruned_watermark,
                                 (agent_id, max_created_utc, eff_now),

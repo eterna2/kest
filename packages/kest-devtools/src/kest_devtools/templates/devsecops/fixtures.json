@@ -106,5 +106,61 @@
       "approval_jti_consumed": false
     },
     "expected_decision": "Deny"
+  },
+  {
+    "fixture_id": "secops-deny-unchartered-subagent",
+    "session_snapshot": {
+      "local_agent_id": "secops-triage",
+      "session_id": "fixture-ops-3",
+      "scope_id": "root",
+      "tip_hash": "genesis",
+      "state_version": 0,
+      "pinned_manifest_digest": "__MANIFEST_DIGEST__",
+      "pinned_policy_digest": "__POLICY_DIGEST__",
+      "pinned_bundle_epoch": 1,
+      "is_locked": false,
+      "scope_taints": {},
+      "scope_parents": { "root": null },
+      "scope_limits": {
+        "root": {
+          "agent_id": "secops-triage",
+          "remaining_depth": 1,
+          "effective_limits": {
+            "manifest_digest": "__MANIFEST_DIGEST__",
+            "lineage_chain": ["secops-triage"],
+            "narrowed_bounds": null,
+            "require_quarantined_return": false,
+            "enforcement_mode": "enforce",
+            "allow_ephemeral_children": false,
+            "remaining_depth": 1
+          }
+        }
+      },
+      "coi_locks": {},
+      "observed_zones": [],
+      "quarantined_returns": 0,
+      "quarantined_return_bytes": 0
+    },
+    "event": {
+      "kind": "HandoffOut",
+      "entry_id": "fx-ops-deny-unchartered",
+      "issuer_agent_id": "secops-triage",
+      "signer_kid": "dev-k1",
+      "signer_alg": "EdDSA",
+      "parent_scope_id": "root",
+      "child_scope_id": "child-unchartered",
+      "subject_agent_id": "unchartered-agent",
+      "ephemeral_bounds": null,
+      "ttl_seconds": 300
+    },
+    "raw_proofs": {
+      "pop_jws": null,
+      "approval_jws": null,
+      "max_bundle_epoch": 1,
+      "max_revocation_epoch": 1,
+      "pop_jti_consumed": false,
+      "approval_jti_consumed": false
+    },
+    "expected_decision": "Deny"
   }
 ]

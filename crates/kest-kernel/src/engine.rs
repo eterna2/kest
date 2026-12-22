@@ -623,6 +623,13 @@ impl CompiledBundle {
                     snapshot.is_locked,
                 );
             }
+            if verified.claims.schema_version != "2.0" {
+                return deny_effect(
+                    DenialCode::ApprovalSignerUntrusted,
+                    vec![],
+                    snapshot.is_locked,
+                );
+            }
             if now_utc > verified.claims.exp {
                 return deny_effect(DenialCode::ManifestExpired, vec![], snapshot.is_locked);
             }
@@ -886,11 +893,23 @@ impl CompiledBundle {
                 true,
             );
         }
+        let is_enforce = scope_rec.effective_limits.enforcement_mode == EnforcementMode::Enforce;
+        if is_enforce
+            && has_conflicting_observed_zones(
+                &snapshot.observed_zones,
+                &self.validated_manifest.zone_to_coi,
+            )
+        {
+            return deny_effect(
+                DenialCode::SessionLocked,
+                vec![format!("kest:invariant:{}", DenialCode::SessionLocked)],
+                true,
+            );
+        }
         let Some(tool_spec) = self.validated_manifest.manifest.tool_registry.get(tool_id) else {
             return deny_effect(DenialCode::ToolUnclassified, vec![], false);
         };
 
-        let is_enforce = scope_rec.effective_limits.enforcement_mode == EnforcementMode::Enforce;
         let max_bytes = self
             .validated_manifest
             .tool_max_response_bytes
@@ -1081,6 +1100,18 @@ impl CompiledBundle {
             return expired_eff;
         }
         if snapshot.is_locked {
+            return deny_effect(
+                DenialCode::SessionLocked,
+                vec![format!("kest:invariant:{}", DenialCode::SessionLocked)],
+                true,
+            );
+        }
+        if parent_rec.effective_limits.enforcement_mode == EnforcementMode::Enforce
+            && has_conflicting_observed_zones(
+                &snapshot.observed_zones,
+                &self.validated_manifest.zone_to_coi,
+            )
+        {
             return deny_effect(
                 DenialCode::SessionLocked,
                 vec![format!("kest:invariant:{}", DenialCode::SessionLocked)],
@@ -1515,6 +1546,18 @@ impl CompiledBundle {
             return expired_eff;
         }
         if snapshot.is_locked {
+            return deny_effect(
+                DenialCode::SessionLocked,
+                vec![format!("kest:invariant:{}", DenialCode::SessionLocked)],
+                true,
+            );
+        }
+        if parent_rec.effective_limits.enforcement_mode == EnforcementMode::Enforce
+            && has_conflicting_observed_zones(
+                &snapshot.observed_zones,
+                &self.validated_manifest.zone_to_coi,
+            )
+        {
             return deny_effect(
                 DenialCode::SessionLocked,
                 vec![format!("kest:invariant:{}", DenialCode::SessionLocked)],

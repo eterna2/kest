@@ -464,14 +464,14 @@ fn gv02_jws_typ_separation_and_jwk_validation() {
         DenialCode::ManifestSignatureInvalid
     );
 
-    // Cross-type replay across all 6 typs rejected
+    // Cross-type replay across all 7 typs rejected
     let typs: Vec<&str> = doc["all_typs"]
         .as_array()
         .expect("typs")
         .iter()
         .map(|v| v.as_str().expect("str"))
         .collect();
-    assert_eq!(typs.len(), 6);
+    assert_eq!(typs.len(), 7);
     let manifest_sig = sign_jws_jcs(
         JWS_TYP_MANIFEST,
         "m-kid",

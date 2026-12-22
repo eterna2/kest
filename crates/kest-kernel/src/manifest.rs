@@ -31,6 +31,19 @@ fn manifest_err(msg: impl Into<String>) -> KernelError {
     KernelError::new(DenialCode::ManifestSignatureInvalid, msg)
 }
 
+fn validate_closed_enum(value: &str, allowed: &[&str], label: &str) -> Result<(), KernelError> {
+    if !allowed.contains(&value) {
+        return Err(manifest_err(format!(
+            "invalid {label} '{value}'; expected one of {allowed:?}"
+        )));
+    }
+    Ok(())
+}
+
+const VALID_SENSITIVITIES: &[&str] = &["public", "internal", "sensitive"];
+const VALID_EGRESS_CLASSES: &[&str] = &["none", "implicit_egress", "explicit_egress"];
+const VALID_MUTATION_CLASSES: &[&str] = &["none", "privileged_mutation"];
+
 fn forbid_wildcard(items: &[String], label: &str) -> Result<(), KernelError> {
     if items.iter().any(|s| s.contains('*') || s.is_empty()) {
         return Err(manifest_err(format!(
@@ -90,6 +103,21 @@ pub fn validate_and_compile_manifest(
         if tool_id.is_empty() || tool_id.contains('*') {
             return Err(manifest_err("invalid tool_id in tool_registry"));
         }
+        validate_closed_enum(
+            &spec.sensitivity,
+            VALID_SENSITIVITIES,
+            &format!("tool '{tool_id}' sensitivity"),
+        )?;
+        validate_closed_enum(
+            &spec.egress_class,
+            VALID_EGRESS_CLASSES,
+            &format!("tool '{tool_id}' egress_class"),
+        )?;
+        validate_closed_enum(
+            &spec.mutation_class,
+            VALID_MUTATION_CLASSES,
+            &format!("tool '{tool_id}' mutation_class"),
+        )?;
         let mut effective_cap = spec
             .max_response_bytes
             .unwrap_or(DEFAULT_MAX_RESPONSE_BYTES);
@@ -191,6 +219,20 @@ pub fn validate_and_compile_manifest(
                     "agent '{agent_id}' references undeclared quarantine_schema '{q}'"
                 )));
             }
+        }
+        for ec in &charter.allowed_egress_classes {
+            validate_closed_enum(
+                ec,
+                VALID_EGRESS_CLASSES,
+                &format!("agent '{agent_id}' allowed_egress_classes"),
+            )?;
+        }
+        for mc in &charter.allowed_mutation_classes {
+            validate_closed_enum(
+                mc,
+                VALID_MUTATION_CLASSES,
+                &format!("agent '{agent_id}' allowed_mutation_classes"),
+            )?;
         }
     }
 

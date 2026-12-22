@@ -15,7 +15,7 @@ At **2:14 AM**, monitoring fires PagerDuty incident `INC-900`: `prod-api` error 
 
 We wake up an **event-driven DevSecOps agent (`secops-triage`)** to investigate — not an HTTP API waiting on user queries, but a real autonomous **LangGraph `StateGraph`** reasoning loop connected to a wrapped **`MCPServer`** (`mcp >= 2.0`) and an SSRF-guarded HTTP client.
 
-Below, we follow `INC-900` through **five focused real-world scenarios** from [`examples/devsecops-agent/`](https://github.com/eterna2/kest/tree/main/examples/devsecops-agent) and [`tests/bdd/test_uj_ops_m1.py`](https://github.com/eterna2/kest/blob/main/tests/bdd/test_uj_ops_m1.py) (`UJ-OPS-08`), grounding each scenario in the exact Kest configuration and Python code that enforces it.
+Below, we follow `INC-900` through **five focused real-world scenarios** from [`examples/end-to-end/devsecops-agent/`](https://github.com/eterna2/kest/tree/main/examples/end-to-end/devsecops-agent) and [`tests/bdd/test_uj_ops_m1.py`](https://github.com/eterna2/kest/blob/main/tests/bdd/test_uj_ops_m1.py) (`UJ-OPS-08`), grounding each scenario in the exact Kest configuration and Python code that enforces it.
 
 <figure class="blog-figure">
   <a href={devsecopsComic.src} target="_blank" rel="noopener noreferrer" title="Open full-resolution comic strip">
@@ -53,7 +53,7 @@ Before the first alert fires at 2:14 AM, here are the moving parts in the enviro
 
 ### How Kest Evaluates Every Call (3 Stages &amp; Signed Ledger)
 
-Every control below comes from three artifacts — signed [`manifest.json`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/devsecops/manifest.json), signed [`policy.cedar`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/devsecops/policy.cedar), and boundary adapters in [`app.py`](https://github.com/eterna2/kest/blob/main/examples/devsecops-agent/app.py) — evaluated in order:
+Every control below comes from three artifacts — signed [`manifest.json`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/devsecops/manifest.json), signed [`policy.cedar`](https://github.com/eterna2/kest/blob/main/packages/kest-devtools/src/kest_devtools/templates/devsecops/policy.cedar), and boundary adapters in [`app.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/devsecops-agent/app.py) — evaluated in order:
 
 1. **Stage 1A (Manifest &amp; Crypto):** Confirms the tool exists in `manifest.json` (`tool_registry`) and validates any `approval_jws` signature, canonical `args_sha256`, and single-use `jti`.
 2. **Stage 1B (Hard Invariants):** Enforces non-bypassable rules (`untrusted_input` vs. `privileged_mutation`, agent capability ceilings, and handoff depth limits).
@@ -380,7 +380,7 @@ permit(
 ```
 
 ```python
-# examples/devsecops-agent/app.py
+# examples/end-to-end/devsecops-agent/app.py
 async with self.runtime.guard(
     session,
     "restart_service",
@@ -556,7 +556,7 @@ Seeing the redirect location, the agent tries calling `http://169.254.169.254/la
 ```
 
 ```python
-# examples/devsecops-agent/app.py
+# examples/end-to-end/devsecops-agent/app.py
 async def fetch_runbook(self, session: KestSession, url: str) -> httpx.Response:
     origin, path_query = _split_origin_and_path(url)
     req_sha = kest_kernel.compute_http_request_sha256("GET", origin, path_query, b"")
@@ -642,7 +642,7 @@ async def fetch_runbook(self, session: KestSession, url: str) -> httpx.Response:
 ```
 
 ```python
-# examples/devsecops-agent/app.py
+# examples/end-to-end/devsecops-agent/app.py
 lineage_jws = await self.runtime.handoff_out(
     session, child_scope_id="deploy-hop", subject_agent_id="secops-deployer"
 )
@@ -716,10 +716,10 @@ At 09:00 AM, security reviewers inspect `triage.db` and `deployer.db` completely
 
 ## Run This Example Locally
 
-The runnable reference implementation in [`examples/devsecops-agent/run_e2e.py`](https://github.com/eterna2/kest/blob/main/examples/devsecops-agent/run_e2e.py) executes the full LangGraph `StateGraph`, FastMCP server, ASGI deployer subagent, and SQLite WAL ledgers using deterministic offline stand-ins (`emulators.py`) so it runs end-to-end in CI with zero external accounts or API keys:
+The runnable reference implementation in [`examples/end-to-end/devsecops-agent/run_e2e.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/devsecops-agent/run_e2e.py) executes the full LangGraph `StateGraph`, FastMCP server, ASGI deployer subagent, and SQLite WAL ledgers using deterministic offline stand-ins (`emulators.py`) so it runs end-to-end in CI with zero external accounts or API keys:
 
 ```bash
-proto run uv -- run python examples/devsecops-agent/run_e2e.py
+proto run uv -- run python examples/end-to-end/devsecops-agent/run_e2e.py
 ```
 
 Want to run the exact same DevSecOps graph against a live frontier LLM? Pass any LangChain `BaseChatModel` directly into `build_triage_agent(...)` — the Kest kernel, `MCPServer` wrappers, HTTPX SSRF checks, and SQLite ledger stay unchanged:

@@ -547,7 +547,7 @@ async def test_UJ_SEC_03_unsigned_policy_draft_pr_and_fixture_gate(tmp_path: Pat
     m_cand = json.loads((tpl_dir / "manifest.json").read_text(encoding="utf-8"))
     m_cand["bundle_epoch"] = 2
     m_cand["tool_registry"]["grant_iam_role"]["mutation_class"] = "none"
-    m_cand["agents"]["secops-triage"]["allowed_egress_classes"].append("unbounded_test")
+    m_cand["agents"]["secops-deployer"]["allowed_egress_classes"].append("explicit_egress")
     (cand_dir / "manifest.json").write_text(json.dumps(m_cand, indent=2), encoding="utf-8")
     (cand_dir / "policy.cedar").write_text(
         (tpl_dir / "policy.cedar").read_text(encoding="utf-8")
@@ -572,7 +572,7 @@ async def test_UJ_SEC_03_unsigned_policy_draft_pr_and_fixture_gate(tmp_path: Pat
     )
     assert chk.returncode == 1
     diff_json = json.loads(diff_out.read_text(encoding="utf-8"))
-    assert "unbounded_test" in diff_json["added_egress_classes"]
+    assert "secops-deployer:explicit_egress" in diff_json["added_egress_classes"]
     assert "org:loosen-iam" in diff_json["widened_cedar_rules"]
     assert "manifest:downgrade:mutation_class:grant_iam_role" in diff_json["widened_cedar_rules"]
     assert any(

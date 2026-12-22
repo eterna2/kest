@@ -1,0 +1,7 @@
+out/
+*.mp4
+*.srt
+*.webm
+*.mp3
+*.png
+__pycache__/

@@ -1,0 +1,35 @@
+$schema: 'https://moonrepo.dev/schemas/project.json'
+language: 'python'
+layer: 'application'
+stack: 'backend'
+
+tasks:
+  install:
+    command: 'proto run uv -- sync --all-extras --all-packages'
+    deps: ['kest-py:install', 'kest-runtime:install', 'kest-devtools:install']
+    options: { mergeArgs: 'replace', mergeInputs: 'replace', mutex: 'uv-sync' }
+    inputs: ['/pyproject.toml', '/uv.lock']
+
+  test:
+    command: 'proto run uv -- run --no-sync python main.py'
+    deps: ['install', 'kest-py:install', 'kest-runtime:install', 'kest-devtools:install']
+    options: { mergeArgs: 'replace', mergeInputs: 'replace' }
+    inputs: ['main.py', '/pyproject.toml', '/uv.lock', '/crates/kest-kernel/src/**/*', '/crates/kest-py/python/**/*', '/packages/kest-devtools/src/**/*', '/packages/kest-runtime/src/**/*']
+
+  lint:
+    command: 'proto run uv -- run --no-sync ruff check main.py'
+    deps: ['install']
+    options: { mergeArgs: 'replace', mergeInputs: 'replace' }
+    inputs: ['main.py', '/pyproject.toml']
+
+  format:
+    command: 'proto run uv -- run --no-sync ruff format --check main.py'
+    deps: ['install']
+    options: { mergeArgs: 'replace', mergeInputs: 'replace' }
+    inputs: ['main.py', '/pyproject.toml']
+
+  typecheck:
+    command: 'proto run uv -- run --no-sync mypy main.py --config-file ../../../pyproject.toml'
+    deps: ['install', 'kest-py:install', 'kest-runtime:install', 'kest-devtools:install']
+    options: { mergeArgs: 'replace', mergeInputs: 'replace' }
+    inputs: ['main.py', '/pyproject.toml', '/crates/kest-py/python/**/*', '/packages/kest-devtools/src/**/*', '/packages/kest-runtime/src/**/*']

@@ -1,0 +1,114 @@
+---
+interface Props {
+  activePart: 1 | 2;
+}
+
+const { activePart } = Astro.props;
+
+const parts = [
+  {
+    part: 1 as const,
+    label: 'Part 1 · Guide',
+    title: 'Configuring Manifest, Policies & Tools',
+    meta: '14 min read · 4m30s video',
+    href: '/blog/kest-v2-guide-part-1-manifest-policies-and-tools/',
+  },
+  {
+    part: 2 as const,
+    label: 'Part 2 · Live Demo',
+    title: 'Walking Through All 16 Security Turns',
+    meta: '16 min read · 8m14s video',
+    href: '/blog/kest-v2-guide-part-2-live-16-turn-demo/',
+  },
+];
+---
+<nav class="ks-nav" aria-label="Kest v2.2 Walkthrough Series">
+  <p class="ks-eyebrow">2-Part Engineering Series · Kest v2.2 Walkthrough</p>
+  <div class="ks-grid">
+    {parts.map((item) => {
+      const isActive = item.part === activePart;
+      return isActive ? (
+        <div class="ks-card is-active" aria-current="page">
+          <span class="ks-label">{item.label}</span>
+          <strong class="ks-title">{item.title}</strong>
+          <span class="ks-meta">{item.meta} · Currently reading</span>
+        </div>
+      ) : (
+        <a class="ks-card" href={item.href}>
+          <span class="ks-label">{item.label}</span>
+          <strong class="ks-title">{item.title}</strong>
+          <span class="ks-meta">{item.meta} →</span>
+        </a>
+      );
+    })}
+  </div>
+</nav>
+
+<style>
+  .ks-nav {
+    margin: 0 0 1.75rem;
+    padding: 0.9rem 1rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    background: var(--bg-subtle);
+  }
+
+  .ks-eyebrow {
+    margin: 0 0 0.65rem;
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-muted);
+  }
+
+  .ks-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 0.65rem;
+  }
+
+  .ks-card {
+    display: flex;
+    flex-direction: column;
+    gap: 0.22rem;
+    padding: 0.75rem 0.95rem;
+    border-radius: var(--radius);
+    border: 1px solid var(--border);
+    background: var(--bg-elevated);
+    text-decoration: none;
+    color: var(--ink);
+    transition: border-color 0.15s ease, transform 0.15s ease;
+  }
+
+  a.ks-card:hover {
+    border-color: var(--primary);
+    transform: translateY(-1px);
+  }
+
+  .ks-card.is-active {
+    border-color: var(--primary);
+    background: var(--primary-soft);
+  }
+
+  .ks-label {
+    font-family: var(--font-mono);
+    font-size: 0.7rem;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--primary-active);
+  }
+
+  .ks-title {
+    font-size: 0.95rem;
+    line-height: 1.25;
+    color: var(--ink);
+  }
+
+  .ks-meta {
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+</style>

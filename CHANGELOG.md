@@ -6,6 +6,21 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.2.1] - 2026-12-23
+
+### Fixed
+
+- **SQLite, PostgreSQL & Memory Store Parity**: Reconciled JTI, watermark, readiness, pruning, and shutdown semantics across `SqliteCoalescedStore`, `PostgresCoalescedStore`, and `InMemoryCoalescedStore` via shared helpers in `stores/_engine.py`, added defense-in-depth append-only PostgreSQL triggers, enforced strict 64-character hex SHA-256 and `"sealed_ro"` checks in `acknowledge_archived()`, added `has_entry(session_id, entry_id) -> bool` across all three stores, and expanded cross-backend parity coverage (`test_store_parity.py`).
+- **Rust Kernel Spec Tightening**: Enforced `ApprovalClaims.schema_version == "2.0"` (`APPROVAL_SIGNER_UNTRUSTED`), locked sessions in `enforce` mode when conflicting observed zones exist across `ToolCall`/`HandoffOut`/`ResultReturn`, and validated closed enums for `sensitivity`, `egress_class`, `mutation_class`, `allowed_egress_classes`, and `allowed_mutation_classes` in `manifest.rs`.
+- **Runtime, Adapter & CLI Fixes**: Auto-called `permit.inspect_response(...)` for `two_phase` tools in `KestToolNode`, added cyclic co-resident witness resolution in `kest verify`, emitted `tool_classifications` in `kest audit static --json`, added `DenialCode.__str__` in `kest_kernel` type stubs, and aligned `coordinator.py` and starter `fixtures.json` templates.
+- **Developer Guides & Documentation Accuracy**: Audited and corrected all 18 developer guides on `kest.sh` (removed banned private `internal_io_scope()` guidance, added `COLLATE "C"` to JSONL export SQL, fixed rolling-update `sign_pop` digests, documented `clock=` override and double-`inspect_response` caveats, corrected `examples.md` denial codes, fixed SQLite restore runbook variables, and added Quickstart TL;DR checklists and cross-links).
+
+### Changed
+
+- **Two-Tier Examples Layout & `postgres-workbench`**: Reorganized `examples/` into 11 self-contained single-file `examples/snippets/` (adding `cedar-forbid-override`, `two-phase-zone-barrier`, `break-glass-approval`, and `quarantined-subagent-return`) and 3 `examples/end-to-end/` apps (renaming `openrouter-golden-e2e` to `postgres-workbench`), preserving existing `/examples/<slug>/` routes on `kest.sh`.
+- **Reproducible Video Studio & 2-Part Engineering Walkthrough**: Checked in video generation prompts, storyboards, and scripts alongside the 2-part `kest.sh` blog walkthrough series and updated `VideoEmbed`/`SeriesNav` components.
+- **Internal Package Version Floors**: Raised workspace inter-package dependency floors (`kest` → `kest-runtime` / `kest-devtools`, `kest-devtools` → `kest-runtime`, `kest-runtime` → `kest-kernel`) and `kest-py` → `kest-kernel` pin to `2.2.1`.
+
 ## [2.2.0] - 2026-12-20
 
 ### Added

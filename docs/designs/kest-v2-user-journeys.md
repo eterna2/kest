@@ -257,9 +257,10 @@ Implementation follows strict test-first discipline aligned with `.agents/rules/
 ### `UJ-OPS-05`: Clean-Token (`T0`) Rollback Replay Attack (`Milestone 1`)
 * **Actor:** Compromised caller or workflow retry buffer attempting to erase session taint.
 * **Given:** Session S1 started clean with wire token `T0`, then read an untrusted bug report advancing `SessionStateStore` to tainted state `T1`.
-* **When:** The caller replays `T0` to a downstream DevSecOps MCP/HTTP tool server attempting a privileged mutation or external egress.
+* **When:** The caller submits stale clean token `T0` to a downstream DevSecOps MCP/HTTP tool server attempting a privileged mutation or external egress, and separately replays the consumed `pop_jti`.
 * **Then:**
-  * The receiving adapter detects `T0` is superseded in `SessionStateStore` (via `consumed_jtis` / monotonic `state_version` check) and fails closed with `TOKEN_ROLLBACK_DETECTED` (`side_effects == 0`).
+  * On first submission of stale `T0`, post-fork taints committed at `> lineage.state_version` merge forward safely (so lagging parallel fan-out siblings are not falsely rejected; matching `kest-v2-architecture.md`), while the subsequent privileged mutation or external egress still fails closed (`CONFUSED_DEPUTY_BLOCK` / `LETHAL_TRIFECTA_BLOCK`, `side_effects == 0`).
+  * Replaying a previously consumed `pop_jti` (or submitting a token that omits a taint committed at `<= lineage.state_version`) fails closed with `TOKEN_ROLLBACK_DETECTED` (`side_effects == 0`).
 
 ### `UJ-OPS-06`: HTTP `302` Redirect / SSRF Bypass & MCP v2 Header/Body Smuggling (`Milestone 1`)
 * **Actor:** Prompt-injected DevSecOps agent attempting transport-level bypasses after obtaining a valid permit.

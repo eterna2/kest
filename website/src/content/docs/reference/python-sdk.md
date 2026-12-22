@@ -247,6 +247,8 @@ class SqliteCoalescedStore:
 | `acknowledge_archived(...)` | `async def acknowledge_archived(generation: int, expected_sha256: str) -> bool` | Unlinks a sealed segment uploaded by an external shipper/sidecar after verifying SHA-256 and draining active readers. Rejects active/unsealed generations; returns `False` idempotently if already unlinked. |
 | `backup_live_state(...)` | `async def backup_live_state(dest_path: str \| Path, *, pages_per_step: int = 128) -> dict[str, Any]` | Non-blocking SQLite online backup (`DELETE` mode, fsynced, atomic replace, plus `<dest_path>.current.json` sidecar when rotation is enabled). Returns `sha256`, `generation`, `store_id`, `size_bytes`, `active_sessions`, `max_bundle_epoch`, `max_revocation_epoch`. |
 | `health_status()` | `def health_status() -> dict[str, Any]` | Synchronous, non-blocking 14-key operational snapshot for `/readyz` probes (never liveness probes): `pressure_state`, `disk_bytes`, `superseded_db_bytes`, `soft_max_disk_bytes`, `max_disk_bytes`, `active_generation`, `unarchived_segments`, `oldest_unarchived_age_seconds`, `last_archive_error`, `last_rotation_error`, `rotation_deferred_reason`, `tailer_lag_entries`, `tailer_last_error`, `tailer_skipped_segments`. |
+| `check_readiness()` | `async def check_readiness() -> bool` | Side-effect-free readiness probe for `/readyz`; returns `False` without creating files or running DDL before `initialize()`, while closing/closed, or while a cutover is pending. |
+| `prune_expired(...)` | `async def prune_expired(batch_size: int = 500) -> PruneResult` | Deletes a bounded batch of expired hot-state rows, writes tiered `session_tombstones`, and advances monotonic `epoch_watermarks.max_pruned_created_utc`. |
 | `read_session_entries(...)` | `async def read_session_entries(session_id: str, limit: int \| None = None) -> list[LedgerRecord]` | Reads a session's ledger entries ordered by `seq ASC` across all surviving local `gen-*.db` segments plus the active DB, honoring `limit`. |
 | `close(...)` | `async def close(timeout_seconds: float = 10.0) -> None` | Stops and drains background `ArchiveWorker`/`LedgerTailer` tasks, checkpoints WAL, closes SQLite and any owned HTTP client, and releases `.kest.lock`. |
 
@@ -296,7 +298,7 @@ Use `PostgresCoalescedStore.from_conninfo(conninfo, *, schema="kest", min_size=0
 | `health_status()` | `def health_status() -> dict[str, Any]` | Synchronous snapshot (`backend`, `initialized`, `closed`, `owns_pool`, `schema`, `agent_id`, `last_prune_at_utc`, `last_error`, `pool_stats`). |
 | `prune_expired(...)` | `async def prune_expired(batch_size: int = 500) -> PruneResult` | Deletes expired hot-state rows using `FOR UPDATE SKIP LOCKED`, writes tiered `session_tombstones`, and advances monotonic `pruned_watermarks.max_pruned_created_utc`. |
 | `get_epoch_watermarks()` | `async def get_epoch_watermarks() -> tuple[int, int]` | Reads shared `(max_bundle_epoch, max_revocation_epoch)` for anti-rollback enforcement. |
-| `close()` | `async def close() -> None` | Marks store closed and closes the pool only when `owns_pool=True`. |
+| `close(...)` | `async def close(timeout_seconds: float = 10.0) -> None` | Rejects new operations immediately and closes an owned pool with the given timeout; leaves `closed=False` if closing times out or is cancelled so callers can retry. |
 
 ### `InMemoryCoalescedStore`
 

@@ -464,6 +464,42 @@ class CoalescedCommitCoordinator:
             denied.detail,
         ) from denied
 
+    @staticmethod
+    def _annotate_store_exception(
+        tel: KestTelemetry,
+        span: Any,
+        exc: Exception,
+        *,
+        code: DenialCode,
+        store_name: str,
+        entry_id: str,
+        trace_id: str,
+        event_kind: str,
+        direction: str,
+        enforcement_mode: str,
+        manifest_id: str,
+        bundle_epoch: int,
+        store_backend: str = "unknown",
+    ) -> KestDeniedError:
+        tel.record_store_error(store_name)
+        tel.annotate_aborted_eval_span(
+            span,
+            entry_id=entry_id,
+            denial_code=code.value,
+            event_kind=event_kind,
+            direction=direction,
+            enforcement_mode=enforcement_mode,
+            manifest_id=manifest_id,
+            bundle_epoch=bundle_epoch,
+            store_backend=store_backend,
+        )
+        return KestDeniedError(
+            code,
+            entry_id,
+            trace_id,
+            scrub_store_error(str(exc)),
+        )
+
     async def execute_tool_call(
         self,
         ring: BundleRing,
@@ -531,12 +567,22 @@ class CoalescedCommitCoordinator:
                         store_backend=store_backend,
                     )
                 except Exception as exc:
-                    tel.record_store_error("session_state")
-                    raise KestDeniedError(
-                        DenialCode.SESSION_STORE_UNAVAILABLE,
-                        entry_id,
-                        trace_id,
-                        scrub_store_error(str(exc)),
+                    raise self._annotate_store_exception(
+                        tel,
+                        span,
+                        exc,
+                        code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                        store_name="session_state",
+                        entry_id=entry_id,
+                        trace_id=trace_id,
+                        event_kind="ToolCall",
+                        direction="outbound",
+                        enforcement_mode=ring.current_meta.agent_enforcement.get(
+                            local_agent_id, "enforce"
+                        ),
+                        manifest_id=ring.current.manifest_digest,
+                        bundle_epoch=ring.current.bundle_epoch,
+                        store_backend=store_backend,
                     ) from exc
 
                 bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
@@ -632,12 +678,20 @@ class CoalescedCommitCoordinator:
                         store_backend=store_backend,
                     )
                 except Exception as exc:
-                    tel.record_store_error(store_backend)
-                    raise KestDeniedError(
-                        DenialCode.LEDGER_WRITE_FAILED,
-                        entry_id,
-                        trace_id,
-                        scrub_store_error(str(exc)),
+                    raise self._annotate_store_exception(
+                        tel,
+                        span,
+                        exc,
+                        code=DenialCode.LEDGER_WRITE_FAILED,
+                        store_name=store_backend,
+                        entry_id=entry_id,
+                        trace_id=trace_id,
+                        event_kind="ToolCall",
+                        direction="outbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
                     ) from exc
 
                 commit_ms = (time.perf_counter() - t_commit0) * 1000.0
@@ -754,12 +808,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("session_state")
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE,
-                    outcome_entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                    store_name="session_state",
+                    entry_id=outcome_entry_id,
+                    trace_id=trace_id,
+                    event_kind=action_kind,
+                    direction="inbound",
+                    enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             if existing is None:
                 tel.record_reclaimed_late_arrival(store_backend)
@@ -856,12 +918,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error(store_backend)
-                raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED,
-                    outcome_entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.LEDGER_WRITE_FAILED,
+                    store_name=store_backend,
+                    entry_id=outcome_entry_id,
+                    trace_id=trace_id,
+                    event_kind=action_kind,
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             commit_ms = (time.perf_counter() - t_commit0) * 1000.0
             self._finalize_commit(
@@ -938,12 +1008,22 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("session_state")
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                    store_name="session_state",
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="HandoffOut",
+                    direction="outbound",
+                    enforcement_mode=ring.current_meta.agent_enforcement.get(
+                        local_agent_id, "enforce"
+                    ),
+                    manifest_id=ring.current.manifest_digest,
+                    bundle_epoch=ring.current.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
             session.pinned_manifest_digest = bundle.manifest_digest
@@ -1046,12 +1126,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error(store_backend)
-                raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.LEDGER_WRITE_FAILED,
+                    store_name=store_backend,
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="HandoffOut",
+                    direction="outbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             self._finalize_commit(
                 tel,
@@ -1145,12 +1233,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("session_state")
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                    store_name="session_state",
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="HandoffIn",
+                    direction="inbound",
+                    enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             snap = existing or _genesis_snapshot(
                 local_agent_id=local_agent_id,
@@ -1212,12 +1308,55 @@ class CoalescedCommitCoordinator:
                     meta.agent_enforcement.get(local_agent_id, "enforce"),
                 )
             )
-            is_cross_service_ledger = existing is None
+            incoming_entry_id = str(claims.get("parent_entry_id", ""))
+            incoming_tip_hash = str(claims.get("tip_hash", ""))
+            has_entry_fn = getattr(self.store, "has_entry", None)
+            if existing is None:
+                is_cross_service_ledger = True
+            elif incoming_tip_hash and existing.tip_hash == incoming_tip_hash:
+                # Sequential in-process handoff on the same ledger (zero extra queries).
+                is_cross_service_ledger = False
+            elif incoming_entry_id and callable(has_entry_fn):
+                try:
+                    is_cross_service_ledger = not await has_entry_fn(session_id, incoming_entry_id)
+                except KestDeniedError as denied:
+                    self._handle_store_denied(
+                        tel,
+                        span,
+                        denied,
+                        store_name="session_state",
+                        fallback_entry_id=entry_id,
+                        fallback_trace_id=trace_id,
+                        event_kind="HandoffIn",
+                        direction="inbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
+                    )
+                except Exception as exc:
+                    raise self._annotate_store_exception(
+                        tel,
+                        span,
+                        exc,
+                        code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                        store_name="session_state",
+                        entry_id=entry_id,
+                        trace_id=trace_id,
+                        event_kind="HandoffIn",
+                        direction="inbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
+                    ) from exc
+            else:
+                is_cross_service_ledger = False
             witnessed_peer = (
                 {
                     "session_id": session_id,
-                    "entry_id": str(claims.get("parent_entry_id", "")),
-                    "tip_hash": str(claims.get("tip_hash", "")),
+                    "entry_id": incoming_entry_id,
+                    "tip_hash": incoming_tip_hash,
                 }
                 if is_cross_service_ledger
                 else None
@@ -1262,12 +1401,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error(store_backend)
-                raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.LEDGER_WRITE_FAILED,
+                    store_name=store_backend,
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="HandoffIn",
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             self._finalize_commit(
                 tel,
@@ -1328,12 +1475,22 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error("session_state")
-                raise KestDeniedError(
-                    DenialCode.SESSION_STORE_UNAVAILABLE,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                    store_name="session_state",
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="ResultReturn",
+                    direction="inbound",
+                    enforcement_mode=ring.current_meta.agent_enforcement.get(
+                        local_agent_id, "enforce"
+                    ),
+                    manifest_id=ring.current.manifest_digest,
+                    bundle_epoch=ring.current.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             if existing is None:
                 raise KestDeniedError(DenialCode.MANIFEST_CEILING_EXCEEDED, entry_id, trace_id)
@@ -1422,12 +1579,20 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 )
             except Exception as exc:
-                tel.record_store_error(store_backend)
-                raise KestDeniedError(
-                    DenialCode.LEDGER_WRITE_FAILED,
-                    entry_id,
-                    trace_id,
-                    scrub_store_error(str(exc)),
+                raise self._annotate_store_exception(
+                    tel,
+                    span,
+                    exc,
+                    code=DenialCode.LEDGER_WRITE_FAILED,
+                    store_name=store_backend,
+                    entry_id=entry_id,
+                    trace_id=trace_id,
+                    event_kind="ResultReturn",
+                    direction="inbound",
+                    enforcement_mode=enf_mode,
+                    manifest_id=bundle.manifest_digest,
+                    bundle_epoch=bundle.bundle_epoch,
+                    store_backend=store_backend,
                 ) from exc
             q_outcome = (
                 "rejected"

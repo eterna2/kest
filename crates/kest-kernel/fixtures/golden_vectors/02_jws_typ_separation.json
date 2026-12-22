@@ -6,7 +6,8 @@
     "application/kest-pop+jws",
     "application/kest-lineage+jws",
     "application/kest-entry+jws",
-    "application/kest-approval+jws"
+    "application/kest-approval+jws",
+    "application/kest-segment-meta+jws"
   ],
   "jwk_rejections": [
     {

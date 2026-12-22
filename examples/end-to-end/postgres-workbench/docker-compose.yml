@@ -1,0 +1,32 @@
+services:
+  # Real PostgreSQL 17 RDS-compatible data plane for Kest's PostgresCoalescedStore.
+  # Required because Kest relies on pg_advisory_xact_lock, hashtextextended, PL/pgSQL
+  # append-only triggers, PARTITION BY RANGE (optional), and FOR UPDATE SKIP LOCKED CTEs.
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: ${KEST_E2E_PG_USER:-kest_admin}
+      POSTGRES_PASSWORD: ${KEST_E2E_PG_PASSWORD:?set KEST_E2E_PG_PASSWORD}
+      POSTGRES_DB: ${KEST_E2E_PG_DB:-kest_e2e}
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Optional AWS Emulator (github.com/aws/aws-emulator) for RDS control-plane API testing.
+  # Enable with: docker compose --profile aws-emulator up -d
+  aws-emulator:
+    profiles: ["aws-emulator"]
+    build:
+      context: ./aws-emulator
+    ports:
+      - "127.0.0.1:9297:9297"
+    volumes:
+      - aws-emulator-state:/home/emulator/.aws/emulator
+    command: ["-p", "9297"]
+
+volumes:
+  aws-emulator-state:

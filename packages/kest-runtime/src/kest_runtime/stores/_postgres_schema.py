@@ -35,10 +35,21 @@ _LEDGER_PARTITIONED_TEMPLATE = """CREATE TABLE IF NOT EXISTS __SCHEMA__.ledger_e
 CREATE TABLE IF NOT EXISTS __SCHEMA__.ledger_entries_default
     PARTITION OF __SCHEMA__.ledger_entries DEFAULT;
 
--- Example monthly partition (replace epoch bounds as needed):
+-- PostgreSQL 14+ does NOT clone statement-level BEFORE TRUNCATE triggers to
+-- child partitions, so attach ledger_entries_no_truncate to each partition:
+CREATE OR REPLACE TRIGGER ledger_entries_default_no_truncate
+    BEFORE TRUNCATE ON __SCHEMA__.ledger_entries_default
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION __SCHEMA__.ledger_entries_append_only_fn();
+
+-- Example monthly partition (replace epoch bounds as needed; also attach BEFORE TRUNCATE):
 -- CREATE TABLE IF NOT EXISTS __SCHEMA__.ledger_entries_2027_01
 --     PARTITION OF __SCHEMA__.ledger_entries
---     FOR VALUES FROM (1798761600) TO (1801440000);"""
+--     FOR VALUES FROM (1798761600) TO (1801440000);
+-- CREATE OR REPLACE TRIGGER ledger_entries_2027_01_no_truncate
+--     BEFORE TRUNCATE ON __SCHEMA__.ledger_entries_2027_01
+--     FOR EACH STATEMENT
+--     EXECUTE FUNCTION __SCHEMA__.ledger_entries_append_only_fn();"""
 
 _LEDGER_PLAIN_TEMPLATE = """CREATE TABLE IF NOT EXISTS __SCHEMA__.ledger_entries (
     created_at_utc BIGINT NOT NULL,
@@ -167,6 +178,24 @@ CREATE TABLE IF NOT EXISTS __SCHEMA__.session_tombstones (
 CREATE INDEX IF NOT EXISTS idx_session_tombstones_agent_expires
     ON __SCHEMA__.session_tombstones (agent_id, expires_at_utc);
 
+-- Defense-in-depth append-only trigger function (runs in addition to 3-role
+-- REVOKE grants below so single-role or owner connections also fail closed).
+-- SECURITY INVOKER with zero catalog lookups in the body requires no
+-- function-level search-path override.
+-- Note: owners/superusers can still bypass triggers via DETACH PARTITION,
+-- DROP TABLE, ALTER TABLE ... DISABLE TRIGGER, DROP TRIGGER, CREATE OR REPLACE
+-- FUNCTION, or session_replication_role = 'replica'; external immutable log
+-- shipping remains mandatory for privileged-rollback defense.
+CREATE OR REPLACE FUNCTION __SCHEMA__.ledger_entries_append_only_fn()
+RETURNS trigger
+LANGUAGE plpgsql
+SECURITY INVOKER
+AS $$
+BEGIN
+    RAISE EXCEPTION 'ledger_entries is append-only';
+END;
+$$;
+
 __LEDGER_DDL__
 
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_agent_session_seq
@@ -174,6 +203,19 @@ CREATE INDEX IF NOT EXISTS idx_ledger_entries_agent_session_seq
 
 CREATE INDEX IF NOT EXISTS idx_ledger_entries_session_entry
     ON __SCHEMA__.ledger_entries (session_id, entry_id);
+
+-- Row-level BEFORE UPDATE OR DELETE triggers clone to child partitions in PG 14+.
+-- Statement-level BEFORE TRUNCATE triggers do NOT clone to child partitions, so
+-- attach a BEFORE TRUNCATE trigger to each child partition (see --partitioned).
+CREATE OR REPLACE TRIGGER ledger_entries_no_update_or_delete
+    BEFORE UPDATE OR DELETE ON __SCHEMA__.ledger_entries
+    FOR EACH ROW
+    EXECUTE FUNCTION __SCHEMA__.ledger_entries_append_only_fn();
+
+CREATE OR REPLACE TRIGGER ledger_entries_no_truncate
+    BEFORE TRUNCATE ON __SCHEMA__.ledger_entries
+    FOR EACH STATEMENT
+    EXECUTE FUNCTION __SCHEMA__.ledger_entries_append_only_fn();
 
 -- ---------------------------------------------------------------------------
 -- 3-Role Least-Privilege Grants (uncomment and substitute your role names)
@@ -194,10 +236,12 @@ CREATE INDEX IF NOT EXISTS idx_ledger_entries_session_entry
 --   TO kest_runtime_role;
 -- GRANT SELECT, INSERT ON __SCHEMA__.ledger_entries TO kest_runtime_role;
 -- REVOKE UPDATE, DELETE, TRUNCATE ON __SCHEMA__.ledger_entries FROM kest_runtime_role;
+-- (Do NOT grant direct UPDATE/DELETE/TRUNCATE on child partitions to kest_runtime_role.)
 --
 -- Verifier role (read-only audit / kest verify & kest explain):
 -- GRANT USAGE ON SCHEMA __SCHEMA__ TO kest_verifier_role;
 -- GRANT SELECT ON ALL TABLES IN SCHEMA __SCHEMA__ TO kest_verifier_role;
+-- ALTER DEFAULT PRIVILEGES IN SCHEMA __SCHEMA__ GRANT SELECT ON TABLES TO kest_verifier_role;
 --
 -- Optional DB-enforced multi-agent RLS template (8 agent_id-keyed tables;
 -- excludes kest_schema_version). Bind policies to server-authenticated

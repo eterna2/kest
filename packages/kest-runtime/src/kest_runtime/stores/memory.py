@@ -13,11 +13,12 @@ from kest_runtime.stores._engine import (
     TxBackend,
     _extract_unverified_jws_payload,
     _normalize_trace_id,
-    parse_generated_session_created_utc,
+    compute_tombstone_expiry_pure,
     tx_commit_handoff_or_return,
     tx_commit_post_response,
     tx_commit_precall_reservation,
     tx_read_snapshot,
+    validate_positive_int,
 )
 from kest_runtime.stores.base import (
     CommitResult,
@@ -127,13 +128,14 @@ class _MemoryTxBackend(TxBackend):
             and not any(r.session_id == sid for r in self._s._inflight.values())
         ]
         for sid in expired_sessions:
-            created_utc = parse_generated_session_created_utc(sid)
-            if created_utc is not None:
-                tombstone_exp = now_utc + 2 * self.session_ttl_seconds
-                if created_utc <= now_utc:
-                    self.update_max_pruned_created_utc(created_utc)
-            else:
-                tombstone_exp = now_utc + self.custom_tombstone_ttl_seconds
+            tombstone_exp, created_utc = compute_tombstone_expiry_pure(
+                sid,
+                now_utc,
+                session_ttl_seconds=self.session_ttl_seconds,
+                custom_tombstone_ttl_seconds=self.custom_tombstone_ttl_seconds,
+            )
+            if created_utc is not None and created_utc <= now_utc:
+                self.update_max_pruned_created_utc(created_utc)
             self.insert_session_tombstone(sid, now_utc, tombstone_exp)
             self._s._sessions.pop(sid, None)
 
@@ -169,6 +171,9 @@ class _MemoryTxBackend(TxBackend):
     def insert_session_tombstone(
         self, session_id: str, sealed_at_utc: int, expires_at_utc: int
     ) -> None:
+        existing = self._s._session_tombstones.get(session_id)
+        if existing is not None and existing[1] > expires_at_utc:
+            return
         self._s._session_tombstones[session_id] = (sealed_at_utc, expires_at_utc)
 
     def get_unpersisted_handoff_head(self, session_id: str) -> tuple[str, int, str] | None:
@@ -238,11 +243,15 @@ class InMemoryCoalescedStore:
         max_tombstone_rows: int = 100_000,
     ) -> None:
         self.worker_instance_id = worker_instance_id
-        self.session_ttl_seconds = session_ttl_seconds
-        self.lease_ttl_seconds = lease_ttl_seconds
-        self.custom_tombstone_ttl_seconds = custom_tombstone_ttl_seconds
-        self.max_unpersisted_handoff_heads = max_unpersisted_handoff_heads
-        self.max_tombstone_rows = max_tombstone_rows
+        self.session_ttl_seconds = validate_positive_int("session_ttl_seconds", session_ttl_seconds)
+        self.lease_ttl_seconds = validate_positive_int("lease_ttl_seconds", lease_ttl_seconds)
+        self.custom_tombstone_ttl_seconds = validate_positive_int(
+            "custom_tombstone_ttl_seconds", custom_tombstone_ttl_seconds
+        )
+        self.max_unpersisted_handoff_heads = validate_positive_int(
+            "max_unpersisted_handoff_heads", max_unpersisted_handoff_heads
+        )
+        self.max_tombstone_rows = validate_positive_int("max_tombstone_rows", max_tombstone_rows)
         self._lock = asyncio.Lock()
         self._sessions: dict[str, StoredSessionState] = {}
         self._inflight: dict[str, InflightIntentRecord] = {}
@@ -294,6 +303,7 @@ class InMemoryCoalescedStore:
         session_id: str,
         scope_id: str,
         now_utc: int,
+        *,
         session_ttl_seconds: int | None = None,
         allow_unseen_handoff: bool = False,
     ) -> SessionSnapshotData | None:
@@ -474,6 +484,10 @@ class InMemoryCoalescedStore:
         async with self._lock:
             items = list(self._ledger.get(session_id, []))
             return items[:limit] if limit is not None else items
+
+    async def has_entry(self, session_id: str, entry_id: str) -> bool:
+        async with self._lock:
+            return any(r.entry_id == entry_id for r in self._ledger.get(session_id, ()))
 
     async def close(self) -> None:
         return None

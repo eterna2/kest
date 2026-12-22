@@ -1,0 +1,14 @@
+{
+  "name": "kest-postgres-workbench-mcp-websearch",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Pinned open-websearch MCP server for the Kest PostgreSQL Workbench example (registered as untrusted_input)",
+  "dependencies": {
+    "open-websearch": "2.2.0"
+  },
+  "overrides": {
+    "css-what": ">=8.1.0",
+    "parse5": ">=8.1.1",
+    "zod": ">=4.6.6"
+  }
+}

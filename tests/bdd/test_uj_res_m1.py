@@ -800,7 +800,9 @@ async def test_UJ_RES_08_taint_laundering_vs_quarantine_schema_return(
 
 
 def _load_research_modules() -> tuple[Any, Any]:
-    research_dir = Path(__file__).resolve().parents[2] / "examples" / "research-agent"
+    research_dir = (
+        Path(__file__).resolve().parents[2] / "examples" / "end-to-end" / "research-agent"
+    )
     emu_spec = importlib.util.spec_from_file_location("emulators", research_dir / "emulators.py")
     app_spec = importlib.util.spec_from_file_location(
         "research_example_app", research_dir / "app.py"

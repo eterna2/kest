@@ -267,6 +267,22 @@ jobs:
           proto run moon -- run minimal-quickstart:format
           proto run moon -- run minimal-quickstart:typecheck
           proto run moon -- run minimal-quickstart:test
+          proto run moon -- run cedar-forbid-override:lint
+          proto run moon -- run cedar-forbid-override:format
+          proto run moon -- run cedar-forbid-override:typecheck
+          proto run moon -- run cedar-forbid-override:test
+          proto run moon -- run two-phase-zone-barrier:lint
+          proto run moon -- run two-phase-zone-barrier:format
+          proto run moon -- run two-phase-zone-barrier:typecheck
+          proto run moon -- run two-phase-zone-barrier:test
+          proto run moon -- run break-glass-approval:lint
+          proto run moon -- run break-glass-approval:format
+          proto run moon -- run break-glass-approval:typecheck
+          proto run moon -- run break-glass-approval:test
+          proto run moon -- run quarantined-subagent-return:lint
+          proto run moon -- run quarantined-subagent-return:format
+          proto run moon -- run quarantined-subagent-return:typecheck
+          proto run moon -- run quarantined-subagent-return:test
           proto run moon -- run fastapi-service:lint
           proto run moon -- run fastapi-service:format
           proto run moon -- run fastapi-service:typecheck
@@ -283,6 +299,10 @@ jobs:
           proto run moon -- run shadow-to-enforce-rollout:format
           proto run moon -- run shadow-to-enforce-rollout:typecheck
           proto run moon -- run shadow-to-enforce-rollout:test
+          proto run moon -- run ci-audit-and-policy-check:lint
+          proto run moon -- run ci-audit-and-policy-check:format
+          proto run moon -- run ci-audit-and-policy-check:typecheck
+          proto run moon -- run ci-audit-and-policy-check:test
           proto run moon -- run research-agent:lint
           proto run moon -- run research-agent:format
           proto run moon -- run research-agent:typecheck
@@ -291,6 +311,10 @@ jobs:
           proto run moon -- run devsecops-agent:format
           proto run moon -- run devsecops-agent:typecheck
           proto run moon -- run devsecops-agent:test
+          proto run moon -- run sqlite-ledger-lifecycle:lint
+          proto run moon -- run sqlite-ledger-lifecycle:format
+          proto run moon -- run sqlite-ledger-lifecycle:typecheck
+          proto run moon -- run sqlite-ledger-lifecycle:test
 
   postgres-compat-matrix:
     name: PostgreSQL ${{ matrix.pg_version }} + PgBouncer Transaction Mode
@@ -387,7 +411,7 @@ jobs:
           KEST_CI_REQUIRE_PG: "1"
         run: |
           proto run moon -- run kest-runtime:install kest-devtools:install
-          proto run uv -- run --no-sync pytest packages/kest-runtime/tests/test_postgres_store.py -v
+          proto run uv -- run --no-sync pytest packages/kest-runtime/tests/test_postgres_store.py packages/kest-runtime/tests/test_store_parity.py -v
           proto run uv -- run --no-sync kest audit runtime packages/kest-runtime/tests/test_postgres_store.py
           proto run uv -- run --no-sync pytest packages/kest-devtools/tests/test_verify_postgres_jsonl.py tests/bdd/test_uj_pg_v22.py -v
 
@@ -430,9 +454,16 @@ jobs:
           test -f dist/reference/cli/index.html
           test -f dist/examples/overview/index.html
           test -f dist/examples/minimal-quickstart/index.html
+          test -f dist/examples/cedar-forbid-override/index.html
+          test -f dist/examples/two-phase-zone-barrier/index.html
+          test -f dist/examples/break-glass-approval/index.html
+          test -f dist/examples/quarantined-subagent-return/index.html
           test -f dist/examples/fastapi-service/index.html
           test -f dist/examples/langgraph-fanout/index.html
           test -f dist/examples/mcp-server/index.html
           test -f dist/examples/shadow-to-enforce-rollout/index.html
+          test -f dist/examples/ci-audit-and-policy-check/index.html
+          test -f dist/examples/sqlite-ledger-lifecycle/index.html
           test -f dist/examples/research-agent/index.html
           test -f dist/examples/devsecops-agent/index.html
+          test -f dist/examples/postgres-workbench/index.html

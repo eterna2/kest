@@ -29,13 +29,17 @@ from kest_runtime.stores._engine import (
     TxBackend,
     _extract_unverified_jws_payload,
     _normalize_trace_id,
+    compute_tombstone_expiry_pure,
     genesis_tip_hash,
-    parse_generated_session_created_utc,
     tx_commit_handoff_or_return,
     tx_commit_post_response,
     tx_commit_precall_reservation,
     tx_read_snapshot,
     tx_recover_expired_leases_only,
+    validate_identity_str,
+    validate_no_nul,
+    validate_nonneg_int,
+    validate_positive_int,
 )
 from kest_runtime.stores._lock import DirectoryFileLock
 from kest_runtime.stores.base import (
@@ -44,6 +48,7 @@ from kest_runtime.stores.base import (
     EntrySigner,
     InflightIntentRecord,
     LedgerRecord,
+    PruneResult,
     RotationConfig,
     SegmentArtifact,
     SegmentSigner,
@@ -73,6 +78,7 @@ _PRESSURE_LABELS: tuple[PressureLabel, PressureLabel, PressureLabel] = (
 )
 _STORE_ID_RE = re.compile(r"\A[A-Za-z0-9._-]{1,64}\Z")
 _GEN_FILE_RE = re.compile(r"\Agen-(\d{6})\.db\Z")
+_SHA256_HEX_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 _HEX64_RE = re.compile(r"\A[0-9a-f]{64}\Z")
 
 _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
@@ -80,20 +86,20 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     CREATE TABLE IF NOT EXISTS session_state (
         session_id               TEXT PRIMARY KEY,
         schema_version           TEXT NOT NULL,
-        state_version            INTEGER NOT NULL,
-        next_seq                 INTEGER NOT NULL,
+        state_version            INTEGER NOT NULL CHECK (state_version >= 0),
+        next_seq                 INTEGER NOT NULL CHECK (next_seq >= 0),
         tip_hash                 TEXT NOT NULL,
         pinned_manifest_digest   TEXT NOT NULL,
         pinned_policy_digest     TEXT NOT NULL,
-        pinned_bundle_epoch      INTEGER NOT NULL,
+        pinned_bundle_epoch      INTEGER NOT NULL CHECK (pinned_bundle_epoch >= 0),
         scope_taints_json        TEXT NOT NULL,
         scope_parents_json       TEXT NOT NULL,
         scope_limits_json        TEXT NOT NULL,
         coi_locks_json           TEXT NOT NULL,
         observed_zones_json      TEXT NOT NULL,
         is_locked                INTEGER NOT NULL DEFAULT 0,
-        quarantined_returns      INTEGER NOT NULL DEFAULT 0,
-        quarantined_return_bytes INTEGER NOT NULL DEFAULT 0,
+        quarantined_returns      INTEGER NOT NULL DEFAULT 0 CHECK (quarantined_returns >= 0),
+        quarantined_return_bytes INTEGER NOT NULL DEFAULT 0 CHECK (quarantined_return_bytes >= 0),
         expires_at_utc           INTEGER NOT NULL,
         root_hash                TEXT
     )
@@ -102,7 +108,7 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     CREATE TABLE IF NOT EXISTS unpersisted_handoff_heads (
         session_id     TEXT PRIMARY KEY,
         root_hash      TEXT NOT NULL,
-        next_seq       INTEGER NOT NULL,
+        next_seq       INTEGER NOT NULL CHECK (next_seq >= 0),
         tip_hash       TEXT NOT NULL,
         expires_at_utc INTEGER NOT NULL
     )
@@ -119,10 +125,10 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     """
     CREATE TABLE IF NOT EXISTS epoch_watermarks (
         singleton_id           INTEGER PRIMARY KEY CHECK (singleton_id = 1),
-        max_bundle_epoch       INTEGER NOT NULL,
-        max_revocation_epoch   INTEGER NOT NULL,
-        updated_at_utc         INTEGER NOT NULL,
-        max_pruned_created_utc INTEGER NOT NULL DEFAULT 0
+        max_bundle_epoch       INTEGER NOT NULL CHECK (max_bundle_epoch >= 0),
+        max_revocation_epoch   INTEGER NOT NULL CHECK (max_revocation_epoch >= 0),
+        updated_at_utc         INTEGER NOT NULL CHECK (updated_at_utc >= 0),
+        max_pruned_created_utc INTEGER NOT NULL DEFAULT 0 CHECK (max_pruned_created_utc >= 0)
     )
     """,
     """
@@ -179,7 +185,7 @@ _CREATE_TABLE_STATEMENTS: tuple[str, ...] = (
     CREATE TABLE IF NOT EXISTS ledger_entries (
         entry_id           TEXT PRIMARY KEY,
         session_id         TEXT NOT NULL,
-        seq                INTEGER NOT NULL,
+        seq                INTEGER NOT NULL CHECK (seq >= 0),
         parent_hashes_json TEXT NOT NULL,
         event_kind         TEXT NOT NULL,
         denial_code        TEXT,
@@ -248,9 +254,7 @@ SCHEMA_SQL = (
 
 
 def _validate_identity_str(val: str, field_name: str) -> str:
-    if not isinstance(val, str) or not val.strip() or len(val.encode("utf-8")) > 256:
-        raise ValueError(f"{field_name} must be a non-empty string <= 256 UTF-8 bytes")
-    return val
+    return validate_identity_str(field_name, val)
 
 
 def _is_valid_store_id(val: object) -> bool:
@@ -362,7 +366,8 @@ def _apply_schema_and_migrate_sync(conn: sqlite3.Connection) -> None:
         if "max_pruned_created_utc" not in wm_cols:
             conn.execute(
                 "ALTER TABLE epoch_watermarks "
-                "ADD COLUMN max_pruned_created_utc INTEGER NOT NULL DEFAULT 0"
+                "ADD COLUMN max_pruned_created_utc INTEGER NOT NULL DEFAULT 0 "
+                "CHECK (max_pruned_created_utc >= 0)"
             )
 
         le_cols = _table_columns(conn, "ledger_entries")
@@ -463,7 +468,9 @@ class _SqliteTxBackend(TxBackend):
         self._conn.execute(
             """
             UPDATE epoch_watermarks
-            SET max_bundle_epoch = ?, max_revocation_epoch = ?, updated_at_utc = ?
+            SET max_bundle_epoch = ?,
+                max_revocation_epoch = ?,
+                updated_at_utc = MAX(updated_at_utc, ?)
             WHERE singleton_id = 1
             """,
             (max(cur_b, max_bundle_epoch), max(cur_r, max_revocation_epoch), now_utc),
@@ -678,15 +685,16 @@ class _SqliteTxBackend(TxBackend):
             max_created: int | None = None
             for (sid_raw,) in expired_rows:
                 sid = str(sid_raw)
-                created_utc = parse_generated_session_created_utc(sid)
-                if created_utc is not None:
-                    tombstone_exp = now_utc + 2 * self._session_ttl_seconds
-                    if created_utc <= now_utc:
-                        max_created = (
-                            created_utc if max_created is None else max(max_created, created_utc)
-                        )
-                else:
-                    tombstone_exp = now_utc + self._custom_tombstone_ttl_seconds
+                tombstone_exp, wm_candidate = compute_tombstone_expiry_pure(
+                    sid,
+                    now_utc,
+                    session_ttl_seconds=self._session_ttl_seconds,
+                    custom_tombstone_ttl_seconds=self._custom_tombstone_ttl_seconds,
+                )
+                if wm_candidate is not None:
+                    max_created = (
+                        wm_candidate if max_created is None else max(max_created, wm_candidate)
+                    )
                 self.insert_session_tombstone(sid, now_utc, tombstone_exp)
             if max_created is not None:
                 self.update_max_pruned_created_utc(max_created)
@@ -701,6 +709,94 @@ class _SqliteTxBackend(TxBackend):
                 """,
                 (now_utc,),
             )
+
+    def prune_expired_batch(self, now_utc: int, batch_size: int) -> PruneResult:
+        tomb_cur = self._conn.execute(
+            """
+            DELETE FROM session_tombstones
+            WHERE rowid IN (
+                SELECT rowid FROM session_tombstones
+                WHERE expires_at_utc < ?
+                LIMIT ?
+            )
+            """,
+            (now_utc, batch_size),
+        )
+        tombstones_pruned = max(0, int(tomb_cur.rowcount))
+
+        hoff_cur = self._conn.execute(
+            """
+            DELETE FROM unpersisted_handoff_heads
+            WHERE rowid IN (
+                SELECT rowid FROM unpersisted_handoff_heads
+                WHERE expires_at_utc < ?
+                LIMIT ?
+            )
+            """,
+            (now_utc, batch_size),
+        )
+        handoff_heads_pruned = max(0, int(hoff_cur.rowcount))
+
+        jti_cur = self._conn.execute(
+            """
+            DELETE FROM consumed_jtis
+            WHERE rowid IN (
+                SELECT rowid FROM consumed_jtis
+                WHERE expires_at_utc < ?
+                LIMIT ?
+            )
+            """,
+            (now_utc, batch_size),
+        )
+        jtis_pruned = max(0, int(jti_cur.rowcount))
+
+        doomed_rows = self._conn.execute(
+            """
+            SELECT rowid, session_id
+            FROM session_state
+            WHERE expires_at_utc < ?
+              AND NOT EXISTS (
+                  SELECT 1 FROM inflight_intents
+                  WHERE inflight_intents.session_id = session_state.session_id
+              )
+            LIMIT ?
+            """,
+            (now_utc, batch_size),
+        ).fetchall()
+        sessions_pruned = 0
+        if doomed_rows:
+            max_created: int | None = None
+            doomed_rowids: list[tuple[int]] = []
+            for raw_rid, raw_sid in doomed_rows:
+                sid = str(raw_sid)
+                doomed_rowids.append((int(raw_rid),))
+                tombstone_exp, wm_candidate = compute_tombstone_expiry_pure(
+                    sid,
+                    now_utc,
+                    session_ttl_seconds=self._session_ttl_seconds,
+                    custom_tombstone_ttl_seconds=self._custom_tombstone_ttl_seconds,
+                )
+                if wm_candidate is not None:
+                    max_created = (
+                        wm_candidate if max_created is None else max(max_created, wm_candidate)
+                    )
+                self.insert_session_tombstone(sid, now_utc, tombstone_exp)
+            if max_created is not None:
+                self.update_max_pruned_created_utc(max_created)
+            self._conn.executemany(
+                "DELETE FROM session_state WHERE rowid = ?",
+                doomed_rowids,
+            )
+            sessions_pruned = len(doomed_rowids)
+
+        counts = (sessions_pruned, tombstones_pruned, jtis_pruned, handoff_heads_pruned)
+        return PruneResult(
+            sessions_pruned=counts[0],
+            tombstones_pruned=counts[1],
+            jtis_pruned=counts[2],
+            handoff_heads_pruned=counts[3],
+            has_more=any(c == batch_size for c in counts),
+        )
 
     def get_root_hash(self, session_id: str) -> str | None:
         row = self._conn.execute(
@@ -761,8 +857,15 @@ class _SqliteTxBackend(TxBackend):
     ) -> None:
         self._conn.execute(
             """
-            INSERT OR REPLACE INTO session_tombstones (session_id, sealed_at_utc, expires_at_utc)
+            INSERT INTO session_tombstones (session_id, sealed_at_utc, expires_at_utc)
             VALUES (?, ?, ?)
+            ON CONFLICT(session_id) DO UPDATE SET
+                sealed_at_utc = CASE
+                    WHEN excluded.expires_at_utc >= session_tombstones.expires_at_utc
+                        THEN excluded.sealed_at_utc
+                    ELSE session_tombstones.sealed_at_utc
+                END,
+                expires_at_utc = MAX(session_tombstones.expires_at_utc, excluded.expires_at_utc)
             """,
             (session_id, sealed_at_utc, expires_at_utc),
         )
@@ -894,13 +997,17 @@ class SqliteCoalescedStore:
         self._explicit_clock = clock is not None
         self.clock: Callable[[], int] = clock if clock is not None else (lambda: int(time.time()))
 
-        self.session_ttl_seconds = session_ttl_seconds
-        self.lease_ttl_seconds = lease_ttl_seconds
+        self.session_ttl_seconds = validate_positive_int("session_ttl_seconds", session_ttl_seconds)
+        self.lease_ttl_seconds = validate_positive_int("lease_ttl_seconds", lease_ttl_seconds)
         self.synchronous: Literal["NORMAL", "FULL"] = synchronous
         self.rotation = rotation
-        self.custom_tombstone_ttl_seconds = custom_tombstone_ttl_seconds
-        self.max_unpersisted_handoff_heads = max_unpersisted_handoff_heads
-        self.max_tombstone_rows = max_tombstone_rows
+        self.custom_tombstone_ttl_seconds = validate_positive_int(
+            "custom_tombstone_ttl_seconds", custom_tombstone_ttl_seconds
+        )
+        self.max_unpersisted_handoff_heads = validate_positive_int(
+            "max_unpersisted_handoff_heads", max_unpersisted_handoff_heads
+        )
+        self.max_tombstone_rows = validate_positive_int("max_tombstone_rows", max_tombstone_rows)
 
         self._archive_sink = archive_sink
         self._segment_signer = segment_signer
@@ -949,6 +1056,7 @@ class SqliteCoalescedStore:
             tailer_config if tailer_config is not None else TailerConfig()
         )
 
+        self._initialized = False
         self._closing = False
         self._closed = False
         self._async_lock = asyncio.Lock()
@@ -1314,14 +1422,22 @@ class SqliteCoalescedStore:
             self._reader_cond.notify_all()
 
     def _begin_unlink_and_wait(
-        self, generation: int, timeout_seconds: float
+        self,
+        generation: int,
+        timeout_seconds: float,
+        *,
+        release_caller_ref: bool = False,
     ) -> Literal["ready", "absent", "not_sealed_ro", "timeout"]:
         deadline = time.monotonic() + timeout_seconds
         with self._reader_cond:
             entry = self._gen_readers.get(generation)
             if entry is None:
                 return "absent"
+            if release_caller_ref:
+                entry.refcount = max(0, entry.refcount - 1)
             if entry.state != "sealed_ro":
+                if release_caller_ref:
+                    self._reader_cond.notify_all()
                 return "not_sealed_ro"
             entry.state = "unlinking"
             while entry.refcount > 0:
@@ -1437,18 +1553,7 @@ class SqliteCoalescedStore:
         finally:
             self._release_generation_reader(generation)
 
-    def unlink_archived_segment_sync(self, generation: int) -> tuple[bool, str | None]:
-        seg_path = self._generation_db_path(generation)
-        unlink_state = self._begin_unlink_and_wait(generation, self._unlink_drain_timeout_seconds)
-        if unlink_state == "absent":
-            return (False, None)
-        if unlink_state == "not_sealed_ro":
-            return (False, None)
-        if unlink_state == "timeout":
-            err = f"timed out waiting for readers on generation {generation} before unlink"
-            self.record_archive_error_sync(err)
-            return (False, err)
-
+    def _finish_unlink_sync(self, generation: int, seg_path: Path) -> tuple[bool, str | None]:
         try:
             seg_path.unlink(missing_ok=True)
         except OSError as exc:
@@ -1469,6 +1574,17 @@ class SqliteCoalescedStore:
             include_tmp_scan=True,
         )
         return (True, None)
+
+    def unlink_archived_segment_sync(self, generation: int) -> tuple[bool, str | None]:
+        seg_path = self._generation_db_path(generation)
+        unlink_state = self._begin_unlink_and_wait(generation, self._unlink_drain_timeout_seconds)
+        if unlink_state in ("absent", "not_sealed_ro"):
+            return (False, None)
+        if unlink_state == "timeout":
+            err = f"timed out waiting for readers on generation {generation} before unlink"
+            self.record_archive_error_sync(err)
+            return (False, err)
+        return self._finish_unlink_sync(generation, seg_path)
 
     def record_archive_attempt_sync(
         self,
@@ -2111,7 +2227,7 @@ class SqliteCoalescedStore:
                 prev_segment_id=None,
                 prev_segment_sha256=None,
                 opened_at_utc=now_utc,
-                baseline_bytes=0,
+                baseline_bytes=-1,
             )
             _fsync_file_rdwr(tmp_gen1)
             os.replace(tmp_gen1, gen1_path)
@@ -2237,7 +2353,7 @@ class SqliteCoalescedStore:
                 prev_segment_id=prev_seg_id,
                 prev_segment_sha256=prev_sha256,
                 opened_at_utc=now_utc,
-                baseline_bytes=0,
+                baseline_bytes=-1,
             )
             _fsync_file_rdwr(tmp_next_path)
             os.replace(tmp_next_path, next_path)
@@ -2432,6 +2548,7 @@ class SqliteCoalescedStore:
                     conn.close()
                     raise
                 self._conn = conn
+                self._initialized = True
                 self._active_generation = 1
                 self._active_db_path = self.db_path
                 self._set_generation_reader_state(1, "active")
@@ -2551,7 +2668,10 @@ class SqliteCoalescedStore:
                         _apply_schema_and_migrate_sync(conn)
                         self._clamp_ahead_tailer_cursors_sync(conn, active_gen, now_utc)
 
-                        if was_fresh_gen1:
+                        needs_baseline_hydration = was_fresh_gen1 or (
+                            active_gen == 1 and int(meta_row[5]) < 0
+                        )
+                        if needs_baseline_hydration:
                             # Materialize WAL + SHM sidecars first so baseline_bytes includes the 32KB -shm
                             conn.execute("BEGIN IMMEDIATE")
                             conn.execute(
@@ -2588,7 +2708,7 @@ class SqliteCoalescedStore:
                         persisted_worker = str(hydrated[1])
                         self._segment_opened_at_utc = int(hydrated[2])
                         self._generation_baseline_bytes = (
-                            baseline if was_fresh_gen1 else int(hydrated[3])
+                            baseline if needs_baseline_hydration else int(hydrated[3])
                         )
 
                         need_reconcile = False
@@ -2628,6 +2748,7 @@ class SqliteCoalescedStore:
                         raise
 
                     self._conn = conn
+                    self._initialized = True
                     self._store_id = store_id
                     self._active_generation = active_gen
                     self._active_db_path = active_path
@@ -2647,6 +2768,7 @@ class SqliteCoalescedStore:
                     with contextlib.suppress(sqlite3.Error):
                         self._conn.close()
                     self._conn = None
+                self._initialized = False
                 if acquired_lock_here and self._dir_lock is not None:
                     self._dir_lock.close()
                     self._dir_lock = None
@@ -3163,7 +3285,15 @@ class SqliteCoalescedStore:
         conn = self._ensure_conn_sync()
         backend = self._make_tx_backend(conn)
         with internal_io_scope():
-            return fn(backend, conn)
+            started_tx = not conn.in_transaction
+            if started_tx:
+                conn.execute("BEGIN DEFERRED")
+            try:
+                return fn(backend, conn)
+            finally:
+                if started_tx and conn.in_transaction:
+                    with contextlib.suppress(sqlite3.Error):
+                        conn.execute("ROLLBACK")
 
     async def _on_worker(self, fn: Callable[[], _T]) -> _T:
         async with self._async_lock:
@@ -3218,9 +3348,11 @@ class SqliteCoalescedStore:
         session_id: str,
         scope_id: str,
         now_utc: int,
+        *,
         session_ttl_seconds: int | None = None,
         allow_unseen_handoff: bool = False,
     ) -> SessionSnapshotData | None:
+        validate_no_nul("session_id", session_id)
         return await self._on_worker(
             lambda: self._run_readonly_sync(
                 lambda b, _c: tx_read_snapshot(
@@ -3232,6 +3364,54 @@ class SqliteCoalescedStore:
                     allow_unseen_handoff=allow_unseen_handoff,
                 )
             )
+        )
+
+    async def check_readiness(self) -> bool:
+        if (
+            self._closing
+            or self._closed
+            or not self._initialized
+            or self._conn is None
+            or self._pending_cutover
+        ):
+            return False
+
+        def _probe() -> bool:
+            conn = self._conn
+            if (
+                self._closing
+                or self._closed
+                or not self._initialized
+                or conn is None
+                or self._pending_cutover
+            ):
+                return False
+            with internal_io_scope():
+                started_tx = not conn.in_transaction
+                if started_tx:
+                    conn.execute("BEGIN DEFERRED")
+                try:
+                    return (
+                        conn.execute(
+                            "SELECT 1 FROM epoch_watermarks WHERE singleton_id = 1"
+                        ).fetchone()
+                        is not None
+                    )
+                finally:
+                    if started_tx and conn.in_transaction:
+                        with contextlib.suppress(sqlite3.Error):
+                            conn.execute("ROLLBACK")
+
+        try:
+            return await self._on_worker(_probe)
+        except Exception:  # noqa: BLE001 - readiness probe fails closed without leaking errors
+            return False
+
+    async def prune_expired(self, batch_size: int = 500) -> PruneResult:
+        self._check_not_closing()
+        bs = validate_positive_int("batch_size", batch_size)
+        return await self._on_worker(
+            lambda: self._run_in_tx_sync(lambda b: b.prune_expired_batch(int(self.clock()), bs))
         )
 
     async def get_epoch_watermarks(self) -> tuple[int, int]:
@@ -3246,10 +3426,11 @@ class SqliteCoalescedStore:
         now_utc: int,
     ) -> None:
         self._check_not_closing()
+        be = validate_nonneg_int("max_bundle_epoch", max_bundle_epoch)
+        re_ = validate_nonneg_int("max_revocation_epoch", max_revocation_epoch)
+        ts = validate_nonneg_int("now_utc", now_utc)
         await self._on_worker(
-            lambda: self._run_in_tx_sync(
-                lambda b: b.set_epoch_watermarks(max_bundle_epoch, max_revocation_epoch, now_utc)
-            )
+            lambda: self._run_in_tx_sync(lambda b: b.set_epoch_watermarks(be, re_, ts))
         )
 
     async def commit_precall_reservation(
@@ -3274,6 +3455,7 @@ class SqliteCoalescedStore:
         trace_id: str = "",
     ) -> CommitResult:
         self._check_not_closing(entry_id, trace_id)
+        validate_no_nul("session_id", snapshot.session_id)
         await self._pre_admission_migrated_gen1_guard(now_utc)
 
         def op() -> CommitResult:
@@ -3340,6 +3522,7 @@ class SqliteCoalescedStore:
         trace_id: str = "",
     ) -> CommitResult:
         self._check_not_closing(outcome_entry_id, trace_id)
+        validate_no_nul("session_id", session_id)
 
         def op() -> CommitResult:
             self._check_not_closing(outcome_entry_id, trace_id)
@@ -3400,6 +3583,7 @@ class SqliteCoalescedStore:
         lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
     ) -> tuple[CommitResult, StoredSessionState, str | None]:
         self._check_not_closing(entry_id, trace_id)
+        validate_no_nul("session_id", snapshot.session_id)
         if action_kind != "ResultReturn":
             await self._pre_admission_migrated_gen1_guard(now_utc)
 
@@ -3455,6 +3639,7 @@ class SqliteCoalescedStore:
     async def append_entry(self, record: LedgerRecord) -> None:
         tr = record.trace_id or ""
         self._check_not_closing(record.entry_id, tr)
+        validate_no_nul("session_id", record.session_id)
         await self._pre_admission_migrated_gen1_guard(record.created_at_utc)
 
         def op() -> None:
@@ -3476,6 +3661,7 @@ class SqliteCoalescedStore:
         session_id: str,
         limit: int | None = None,
     ) -> list[LedgerRecord]:
+        validate_no_nul("session_id", session_id)
         if limit is not None and limit <= 0:
             return []
 
@@ -3574,6 +3760,56 @@ class SqliteCoalescedStore:
 
         return await asyncio.to_thread(_read_multi_sync)
 
+    async def has_entry(self, session_id: str, entry_id: str) -> bool:
+        validate_no_nul("session_id", session_id)
+        validate_no_nul("entry_id", entry_id)
+
+        if self.rotation is None:
+
+            def query(_b: _SqliteTxBackend, conn: sqlite3.Connection) -> bool:
+                row = conn.execute(
+                    "SELECT 1 FROM ledger_entries WHERE session_id = ? AND entry_id = ? LIMIT 1",
+                    (session_id, entry_id),
+                ).fetchone()
+                return row is not None
+
+            return await self._on_worker(lambda: self._run_readonly_sync(query))
+
+        if self._conn is None or self._pending_cutover:
+            await self._on_worker(self._ensure_conn_sync)
+
+        def _has_multi_sync() -> bool:
+            with internal_io_scope():
+                with self._reader_cond:
+                    candidate_gens = sorted(self._gen_readers.keys(), reverse=True)
+                for gen in candidate_gens:
+                    if not self._acquire_generation_reader(
+                        gen,
+                        allowed_states=("active", "seal_pending", "sealed_ro"),
+                        wait_if_draining=True,
+                        timeout_seconds=self._reader_drain_timeout_seconds,
+                    ):
+                        continue
+                    seg_path = self._generation_db_path(gen)
+                    try:
+                        if not seg_path.is_file():
+                            continue
+                        uri = f"{seg_path.resolve().as_uri()}?mode=ro"
+                        with contextlib.closing(sqlite3.connect(uri, uri=True)) as ro_conn:
+                            ro_conn.execute("PRAGMA busy_timeout = 5000;")
+                            row = ro_conn.execute(
+                                "SELECT 1 FROM ledger_entries "
+                                "WHERE session_id = ? AND entry_id = ? LIMIT 1",
+                                (session_id, entry_id),
+                            ).fetchone()
+                            if row is not None:
+                                return True
+                    finally:
+                        self._release_generation_reader(gen)
+                return False
+
+        return await asyncio.to_thread(_has_multi_sync)
+
     # ------------------------------------------------------------------
     # Operational Helpers: rotate_now, acknowledge_archived, backup, health, close
     # ------------------------------------------------------------------
@@ -3609,6 +3845,10 @@ class SqliteCoalescedStore:
             )
 
         norm_expected = expected_sha256.strip().lower()
+        if _SHA256_HEX_RE.fullmatch(norm_expected) is None:
+            raise ValueError(
+                f"expected_sha256 must be a 64-character hex digest, got {expected_sha256!r}"
+            )
 
         def _ack_sync() -> bool:
             with internal_io_scope():
@@ -3618,12 +3858,13 @@ class SqliteCoalescedStore:
 
                 if not self._acquire_generation_reader(
                     generation,
-                    allowed_states=("sealed_ro", "seal_pending"),
+                    allowed_states=("sealed_ro",),
                     wait_if_draining=True,
                     timeout_seconds=self._reader_drain_timeout_seconds,
                 ):
                     return False
 
+                released_for_unlink = False
                 try:
                     if not seg_path.is_file():
                         return False
@@ -3641,10 +3882,23 @@ class SqliteCoalescedStore:
                             f"SHA-256 mismatch for generation {generation}: "
                             f"expected {norm_expected!r}, got {actual_sha!r}"
                         )
+                    released_for_unlink = True
+                    unlink_state = self._begin_unlink_and_wait(
+                        generation,
+                        self._unlink_drain_timeout_seconds,
+                        release_caller_ref=True,
+                    )
                 finally:
-                    self._release_generation_reader(generation)
+                    if not released_for_unlink:
+                        self._release_generation_reader(generation)
 
-                unlinked, _err = self.unlink_archived_segment_sync(generation)
+                if unlink_state in ("absent", "not_sealed_ro"):
+                    return False
+                if unlink_state == "timeout":
+                    err = f"timed out waiting for readers on generation {generation} before unlink"
+                    self.record_archive_error_sync(err)
+                    return False
+                unlinked, _err = self._finish_unlink_sync(generation, seg_path)
                 return unlinked
 
         return await asyncio.to_thread(_ack_sync)

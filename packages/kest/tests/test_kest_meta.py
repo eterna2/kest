@@ -11,7 +11,7 @@ from kest_runtime.stores.base import PruneResult
 
 
 def test_kest_reexports_all_runtime_symbols(monkeypatch: pytest.MonkeyPatch) -> None:
-    assert kest.__version__ == "2.2.0"
+    assert kest.__version__ == "2.2.1"
     assert set(kest.__all__) == set(kest_runtime.__all__) | {"__version__"}
     assert kest.PruneResult is PruneResult
     assert kest_runtime.PruneResult is PruneResult

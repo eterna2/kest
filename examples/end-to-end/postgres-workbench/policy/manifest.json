@@ -1,0 +1,130 @@
+{
+  "schema_version": "2.0",
+  "bundle_epoch": 1,
+  "revocation_epoch": 1,
+  "exp": 2000000000,
+  "coi_groups": {
+    "regions": ["US", "EU", "CN", "ROW"]
+  },
+  "quarantine_schemas": {
+    "research_summary_v1": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topic", "sentiment", "source_count"],
+      "properties": {
+        "topic": {
+          "type": "string",
+          "enum": ["MCP_SECURITY", "MACRO", "GENERAL"]
+        },
+        "sentiment": {
+          "type": "string",
+          "enum": ["NEGATIVE", "NEUTRAL", "POSITIVE"]
+        },
+        "source_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 50
+        }
+      }
+    }
+  },
+  "tool_registry": {
+    "save_note": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "web_search": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "crm_search": {
+      "sensitivity": "sensitive",
+      "adds_taints": ["sensitive_data"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "max_response_bytes": 8192,
+      "zone_mode": {
+        "kind": "two_phase",
+        "request_arg_pointer": "/account_id",
+        "require_precall_scope": false,
+        "pointer": "/records/*/account_id",
+        "zone_map": {
+          "acct_us_001": "US",
+          "acct_eu_001": "EU",
+          "acct_cn_001": "CN",
+          "acct_row_001": "ROW"
+        },
+        "max_response_bytes": 8192
+      }
+    },
+    "send_email": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "explicit_egress",
+      "mutation_class": "none",
+      "zone_mode": { "kind": "none" }
+    },
+    "grant_iam_role": {
+      "sensitivity": "sensitive",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "privileged_mutation",
+      "zone_mode": { "kind": "none" }
+    }
+  },
+  "agents": {
+    "orchestrator": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": [
+        "save_note",
+        "web_search",
+        "crm_search",
+        "send_email",
+        "grant_iam_role"
+      ],
+      "allowed_zones": ["US", "EU", "CN", "ROW"],
+      "allowed_egress_classes": ["none", "explicit_egress"],
+      "allowed_mutation_classes": ["none", "privileged_mutation"],
+      "allowed_quarantine_schemas": ["research_summary_v1"],
+      "require_quarantined_return": true,
+      "allow_ephemeral_children": false,
+      "max_depth": 1,
+      "max_quarantined_returns_per_session": 8,
+      "max_quarantined_return_bytes": 4096
+    },
+    "researcher": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": ["web_search"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": ["research_summary_v1"],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    },
+    "compliance-writer": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "shadow_expires_at": null,
+      "allowed_tools": ["save_note"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    }
+  }
+}

@@ -2764,3 +2764,295 @@ fn denial_code_serde_matches_as_str_for_all_30_variants() {
         assert_eq!(round_trip, code);
     }
 }
+
+#[test]
+fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
+    let now = 1_700_000_000;
+    let not_after = 1_800_000_000;
+    let (m_priv, m_pub_j) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (p_priv, p_pub_j) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (a_priv, a_pub_j) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (_w_priv, w_pub_j) = generate_keypair(JwsAlg::EdDSA).unwrap();
+
+    let tb_json = json!({
+        "schema_version": "2.0",
+        "bundle_id": "reg-bundle",
+        "manifest_signers": [{"kid": "m1", "alg": "EdDSA", "jwk": serde_json::from_str::<Value>(&m_pub_j).unwrap(), "not_after": not_after}],
+        "policy_signers": [{"kid": "p1", "alg": "EdDSA", "jwk": serde_json::from_str::<Value>(&p_pub_j).unwrap(), "not_after": not_after}],
+        "approval_signers": [{"kid": "a1", "alg": "EdDSA", "jwk": serde_json::from_str::<Value>(&a_pub_j).unwrap(), "not_after": not_after}],
+        "ledger_verifiers": [],
+    })
+    .to_string();
+
+    let p_jws = sign_jws_jcs(
+        JWS_TYP_POLICY,
+        "p1",
+        JwsAlg::EdDSA,
+        &p_priv,
+        &serde_json::to_string(&PolicyPayload {
+            schema_version: "2.0".into(),
+            bundle_epoch: 1,
+            revocation_epoch: 1,
+            exp: not_after,
+            cedar_schema_sha256: canonical_cedar_schema_sha256(),
+            cedar_policies: "permit(principal, action, resource);".into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    let base_manifest = Manifest {
+        schema_version: "2.0".into(),
+        bundle_epoch: 1,
+        revocation_epoch: 1,
+        exp: not_after,
+        coi_groups: BTreeMap::from([(
+            "clients".into(),
+            vec!["Client_A".into(), "Client_B".into()],
+        )]),
+        quarantine_schemas: BTreeMap::new(),
+        tool_registry: BTreeMap::from([(
+            "crm_tp".into(),
+            ToolSpec {
+                sensitivity: "sensitive".into(),
+                adds_taints: vec![],
+                egress_class: "none".into(),
+                mutation_class: "none".into(),
+                allow_private_egress: false,
+                max_response_bytes: None,
+                zone_mode: ZoneMode::TwoPhase {
+                    request_arg_pointer: "/tenant".into(),
+                    require_precall_scope: false,
+                    pointer: "/tenant".into(),
+                    zone_map: BTreeMap::from([
+                        ("a".into(), "Client_A".into()),
+                        ("b".into(), "Client_B".into()),
+                    ]),
+                    max_response_bytes: None,
+                },
+            },
+        )]),
+        agents: BTreeMap::from([(
+            "lead".into(),
+            AgentCharter {
+                identities: vec![SignerKey {
+                    kid: "w1".into(),
+                    alg: JwsAlg::EdDSA,
+                    jwk: serde_json::from_str(&w_pub_j).unwrap(),
+                    not_after,
+                    issuer_id: None,
+                }],
+                enforcement_mode: EnforcementMode::Enforce,
+                shadow_expires_at: None,
+                allowed_tools: vec!["crm_tp".into()],
+                allowed_zones: vec!["Client_A".into(), "Client_B".into()],
+                allowed_egress_classes: vec!["none".into()],
+                allowed_mutation_classes: vec!["none".into()],
+                allowed_quarantine_schemas: vec![],
+                require_quarantined_return: false,
+                allow_ephemeral_children: false,
+                max_depth: 1,
+                max_quarantined_returns_per_session: 4,
+                max_quarantined_return_bytes: 1024,
+            },
+        )]),
+    };
+
+    // 1. Closed-enum rejection on typos in tool_registry and agent charters
+    let mut bad_sens = base_manifest.clone();
+    bad_sens
+        .tool_registry
+        .get_mut("crm_tp")
+        .unwrap()
+        .sensitivity = "secret".into();
+    let mut bad_egress = base_manifest.clone();
+    bad_egress
+        .tool_registry
+        .get_mut("crm_tp")
+        .unwrap()
+        .egress_class = "external".into();
+    let mut bad_mut = base_manifest.clone();
+    bad_mut
+        .tool_registry
+        .get_mut("crm_tp")
+        .unwrap()
+        .mutation_class = "priviliged_mutation".into();
+    let mut bad_charter_egress = base_manifest.clone();
+    bad_charter_egress
+        .agents
+        .get_mut("lead")
+        .unwrap()
+        .allowed_egress_classes = vec!["bogus".into()];
+    let mut bad_charter_mut = base_manifest.clone();
+    bad_charter_mut
+        .agents
+        .get_mut("lead")
+        .unwrap()
+        .allowed_mutation_classes = vec!["bogus".into()];
+    for bad in [
+        bad_sens,
+        bad_egress,
+        bad_mut,
+        bad_charter_egress,
+        bad_charter_mut,
+    ] {
+        let mj = sign_jws_jcs(
+            JWS_TYP_MANIFEST,
+            "m1",
+            JwsAlg::EdDSA,
+            &m_priv,
+            &serde_json::to_string(&bad).unwrap(),
+        )
+        .unwrap();
+        let err = CompiledBundle::from_bundles(&tb_json, &mj, &p_jws, now).unwrap_err();
+        assert_eq!(err.code, DenialCode::ManifestSignatureInvalid);
+    }
+
+    // Build valid bundle
+    let m_jws = sign_jws_jcs(
+        JWS_TYP_MANIFEST,
+        "m1",
+        JwsAlg::EdDSA,
+        &m_priv,
+        &serde_json::to_string(&base_manifest).unwrap(),
+    )
+    .unwrap();
+    let bundle = CompiledBundle::from_bundles(&tb_json, &m_jws, &p_jws, now).unwrap();
+    let lead_lim = kest_kernel::manifest::charter_to_effective_limits(
+        "lead",
+        &base_manifest.agents["lead"],
+        &bundle.validated_manifest.manifest_digest,
+    );
+    let snap = SessionSnapshot {
+        local_agent_id: "lead".into(),
+        session_id: "s-reg".into(),
+        scope_id: "root".into(),
+        tip_hash: "0".repeat(64),
+        state_version: 0,
+        pinned_manifest_digest: bundle.validated_manifest.manifest_digest.clone(),
+        pinned_policy_digest: bundle.policy_digest.clone(),
+        pinned_bundle_epoch: 1,
+        is_locked: false,
+        scope_taints: BTreeMap::new(),
+        scope_parents: BTreeMap::from([("root".into(), None)]),
+        scope_limits: BTreeMap::from([(
+            "root".into(),
+            ScopeLimitRecord {
+                agent_id: "lead".into(),
+                effective_limits: lead_lim.clone(),
+                remaining_depth: 1,
+            },
+        )]),
+        coi_locks: BTreeMap::new(),
+        observed_zones: vec![],
+        quarantined_returns: 0,
+        quarantined_return_bytes: 0,
+    };
+
+    // 2. ApprovalClaims.schema_version != "2.0" rejected
+    let args = json!({"tenant": "a"});
+    let args_sha = sha256_hex(&canonicalize_jcs(&args.to_string()).unwrap());
+    let bad_appr = sign_jws_jcs(
+        JWS_TYP_APPROVAL,
+        "a1",
+        JwsAlg::EdDSA,
+        &a_priv,
+        &serde_json::to_string(&ApprovalClaims {
+            schema_version: "1.0".into(),
+            kid: "a1".into(),
+            session_id: "s-reg".into(),
+            agent_id: "lead".into(),
+            tool_id: "crm_tp".into(),
+            args_sha256: args_sha,
+            iat: now,
+            exp: now + 60,
+            jti: "jti-bad-ver".into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let eff_bad_ver = bundle.evaluate(
+        now,
+        &snap,
+        &KernelEvent::ToolCall {
+            entry_id: "e-appr".into(),
+            scope_id: "root".into(),
+            tool_id: "crm_tp".into(),
+            args_json: args,
+            target_aud: "lead".into(),
+            normalized_request_sha256: None,
+        },
+        &RawProofs {
+            approval_jws: Some(bad_appr),
+            ..Default::default()
+        },
+    );
+    assert_eq!(
+        eff_bad_ver.denial_code,
+        Some(DenialCode::ApprovalSignerUntrusted)
+    );
+
+    // 3. Pre-existing conflicting observed_zones locks session on ToolResponseInspect, HandoffOut, ResultReturn
+    let mut conflict_snap = snap;
+    conflict_snap.observed_zones = vec!["Client_A".into(), "Client_B".into()];
+    let eff_inspect = bundle.evaluate(
+        now,
+        &conflict_snap,
+        &KernelEvent::ToolResponseInspect {
+            entry_id: "e-ri".into(),
+            scope_id: "root".into(),
+            tool_id: "crm_tp".into(),
+            pre_scoped_zone: None,
+            response_bytes: br#"{"tenant":"a"}"#.to_vec(),
+        },
+        &RawProofs::default(),
+    );
+    assert_eq!(eff_inspect.denial_code, Some(DenialCode::SessionLocked));
+    assert!(eff_inspect.state_mutations.lock_session);
+
+    let eff_ho = bundle.evaluate(
+        now,
+        &conflict_snap,
+        &KernelEvent::HandoffOut {
+            entry_id: "e-ho".into(),
+            issuer_agent_id: "lead".into(),
+            signer_kid: "w1".into(),
+            signer_alg: JwsAlg::EdDSA,
+            parent_scope_id: "root".into(),
+            child_scope_id: "c1".into(),
+            subject_agent_id: Some("lead".into()),
+            ephemeral_bounds: None,
+            ttl_seconds: 60,
+        },
+        &RawProofs::default(),
+    );
+    assert_eq!(eff_ho.denial_code, Some(DenialCode::SessionLocked));
+    assert!(eff_ho.state_mutations.lock_session);
+
+    let mut rr_snap = conflict_snap;
+    rr_snap
+        .scope_parents
+        .insert("c1".into(), Some("root".into()));
+    rr_snap.scope_limits.insert(
+        "c1".into(),
+        ScopeLimitRecord {
+            agent_id: "lead".into(),
+            effective_limits: lead_lim,
+            remaining_depth: 0,
+        },
+    );
+    let eff_rr = bundle.evaluate(
+        now,
+        &rr_snap,
+        &KernelEvent::ResultReturn {
+            entry_id: "e-rr".into(),
+            parent_scope_id: "root".into(),
+            child_scope_id: "c1".into(),
+            quarantine_schema_id: None,
+            payload_json: Some(json!({"ok": true})),
+        },
+        &RawProofs::default(),
+    );
+    assert_eq!(eff_rr.denial_code, Some(DenialCode::SessionLocked));
+    assert!(eff_rr.state_mutations.lock_session);
+}

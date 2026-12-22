@@ -1,0 +1,228 @@
+---
+interface Chapter {
+  time: string;
+  label: string;
+}
+
+interface Props {
+  partLabel: string;
+  title: string;
+  duration: string;
+  caption?: string;
+  youtubeId?: string;
+  channelHandle?: string;
+  chapters?: Chapter[];
+}
+
+const {
+  partLabel,
+  title,
+  duration,
+  caption,
+  youtubeId,
+  channelHandle = '@eterna2net',
+  chapters = [],
+} = Astro.props;
+
+const safeId = youtubeId?.trim() || '';
+const embedUrl = safeId ? `https://www.youtube-nocookie.com/embed/${encodeURIComponent(safeId)}?rel=0` : '';
+---
+<figure class="blog-figure kv-figure">
+  {safeId ? (
+    <div class="kv-frame">
+      <iframe
+        src={embedUrl}
+        title={`${partLabel}: ${title}`}
+        loading="lazy"
+        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+        allowfullscreen
+      ></iframe>
+    </div>
+  ) : (
+    <div class="kv-placeholder" role="region" aria-label={`${partLabel}: ${title} (YouTube upload pending)`}>
+      <div class="kv-ph-top">
+        <span class="pill pill-zone">{partLabel}</span>
+        <span class="pill pill-warn">YouTube upload pending · {channelHandle}</span>
+      </div>
+      <div class="kv-ph-center">
+        <div class="kv-play-btn" aria-hidden="true">
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M8 5v14l11-7z" />
+          </svg>
+        </div>
+        <div class="kv-ph-meta">
+          <p class="kv-ph-title">{title}</p>
+          <p class="kv-ph-sub">1280×720 · 16:9 landscape · Mobile-friendly · {duration}</p>
+        </div>
+      </div>
+      <p class="kv-ph-note">
+        Once uploaded to YouTube under <strong>{channelHandle}</strong>, set <code>youtubeId</code> in this article to activate the embedded player.
+        Source scripts &amp; prompts live in <code>examples/end-to-end/postgres-workbench/video/</code>.
+      </p>
+    </div>
+  )}
+
+  {chapters.length > 0 && (
+    <details class="kv-chapters">
+      <summary>Chapters ({chapters.length}) · {duration}</summary>
+      <ol class="kv-chapter-list">
+        {chapters.map((ch) => (
+          <li>
+            <span class="kv-ch-time">{ch.time}</span>
+            <span>{ch.label}</span>
+          </li>
+        ))}
+      </ol>
+    </details>
+  )}
+
+  {caption && <figcaption>{caption}</figcaption>}
+</figure>
+
+<style>
+  .kv-figure {
+    margin: 1.5rem 0 2rem;
+  }
+
+  .kv-frame {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+    border: 1px solid var(--border-strong);
+    background: var(--surface-dark);
+    box-shadow: var(--shadow-card);
+  }
+
+  .kv-frame iframe {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    border: 0;
+  }
+
+  .kv-placeholder {
+    width: 100%;
+    min-height: 240px;
+    aspect-ratio: 16 / 9;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-strong);
+    border-left: 5px solid var(--primary);
+    background: linear-gradient(155deg, var(--bg-subtle) 0%, var(--bg-card) 100%);
+    padding: clamp(1rem, 3vw, 1.85rem);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 1rem;
+    box-shadow: var(--shadow-card);
+  }
+
+  .kv-ph-top {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem;
+  }
+
+  .kv-ph-center {
+    display: flex;
+    align-items: center;
+    gap: 1.1rem;
+  }
+
+  .kv-play-btn {
+    flex: 0 0 auto;
+    width: 56px;
+    height: 56px;
+    border-radius: 999px;
+    display: grid;
+    place-items: center;
+    background: var(--primary);
+    color: var(--on-primary);
+    box-shadow: 0 8px 20px -8px rgba(169, 88, 62, 0.65);
+  }
+
+  .kv-ph-meta {
+    min-width: 0;
+  }
+
+  .kv-ph-title {
+    margin: 0;
+    font-family: var(--font-title);
+    font-size: clamp(1.35rem, 2.8vw, 1.9rem);
+    line-height: 1.12;
+    color: var(--ink);
+  }
+
+  .kv-ph-sub {
+    margin: 0.3rem 0 0;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    color: var(--ink-muted);
+  }
+
+  .kv-ph-note {
+    margin: 0;
+    font-size: 0.84rem;
+    line-height: 1.45;
+    color: var(--body);
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+  }
+
+  .kv-chapters {
+    margin-top: 0.7rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    background: var(--bg-elevated);
+    padding: 0.55rem 0.9rem;
+  }
+
+  .kv-chapters summary {
+    cursor: pointer;
+    font-family: var(--font-mono);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink);
+    list-style-position: inside;
+  }
+
+  .kv-chapter-list {
+    margin: 0.65rem 0 0.25rem;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+    gap: 0.35rem 1.25rem;
+    font-size: 0.83rem;
+  }
+
+  .kv-chapter-list li {
+    display: flex;
+    gap: 0.55rem;
+    margin: 0;
+  }
+
+  .kv-ch-time {
+    flex: 0 0 auto;
+    font-family: var(--font-mono);
+    font-size: 0.76rem;
+    color: var(--primary-active);
+    font-weight: 600;
+    min-width: 3.1rem;
+  }
+
+  @media (max-width: 600px) {
+    .kv-placeholder {
+      aspect-ratio: auto;
+    }
+    .kv-ph-center {
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 0.75rem;
+    }
+  }
+</style>

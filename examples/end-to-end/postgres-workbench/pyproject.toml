@@ -1,0 +1,20 @@
+[project]
+name = "kest-example-postgres-workbench"
+version = "2.0.0"
+description = "Golden E2E multi-agent example integrating Kest v2.2, OpenRouter (langchain-openrouter), and PostgreSQL/RDS verification"
+requires-python = ">=3.11,<3.16"
+dependencies = [
+  "deepagents>=0.7",
+  "kest-devtools",
+  "kest-runtime[all]",
+  "langchain-openrouter>=0.3.1",
+  "uvicorn>=0.30",
+]
+
+[tool.uv]
+package = false
+exclude-newer = "7 days"
+
+[tool.uv.sources]
+kest-devtools = { workspace = true }
+kest-runtime = { workspace = true }
