@@ -22,16 +22,43 @@ from kest_runtime.stores._postgres_schema import (
 from psycopg import sql
 
 DEFAULT_POSTGRES_IMAGE = "postgres:17-alpine"
-ALLOWED_POSTGRES_IMAGES: dict[str, str] = {
-    "postgres:14-alpine": "postgres:14-alpine",
-    "postgres:15-alpine": "postgres:15-alpine",
-    "postgres:16-alpine": "postgres:16-alpine",
-    "postgres:17-alpine": "postgres:17-alpine",
-    "postgres:14": "postgres:14",
-    "postgres:15": "postgres:15",
-    "postgres:16": "postgres:16",
-    "postgres:17": "postgres:17",
-}
+ALLOWED_POSTGRES_IMAGES: tuple[str, ...] = (
+    "postgres:14-alpine",
+    "postgres:15-alpine",
+    "postgres:16-alpine",
+    "postgres:17-alpine",
+    "postgres:14",
+    "postgres:15",
+    "postgres:16",
+    "postgres:17",
+)
+
+
+def _resolve_postgres_image(requested: str) -> str:
+    """Map a requested image tag to a constant literal without propagating input taint."""
+    resolved: str | None = None
+    if requested == "postgres:14-alpine":
+        resolved = "postgres:14-alpine"
+    elif requested == "postgres:15-alpine":
+        resolved = "postgres:15-alpine"
+    elif requested == "postgres:16-alpine":
+        resolved = "postgres:16-alpine"
+    elif requested == "postgres:17-alpine":
+        resolved = "postgres:17-alpine"
+    elif requested == "postgres:14":
+        resolved = "postgres:14"
+    elif requested == "postgres:15":
+        resolved = "postgres:15"
+    elif requested == "postgres:16":
+        resolved = "postgres:16"
+    elif requested == "postgres:17":
+        resolved = "postgres:17"
+    if resolved is None:
+        raise ValueError(
+            f"Unsupported PostgreSQL Docker image reference: {requested!r}. "
+            f"Allowed: {sorted(ALLOWED_POSTGRES_IMAGES)}"
+        )
+    return resolved
 
 
 @dataclass(frozen=True)
@@ -225,12 +252,7 @@ def open_postgres_cluster(
         raise RuntimeError("No KEST_E2E_PG_ADMIN_DSN set and Docker daemon is unavailable.")
 
     requested_image = image or os.environ.get("KEST_E2E_PG_IMAGE", DEFAULT_POSTGRES_IMAGE)
-    pg_image = ALLOWED_POSTGRES_IMAGES.get(requested_image)
-    if pg_image is None:
-        raise ValueError(
-            f"Unsupported PostgreSQL Docker image reference: {requested_image!r}. "
-            f"Allowed: {sorted(ALLOWED_POSTGRES_IMAGES)}"
-        )
+    pg_image = _resolve_postgres_image(requested_image)
     container_name = f"kest-pg-e2e-{suffix}"
     admin_pw = secrets.token_urlsafe(24)
     port = _pick_free_port()
@@ -255,8 +277,7 @@ def open_postgres_cluster(
         f"127.0.0.1:{port}:5432",
         pg_image,
     ]
-    # pg_image is mapped strictly through ALLOWED_POSTGRES_IMAGES constant literals; shell=False.
-    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+    # pg_image is resolved strictly to a constant literal; shell=False.
     run_res = subprocess.run(cmd, capture_output=True, text=True, env=child_env, check=False)
     if run_res.returncode != 0:
         raise RuntimeError(f"docker run {pg_image} failed: {run_res.stderr}\n{run_res.stdout}")
