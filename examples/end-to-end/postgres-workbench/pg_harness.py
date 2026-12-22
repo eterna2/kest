@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import secrets
 import shutil
 import socket
@@ -23,6 +22,16 @@ from kest_runtime.stores._postgres_schema import (
 from psycopg import sql
 
 DEFAULT_POSTGRES_IMAGE = "postgres:17-alpine"
+ALLOWED_POSTGRES_IMAGES: dict[str, str] = {
+    "postgres:14-alpine": "postgres:14-alpine",
+    "postgres:15-alpine": "postgres:15-alpine",
+    "postgres:16-alpine": "postgres:16-alpine",
+    "postgres:17-alpine": "postgres:17-alpine",
+    "postgres:14": "postgres:14",
+    "postgres:15": "postgres:15",
+    "postgres:16": "postgres:16",
+    "postgres:17": "postgres:17",
+}
 
 
 @dataclass(frozen=True)
@@ -215,9 +224,13 @@ def open_postgres_cluster(
     if docker_bin is None or not is_docker_available():
         raise RuntimeError("No KEST_E2E_PG_ADMIN_DSN set and Docker daemon is unavailable.")
 
-    pg_image = image or os.environ.get("KEST_E2E_PG_IMAGE", DEFAULT_POSTGRES_IMAGE)
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,127}", pg_image):
-        raise ValueError(f"Invalid PostgreSQL Docker image reference: {pg_image!r}")
+    requested_image = image or os.environ.get("KEST_E2E_PG_IMAGE", DEFAULT_POSTGRES_IMAGE)
+    pg_image = ALLOWED_POSTGRES_IMAGES.get(requested_image)
+    if pg_image is None:
+        raise ValueError(
+            f"Unsupported PostgreSQL Docker image reference: {requested_image!r}. "
+            f"Allowed: {sorted(ALLOWED_POSTGRES_IMAGES)}"
+        )
     container_name = f"kest-pg-e2e-{suffix}"
     admin_pw = secrets.token_urlsafe(24)
     port = _pick_free_port()
@@ -225,7 +238,6 @@ def open_postgres_cluster(
     # Pass POSTGRES_PASSWORD via process env (-e POSTGRES_PASSWORD) rather than argv.
     child_env = os.environ.copy()
     child_env["POSTGRES_PASSWORD"] = admin_pw
-    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
     run_res = subprocess.run(
         [
             docker_bin,
