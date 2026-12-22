@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -215,6 +216,8 @@ def open_postgres_cluster(
         raise RuntimeError("No KEST_E2E_PG_ADMIN_DSN set and Docker daemon is unavailable.")
 
     pg_image = image or os.environ.get("KEST_E2E_PG_IMAGE", DEFAULT_POSTGRES_IMAGE)
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._/:@-]{0,127}", pg_image):
+        raise ValueError(f"Invalid PostgreSQL Docker image reference: {pg_image!r}")
     container_name = f"kest-pg-e2e-{suffix}"
     admin_pw = secrets.token_urlsafe(24)
     port = _pick_free_port()
@@ -222,6 +225,7 @@ def open_postgres_cluster(
     # Pass POSTGRES_PASSWORD via process env (-e POSTGRES_PASSWORD) rather than argv.
     child_env = os.environ.copy()
     child_env["POSTGRES_PASSWORD"] = admin_pw
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
     run_res = subprocess.run(
         [
             docker_bin,

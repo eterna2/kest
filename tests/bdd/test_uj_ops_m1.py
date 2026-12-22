@@ -745,7 +745,9 @@ async def test_UJ_OPS_07_store_outage_fail_closed_and_indeterminate_recovery(
 
 
 def _load_devsecops_modules() -> tuple[Any, Any]:
-    devsecops_dir = Path(__file__).resolve().parents[2] / "examples" / "end-to-end" / "devsecops-agent"
+    devsecops_dir = (
+        Path(__file__).resolve().parents[2] / "examples" / "end-to-end" / "devsecops-agent"
+    )
     emu_spec = importlib.util.spec_from_file_location("emulators", devsecops_dir / "emulators.py")
     app_spec = importlib.util.spec_from_file_location(
         "devsecops_example_app", devsecops_dir / "app.py"

@@ -213,8 +213,10 @@ Accordingly, this setup uses **real PostgreSQL 17 in Docker** (`postgres:17-alpi
 
 ```powershell
 $env:KEST_E2E_PG_PASSWORD = "replace-with-local-dev-password"
+$env:PGUSER = "kest_admin"
+$env:PGPASSWORD = $env:KEST_E2E_PG_PASSWORD
 docker compose -f examples/end-to-end/postgres-workbench/docker-compose.yml up -d postgres
-$env:KEST_E2E_PG_ADMIN_DSN = "postgresql://kest_admin:$($env:KEST_E2E_PG_PASSWORD)@127.0.0.1:5432/kest_e2e"
+$env:KEST_E2E_PG_ADMIN_DSN = "postgresql://127.0.0.1:5432/kest_e2e"
 
 # Optional AWS Emulator control-plane container (requires Docker; Windows/macOS have no native build)
 docker compose -f examples/end-to-end/postgres-workbench/docker-compose.yml --profile aws-emulator up -d
