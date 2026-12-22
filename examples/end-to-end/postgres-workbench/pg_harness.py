@@ -238,29 +238,26 @@ def open_postgres_cluster(
     # Pass POSTGRES_PASSWORD via process env (-e POSTGRES_PASSWORD) rather than argv.
     child_env = os.environ.copy()
     child_env["POSTGRES_PASSWORD"] = admin_pw
-    run_res = subprocess.run(
-        [
-            docker_bin,
-            "run",
-            "--rm",
-            "-d",
-            "--name",
-            container_name,
-            "-e",
-            "POSTGRES_USER=kest_admin",
-            "-e",
-            "POSTGRES_PASSWORD",
-            "-e",
-            "POSTGRES_DB=kest_e2e",
-            "-p",
-            f"127.0.0.1:{port}:5432",
-            pg_image,
-        ],
-        capture_output=True,
-        text=True,
-        env=child_env,
-        check=False,
-    )
+    cmd = [
+        docker_bin,
+        "run",
+        "--rm",
+        "-d",
+        "--name",
+        container_name,
+        "-e",
+        "POSTGRES_USER=kest_admin",
+        "-e",
+        "POSTGRES_PASSWORD",
+        "-e",
+        "POSTGRES_DB=kest_e2e",
+        "-p",
+        f"127.0.0.1:{port}:5432",
+        pg_image,
+    ]
+    # pg_image is mapped strictly through ALLOWED_POSTGRES_IMAGES constant literals; shell=False.
+    # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+    run_res = subprocess.run(cmd, capture_output=True, text=True, env=child_env, check=False)
     if run_res.returncode != 0:
         raise RuntimeError(f"docker run {pg_image} failed: {run_res.stderr}\n{run_res.stdout}")
 
