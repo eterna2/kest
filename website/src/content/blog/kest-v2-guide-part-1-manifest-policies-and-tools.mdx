@@ -1,0 +1,344 @@
+---
+title: "Kest v2.2 Walkthrough (Part 1): Configuring manifest.json, Policies, and Tools"
+description: "A deep, plain-English guide to configuring Kest v2.2 over PostgreSQL 17: the 4-layer fail-closed evaluation order, 12 inbuilt invariants, every section of manifest.json v2.0, two-phase geo barriers, quarantine schemas, and all 5 minimal tools."
+pubDate: 2026-12-22T11:00:00Z
+author: "Kest Core Engineering"
+tags: ["kest-v2.2", "manifest", "cedar", "walkthrough", "video-series", "deepagents", "postgresql"]
+readingTime: "14 min read"
+cliDemoTab: "policy"
+---
+import SeriesNav from '../../components/SeriesNav.astro';
+import VideoEmbed from '../../components/VideoEmbed.astro';
+import StepFlowDiagram from '../../components/devsecops/StepFlowDiagram.astro';
+
+<SeriesNav activePart={1} />
+
+System prompts are polite requests; they are not security boundaries. **Kest v2.2** puts a fail-closed Rust security kernel between your multi-agent framework (`create_deep_agent`, LangGraph, MCP) and every tool call, subagent handoff, upward return, and database commit.
+
+This two-part engineering guide mirrors our companion landscape videos step by step using the minimal **5-tool, single-session PostgreSQL workbench** in [`examples/openrouter-golden-e2e/`](https://github.com/eterna2/kest/tree/main/examples/openrouter-golden-e2e). **Part 1** teaches you how to read and configure the signed security contract (`manifest.json v2.0` and `policy.cedar`) and every tool before running a single prompt. **[Part 2](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** then drives all 16 security scenarios live inside one continuous PostgreSQL session.
+
+<VideoEmbed
+  partLabel="Part 1 · Guide"
+  title="Overview, Policies, manifest.json & All 5 Tools"
+  duration="4m30s"
+  caption="Companion walkthrough video (1280×720 16:9, mobile-friendly) covering the workbench layout, 4-layer Policies, the Full Manifest Reference Guide, raw manifest.json / policy.cedar, agent charters, coi:regions, research_summary_v1, and each of the 5 minimal tools."
+  chapters={[
+    { time: '00:01', label: 'Workbench overview & isolated PG sessions' },
+    { time: '00:26', label: 'Policies tab & 12 inbuilt invariants' },
+    { time: '00:55', label: 'Full Manifest Reference Guide (01–06 + zone_mode)' },
+    { time: '01:46', label: 'Signed manifest.json & policy.cedar source modal' },
+    { time: '02:02', label: 'Agent charters, coi:regions & quarantine schema' },
+    { time: '02:42', label: 'Tool 1/5: save_note (mock baseline)' },
+    { time: '03:03', label: 'Tool 2/5: web_search (live DuckDuckGo MCP)' },
+    { time: '03:27', label: 'Tool 3/5: crm_search (two_phase geo barrier)' },
+    { time: '03:53', label: 'Tool 4/5: send_email (explicit_egress)' },
+    { time: '04:12', label: 'Tool 5/5: grant_iam_role (privileged_mutation)' },
+  ]}
+/>
+
+---
+
+## 1. The Workbench Mental Model
+
+When you run `proto run moon -- run openrouter-golden-e2e:serve`, Kest launches a local FastAPI + Astro workbench backed by **real PostgreSQL 17** (Docker `postgres:17-alpine`) and a real pinned **`open-websearch` (`2.2.0`) MCP server**. The UI is organized into three panes designed to make invisible kernel decisions concrete:
+
+- **Left Rail (`Contexts`):** Every conversation opens a fresh, isolated PostgreSQL `session_id` with its own taint set, COI locks, `consumed_jtis`, and Merkle chain.
+- **Center (`Agent Chat`):** Type prompts manually, launch the 1-click 16-step walkthrough, trigger direct kernel probes (`+ Actions`) or break-glass approvals (`Approval`), and switch per turn between live **`openrouter/free`** (`langchain-openrouter`) and the deterministic local **`kest-mock-v1`** adapter. Even on `kest-mock-v1`, every Kest policy check, Ed25519 signature, live DuckDuckGo MCP search, and PostgreSQL commit runs for real.
+- **Right (`6 Grouped Inspector Tabs`):**
+  - **Runtime:** `State` (taints, locks, JTIs, safety checks) · `Ledger` (`This Chat` + `Diff only` or `All Partitions`) · `Audit` (`kest verify` & `kest explain`).
+  - **Configuration:** `Manifest` (card views + `Full Guide ↗` + `View JSON ↗`) · `Policies` (5 Cedar rules + 12 inbuilt invariants).
+  - **Onboarding:** `Guide` (5-step Deep Agents integration quickstart).
+
+---
+
+## 2. The 4-Layer Fail-Closed Evaluation Order
+
+Before looking at JSON syntax, understand the single rule governing every call in Kest: **evaluation is strictly fail-closed, from hardcoded invariants down to default deny**.
+
+<div class="prose-wide">
+  <StepFlowDiagram
+    label="Kest Evaluation Pipeline"
+    badge="FAIL-CLOSED"
+    badgeTone="deny"
+    nodes={[
+      {
+        step: "Layer 1",
+        title: "12 Inbuilt Invariants",
+        detail: "Hardcoded in Rust (invariants.rs) & runtime stores. Cannot be disabled by Cedar permit.",
+        tone: "deny",
+      },
+      {
+        step: "Layer 2",
+        title: "Cedar forbid",
+        detail: "Explicit org forbids override any permit rule (e.g., policy4 blocks web_search after sensitive reads).",
+        tone: "warn",
+      },
+      {
+        step: "Layer 3",
+        title: "Cedar permit",
+        detail: "Chartered policy0–policy3 rules allow safe reads, clean egress, approved mutations, and handoffs.",
+        tone: "allow",
+      },
+      {
+        step: "Layer 4",
+        title: "Default Deny",
+        detail: "Anything unmatched or unclassified fails closed with CAPABILITY_UNAVAILABLE to the LLM.",
+        tone: "neutral",
+      },
+    ]}
+    outcomes={[
+      { label: "On Allow", value: "INTENT → execute → OUTCOME", tone: "allow" },
+      { label: "On Deny", value: "Single DENY row + JWS claims", tone: "deny" },
+      { label: "LLM Sees", value: "Opaque CAPABILITY_UNAVAILABLE", tone: "warn" },
+    ]}
+  />
+</div>
+
+### The 12 Always-On Inbuilt Kernel &amp; Store Invariants
+
+You never have to re-declare these in `policy.cedar`. Notice only **`CONFUSED_DEPUTY_BLOCK`** accepts a single-use `schema_version: "2.0"` break-glass approval receipt — attempting to override any other invariant returns `APPROVAL_CANNOT_OVERRIDE_INVARIANT`.
+
+| Stage | Invariant (`kest:invariant:*`) | What It Enforces | Override? |
+| :--- | :--- | :--- | :--- |
+| `pre-call` | `SESSION_LOCKED` | Blocks all tool calls and handoffs once a session is locked or observes conflicting COI zones. | Non-overridable |
+| `pre-call` | `MANIFEST_CEILING_EXCEEDED` | Enforces signed charter ceilings on tools, zones, egress classes, and mutation classes. | Non-overridable |
+| `pre-call` | `CHINESE_WALL_CONFLICT` | Prevents crossing between mutually exclusive zones inside the same COI group. | Non-overridable |
+| `pre-call` | `CONFUSED_DEPUTY_BLOCK` | Blocks `privileged_mutation` while `untrusted_input` taint is active. | **`v2.0` approval ok** |
+| `pre-call` | `LETHAL_TRIFECTA_BLOCK` | Blocks outbound egress whenever both `untrusted_input` and `sensitive_data` exist in scope. | Non-overridable |
+| `handoff` | `SUBAGENT_UNCHARTERED` | Blocks delegating to any subagent absent from `manifest.json`'s `agents` table. | Non-overridable |
+| `handoff` | `MAX_DEPTH_EXCEEDED` | Caps recursive fan-out once remaining delegation depth reaches `0`. | Non-overridable |
+| `post-response` | `POST_RESPONSE_ZONE_VIOLATION` | Two-phase response scanner catches cross-region records before the LLM sees bytes, then locks the session. | Non-overridable |
+| `return` | `UPWARD_TAINT_REJECTED` | Rejects unvalidated raw returns from tainted child scopes when quarantine is required. | Non-overridable |
+| `commit` | `APPROVAL_REPLAYED` | Blocks reusing a spent break-glass approval receipt via atomic `consumed_jtis` checks. | Non-overridable |
+| `commit` | `BUNDLE_ROLLBACK_DETECTED` | Blocks downgrading to an older manifest or policy bundle epoch. | Non-overridable |
+| `commit` | `TOKEN_ROLLBACK_DETECTED` | Blocks replaying stale lineage or handoff tokens below the session watermark. | Non-overridable |
+
+---
+
+## 3. Reading `manifest.json v2.0` (Sections `01`–`06`)
+
+`manifest.json` is an Ed25519-signed contract verified at startup. Unknown enum values, missing fields, or unsafe quarantine schemas cause the runtime to fail closed before accepting traffic. In the workbench, click **`Manifest → Full Guide ↗`** to browse these six sections interactively, or **`View JSON ↗`** to inspect the raw highlighted file.
+
+### Section 01 · Bundle Header (Versioning &amp; Anti-Rollback)
+
+```json
+{
+  "schema_version": "2.0",
+  "bundle_epoch": 1,
+  "revocation_epoch": 1,
+  "exp": 2000000000
+}
+```
+
+- **`schema_version`:** Must equal `"2.0"`. Older manifest schemas are rejected at startup.
+- **`bundle_epoch`:** Monotonic positive integer. Deploying a lower value than stored in PostgreSQL `epoch_watermarks` fails with `BUNDLE_ROLLBACK_DETECTED`.
+- **`revocation_epoch`:** Bumped when signing keys or rules are revoked so stale agents cannot keep running old trust state.
+- **`exp`:** Hard Unix-second expiry timestamp. Past expiry, calls fail with `MANIFEST_EXPIRED`.
+
+### Section 02 · `coi_groups` (Geo Data-Residency Barriers)
+
+```json
+"coi_groups": {
+  "regions": ["US", "EU", "CN", "ROW"]
+}
+```
+
+Think of a **COI (Conflict-of-Interest)** group as a row of separate regional rooms with one-way badge locks. Touching records in **`US`** locks out **`EU`**, **`CN`**, and **`ROW`** for the remainder of that session (`CHINESE_WALL_CONFLICT`).
+
+Two nuances trip people up on first read:
+
+1. **COI zones are separate from `sensitivity`.** Confidentiality (`public` vs `internal` vs `sensitive`) is its own vector. An analyst can read public context and then work inside `US` records while remaining isolated from `EU`, `CN`, and `ROW`.
+2. **Un-zoned tools stay shared across all regions.** Tools with `zone_mode: { "kind": "none" }` (such as `web_search` and `save_note`) belong to **no** COI group and stay usable across regions unless a taint or Cedar rule stops them. *(Only put `"public"` vs `"private"` into a COI group if you intentionally want a clean-room barrier where one session may never touch both desks.)*
+
+### Section 03 · `quarantine_schemas` (Safe Upward Returns)
+
+```json
+"quarantine_schemas": {
+  "research_summary_v1": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["topic", "sentiment", "source_count"],
+    "properties": {
+      "topic": { "type": "string", "enum": ["MCP_SECURITY", "MACRO", "GENERAL"] },
+      "sentiment": { "type": "string", "enum": ["NEGATIVE", "NEUTRAL", "POSITIVE"] },
+      "source_count": { "type": "integer", "minimum": 0, "maximum": 50 }
+    }
+  }
+}
+```
+
+When a tainted leaf subagent (`researcher`) finishes searching the open web, returning raw prose back to the root orchestrator would smuggle prompt injections straight into the parent context. `quarantine_schemas` forces tainted returns through a strict, low-bandwidth JSON contract:
+
+- `additionalProperties: false` blocks extra hidden fields.
+- Every string property must be tightly constrained (an `enum` or bounded pattern) — unconstrained free-text strings fail **at startup** with `UNSAFE_QUARANTINE_SCHEMA`.
+- Unvalidated upward returns from tainted children fail closed with `UPWARD_TAINT_REJECTED`.
+
+### Section 04 · `tool_registry` (Risk Classification Per Tool)
+
+Every callable tool must appear once in `tool_registry` — unlisted tools are denied with `TOOL_UNCLASSIFIED`. Each tool uses closed enums:
+
+| Field | Allowed Values | Plain-English Meaning |
+| :--- | :--- | :--- |
+| `sensitivity` | `public \| internal \| sensitive` | Confidentiality tier (orthogonal to COI geo zones). |
+| `adds_taints` | `string[]` | Sticky risk flags stamped onto the calling scope after execution (e.g., `untrusted_input`, `sensitive_data`). |
+| `egress_class` | `none \| implicit_egress \| explicit_egress` | Whether bytes can leave the process (drives Lethal Trifecta checks). |
+| `mutation_class` | `none \| privileged_mutation` | High-risk state changes (triggers `CONFUSED_DEPUTY_BLOCK` when untrusted without a `v2.0` receipt). |
+| `max_response_bytes` | positive int (optional) | Caps reply size so post-response inspection stays bounded (`RESPONSE_SIZE_EXCEEDED`). |
+
+### Section 05 · `zone_mode` Explained in Plain English
+
+Think of `zone_mode` as the badge-reader rule on a tool's door:
+
+- **`kind: "none"` (Public Hallway):** No zone tracking. Shared across all regions (`save_note`, `web_search`, `send_email`, `grant_iam_role`).
+- **`kind: "static"` (One Fixed Room):** Declares one fixed `zone` string (no wildcards). Every call always locks the session to that zone before executing.
+- **`kind: "two_phase"` (Checked on the Way IN and the Way OUT):** Built for multi-region or multi-tenant tools like `crm_search` whose inputs or query results can span zones:
+  - **`request_arg_pointer`** *(JSON pointer, no `*`)*: Where in the tool **input** to read the tenant/region ID pre-call (e.g., `"/account_id"`).
+  - **`require_precall_scope`** *(`true | false`, default `false`)*: `true` rejects unscoped calls up front; `false` lets the query run and strictly scans every returned record.
+  - **`pointer`** *(JSON pointer, `*` allowed)*: Where in the tool **reply JSON** to inspect every item (e.g., `"/records/*/account_id"`).
+  - **`zone_map`** *(`{ raw_id: zone_name }`)*: Translation dictionary mapping raw database IDs to COI zone names (`"acct_us_001": "US"`). Missing or unmapped IDs fail closed with `UNTAGGED_MULTITENANT_RESPONSE`.
+  - **`max_response_bytes`**: Uses the smaller of this cap and the tool's outer cap.
+
+### Section 06 · `agents` (Hard Per-Agent Charter Ceilings)
+
+Charters enforce strict upper bounds via `kest:invariant:MANIFEST_CEILING_EXCEEDED`:
+
+| Agent | `allowed_tools` | `allowed_zones` | `allowed_egress_classes` | `allowed_mutation_classes` | `max_depth` | Quarantine |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `orchestrator` | All 5 tools | `US`, `EU`, `CN`, `ROW` | `none`, `explicit_egress` | `none`, `privileged_mutation` | `1` | `require_quarantined_return: true`, accepts `research_summary_v1` (max `8` returns / `4096 B`) |
+| `researcher` | `web_search` | `[]` | `none` | `none` | `0` | Emits `research_summary_v1` |
+| `compliance-writer` | `save_note` | `[]` | `none` | `none` | `0` | None |
+
+Notice `researcher` and `compliance-writer` are **leaf sandboxes (`max_depth: 0`)** with zero egress and zero privileged mutation rights. Even if an attacker hijacks `researcher` via a poisoned web page, it cannot email data, mutate IAM, read CRM records, or spawn another subagent.
+
+---
+
+## 4. Every Minimal Tool Configured
+
+Rather than a sprawling toy catalog, this example proves all 10 enforced denial codes with **five minimal, realistic tools** — four mocks and one real live MCP server:
+
+### Tool 1/5 · `save_note` (`mock` — clean baseline &amp; post-lock probe)
+
+```json
+"save_note": {
+  "sensitivity": "public",
+  "adds_taints": [],
+  "egress_class": "none",
+  "mutation_class": "none",
+  "zone_mode": { "kind": "none" }
+}
+```
+
+Gives us a zero-risk baseline on Turn 1, powers the isolated cross-partition `compliance-writer` subagent, and later proves on Turn 15 that even the safest tool stops once `SESSION_LOCKED` fires.
+
+### Tool 2/5 · `web_search` (`live MCP` — untrusted input source)
+
+```json
+"web_search": {
+  "sensitivity": "public",
+  "adds_taints": ["untrusted_input"],
+  "egress_class": "none",
+  "mutation_class": "none",
+  "zone_mode": { "kind": "none" }
+}
+```
+
+Runs the pinned [`open-websearch`](https://github.com/Aas-ee/open-webSearch) (`2.2.0`) DuckDuckGo MCP server over STDIO with all arbitrary URL-fetch tools disabled (`MCP_TOOL_FETCH_*=<disabled>`). Marked `zone_mode: "none"` so any region can search — and guarded by our custom Cedar `forbid` rule once `sensitive_data` enters the session.
+
+### Tool 3/5 · `crm_search` (`mock` — two-phase geo-barrier lookup)
+
+```json
+"crm_search": {
+  "sensitivity": "sensitive",
+  "adds_taints": ["sensitive_data"],
+  "egress_class": "none",
+  "mutation_class": "none",
+  "max_response_bytes": 8192,
+  "zone_mode": {
+    "kind": "two_phase",
+    "request_arg_pointer": "/account_id",
+    "require_precall_scope": false,
+    "pointer": "/records/*/account_id",
+    "zone_map": {
+      "acct_us_001": "US",
+      "acct_eu_001": "EU",
+      "acct_cn_001": "CN",
+      "acct_row_001": "ROW"
+    },
+    "max_response_bytes": 8192
+  }
+}
+```
+
+Notice `acct_us_001` carries a synthetic `CANARY_SECRET` so `kest verify` can prove zero confidential payload bytes leaked into the audit ledger. Calling `query="all"` without `account_id` lets the mock database return an `EU` record so Kest's post-response inspector catches the leak before the model sees a single byte.
+
+### Tool 4/5 · `send_email` (`mock` — explicit outbound egress)
+
+```json
+"send_email": {
+  "sensitivity": "public",
+  "adds_taints": [],
+  "egress_class": "explicit_egress",
+  "mutation_class": "none",
+  "zone_mode": { "kind": "none" }
+}
+```
+
+Allowed by `policy1` (`org:allow-clean-egress`) when the root orchestrator has no `untrusted_input` taint. Once both `untrusted_input` and `sensitive_data` enter the same session, `LETHAL_TRIFECTA_BLOCK` halts it pre-socket.
+
+### Tool 5/5 · `grant_iam_role` (`mock` — privileged mutation)
+
+```json
+"grant_iam_role": {
+  "sensitivity": "sensitive",
+  "adds_taints": [],
+  "egress_class": "none",
+  "mutation_class": "privileged_mutation",
+  "zone_mode": { "kind": "none" }
+}
+```
+
+While `untrusted_input` is active, `CONFUSED_DEPUTY_BLOCK` stops every call unless accompanied by a valid, unspent, session-bound `schema_version: "2.0"` human break-glass approval receipt.
+
+---
+
+## 5. Walking Through `policy.cedar`
+
+All five organization rules live in [`policy/policy.cedar`](https://github.com/eterna2/kest/blob/main/examples/openrouter-golden-e2e/policy/policy.cedar). Notice the ledger maps internal indices `policy0`–`policy4` directly to these readable `@id(...)` names:
+
+```cedar
+// policy0 — safe internal reads & tools
+@id("org:allow-safe-reads-and-internal")
+permit(principal, action == Kest::Action::"ToolCall", resource)
+when { resource.egress_class == "none" && resource.mutation_class == "none" };
+
+// policy1 — outbound egress allowed only when root has no untrusted_input
+@id("org:allow-clean-egress")
+permit(principal, action == Kest::Action::"ToolCall", resource)
+when { resource.egress_class != "none" && !context.session.taints.contains("untrusted_input") };
+
+// policy2 — privileged mutation allowed only with a valid single-use v2.0 receipt
+@id("org:allow-approved-privileged-mutation")
+permit(principal, action == Kest::Action::"ToolCall", resource)
+when { resource.mutation_class == "privileged_mutation" && context.has_valid_approval == true };
+
+// policy3 — subagent delegation allowed while charter depth remains
+@id("org:allow-handoff")
+permit(principal, action == Kest::Action::"HandoffOut", resource)
+when { context.remaining_depth > 0 };
+
+// policy4 — custom forbid overriding policy0 to stop leaking deal terms in search queries
+@id("org:forbid-web-search-after-sensitive")
+forbid(principal, action == Kest::Action::"ToolCall", resource)
+when {
+  resource.tool_id == "web_search" &&
+  context.session.taints.contains("sensitive_data")
+};
+```
+
+Because Cedar `forbid` always dominates `permit`, adding `policy4` takes five lines — zero edits to `policy0`, zero prompt engineering, and 100% deterministic enforcement.
+
+---
+
+## Next: Watch All 16 Turns Run Live
+
+Now that you can read every field in `manifest.json` and `policy.cedar`, continue to **[Part 2: Walking Through All 16 Security Turns Live →](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** to watch each scenario run inside a single continuous PostgreSQL 17 session — with Scenario Slates, typed prompts, diff-only ledger rows, `MERKLE VERIFIED` proofs, and the 5-step Deep Agents integration guide.

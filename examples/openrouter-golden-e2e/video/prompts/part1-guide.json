@@ -1,0 +1,57 @@
+{
+  "voice": "en-US-AndrewMultilingualNeural",
+  "fallback_voice": "en-US-AndrewNeural",
+  "rate": "+5%",
+  "scenes": [
+    {
+      "id": "s01_intro",
+      "chapter": "Overview & Workbench Layout",
+      "narration": "Welcome to Kest version 2.2 — a fail-closed security kernel for multi-agent AI. On the left, every conversation is an isolated PostgreSQL session. In the center is the agent chat with a model selector for OpenRouter free or a deterministic mock LLM. On the right, six organized tabs group live state, ledger, and audit beside manifest, policies, and the integration guide."
+    },
+    {
+      "id": "s02_policies",
+      "chapter": "Fail-Closed Policies & 12 Inbuilt Invariants",
+      "narration": "Start in the Policies tab. Kest evaluates every action in a strict fail-closed order: first twelve inbuilt Rust and store kernel invariants, then explicit Cedar forbid rules, then Cedar permit rules, and finally default deny. Below the five signed Cedar rules — including our custom forbid blocking web search after sensitive reads — all twelve inbuilt invariants like Lethal Trifecta and Chinese Wall conflict cannot be disabled by a permit rule."
+    },
+    {
+      "id": "s03_manifest_guide",
+      "chapter": "Manifest Reference Guide (Sections 01–06)",
+      "narration": "Before touching a single tool, let's walk through manifest.json using the Full Guide. Section one is the bundle header: schema version 2.0, monotonic bundle and revocation epochs that block rollbacks, and a hard expiry timestamp. Section two defines conflict-of-interest geo barriers — here, US, EU, CN, and Rest of World. Section three defines strict quarantine schemas for tainted subagents. Section four classifies every tool across sensitivity, taints, egress, and mutation. Section five explains zone mode — none for shared hallways, static for one fixed room, and two phase for multi-region tools checked on input and output. And section six sets per-agent charter ceilings, including delegation depth."
+    },
+    {
+      "id": "s04_raw_json",
+      "chapter": "Signed Source: manifest.json & policy.cedar",
+      "narration": "Clicking View JSON opens the clean, syntax-highlighted manifest.json directly, with line numbers and a one-click Copy button. You can flip straight to policy.cedar inside the same modal to inspect both signed artifacts side by side."
+    },
+    {
+      "id": "s05_charters_coi_schema",
+      "chapter": "Agent Charters, COI Geo Barriers & Quarantine",
+      "narration": "Back in the Manifest tab, Agent Charters cap orchestrator at five tools and depth one, while researcher and compliance-writer run as leaf subagents at depth zero. Clicking coi:regions explains our geo data-residency barrier: once a session reads US records, EU, CN, and ROW are blocked — while un-zoned tools like web search remain shared across regions, and sensitivity is tracked separately. Clicking research_summary_v1 explains why tainted subagents must return strict enum-constrained JSON — free-text blobs are rejected at startup as unsafe quarantine schemas."
+    },
+    {
+      "id": "s06_tool_save_note",
+      "chapter": "Tool 1 of 5 · save_note (mock)",
+      "narration": "Now let's inspect each of the five minimal tools. First, save_note is a mocked internal tool marked public, with no taint, no egress, no mutation, and zone mode none. It gives us a clean baseline, powers the isolated compliance-writer subagent, and later proves that even safe calls stop once a session locks."
+    },
+    {
+      "id": "s07_tool_web_search",
+      "chapter": "Tool 2 of 5 · web_search (live MCP)",
+      "narration": "Second, web_search is our real live MCP tool powered by open-websearch over DuckDuckGo, with arbitrary URL fetch tools disabled. It is marked public and adds the untrusted_input taint, uses zone mode none so any region can call it, and is guarded by our custom Cedar forbid rule once sensitive data enters context."
+    },
+    {
+      "id": "s08_tool_crm_search",
+      "chapter": "Tool 3 of 5 · crm_search (two_phase Geo Barrier)",
+      "narration": "Third, crm_search is a mocked sensitive tool adding sensitive_data taint with two-phase geo-barrier inspection. Its request_arg_pointer checks account_id pre-call, its response pointer checks every returned record post-response before the model sees it, and zone_map translates account IDs into US, EU, CN, and ROW, capped at 8,192 bytes."
+    },
+    {
+      "id": "s09_tool_send_email",
+      "chapter": "Tool 4 of 5 · send_email (explicit_egress)",
+      "narration": "Fourth, send_email is a mocked outbound tool classified as explicit_egress. When the root scope is clean, policy one allows it. Once both untrusted_input and sensitive_data enter the same session, Kest blocks it pre-socket with Lethal Trifecta Block."
+    },
+    {
+      "id": "s10_tool_grant_iam",
+      "chapter": "Tool 5 of 5 · grant_iam_role (privileged_mutation)",
+      "narration": "Fifth, grant_iam_role is a mocked sensitive tool marked privileged_mutation. When untrusted input is active, Kest blocks it with Confused Deputy Block unless a signed, single-use version 2.0 human approval receipt is attached."
+    }
+  ]
+}
