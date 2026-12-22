@@ -34,33 +34,6 @@ ALLOWED_POSTGRES_IMAGES: tuple[str, ...] = (
 )
 
 
-def _resolve_postgres_image(requested: str) -> str:
-    """Map a requested image tag to a constant literal without propagating input taint."""
-    resolved: str | None = None
-    if requested == "postgres:14-alpine":
-        resolved = "postgres:14-alpine"
-    elif requested == "postgres:15-alpine":
-        resolved = "postgres:15-alpine"
-    elif requested == "postgres:16-alpine":
-        resolved = "postgres:16-alpine"
-    elif requested == "postgres:17-alpine":
-        resolved = "postgres:17-alpine"
-    elif requested == "postgres:14":
-        resolved = "postgres:14"
-    elif requested == "postgres:15":
-        resolved = "postgres:15"
-    elif requested == "postgres:16":
-        resolved = "postgres:16"
-    elif requested == "postgres:17":
-        resolved = "postgres:17"
-    if resolved is None:
-        raise ValueError(
-            f"Unsupported PostgreSQL Docker image reference: {requested!r}. "
-            f"Allowed: {sorted(ALLOWED_POSTGRES_IMAGES)}"
-        )
-    return resolved
-
-
 @dataclass(frozen=True)
 class PostgresClusterInfo:
     """Connection strings and metadata for the RDS-compatible PostgreSQL instance."""
@@ -252,7 +225,28 @@ def open_postgres_cluster(
         raise RuntimeError("No KEST_E2E_PG_ADMIN_DSN set and Docker daemon is unavailable.")
 
     requested_image = image or os.environ.get("KEST_E2E_PG_IMAGE", DEFAULT_POSTGRES_IMAGE)
-    pg_image = _resolve_postgres_image(requested_image)
+    # Assign a constant literal per branch so no input taint flows into docker argv.
+    if requested_image == "postgres:14-alpine":
+        pg_image = "postgres:14-alpine"
+    elif requested_image == "postgres:15-alpine":
+        pg_image = "postgres:15-alpine"
+    elif requested_image == "postgres:16-alpine":
+        pg_image = "postgres:16-alpine"
+    elif requested_image == "postgres:17-alpine":
+        pg_image = "postgres:17-alpine"
+    elif requested_image == "postgres:14":
+        pg_image = "postgres:14"
+    elif requested_image == "postgres:15":
+        pg_image = "postgres:15"
+    elif requested_image == "postgres:16":
+        pg_image = "postgres:16"
+    elif requested_image == "postgres:17":
+        pg_image = "postgres:17"
+    else:
+        raise ValueError(
+            f"Unsupported PostgreSQL Docker image reference: {requested_image!r}. "
+            f"Allowed: {sorted(ALLOWED_POSTGRES_IMAGES)}"
+        )
     container_name = f"kest-pg-e2e-{suffix}"
     admin_pw = secrets.token_urlsafe(24)
     port = _pick_free_port()
