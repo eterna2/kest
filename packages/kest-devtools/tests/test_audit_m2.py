@@ -78,6 +78,7 @@ def test_policy_check_diff_and_regression_gate(tmp_path: Path) -> None:
         "added_mutation_classes",
         "increased_max_depth",
         "widened_cedar_rules",
+        "hardening_diffs",
         "fixture_results",
     }
     assert ok_data["base_bundle_epoch"] == 1
@@ -1446,3 +1447,320 @@ def test_round3_proactor_loop_relative_target_and_token_edge_cases(tmp_path: Pat
     zs_widened = set(json.loads(zs_chk.stdout)["widened_cedar_rules"])
     assert "manifest:downgrade:zone_mode:read_client_a_memo" in zs_widened
     assert "manifest:downgrade:zone_mode:crm_search" in zs_widened
+
+
+def test_v23_policy_check_store_mode_remote_aud_static_scan_and_explain(tmp_path: Path) -> None:
+    import kest_kernel
+    from kest_devtools.explain import explain_session
+    from kest_runtime import (
+        CoalescedCommitCoordinator,
+        KestRuntime,
+        SignerConfig,
+        SqliteCoalescedStore,
+    )
+    from kest_runtime.adapters.mcp_v2 import KestMcpClient, wrap_fastmcp_server
+    from kest_runtime.identity.pop import LocalKeyPopVerifier
+    from mcp.server.mcpserver import MCPServer
+
+    tpl_dir = get_template_dir("devsecops")
+    base_dir = tmp_path / "v23_base"
+    base_dir.mkdir()
+    m_base = json.loads((tpl_dir / "manifest.json").read_text(encoding="utf-8"))
+    m_base["schema_version"] = "2.3"
+    m_base["tool_registry"]["ro_tool"] = {
+        "sensitivity": "public",
+        "adds_taints": ["untrusted_input"],
+        "egress_class": "none",
+        "mutation_class": "none",
+        "remote_aud": "ro-mcp",
+        "zone_mode": {"kind": "none"},
+    }
+    m_base["agents"]["secops-triage"]["store_mode"] = "durable"
+    m_base["agents"]["secops-triage"]["allowed_tools"].append("ro_tool")
+    m_base["agents"]["ro-mcp"] = {
+        "identities": [],
+        "enforcement_mode": "enforce",
+        "store_mode": "stateless_verifier",
+        "allowed_tools": ["ro_tool"],
+        "allowed_zones": [],
+        "allowed_egress_classes": ["none"],
+        "allowed_mutation_classes": ["none"],
+        "allowed_quarantine_schemas": [],
+        "require_quarantined_return": False,
+        "allow_ephemeral_children": False,
+        "max_depth": 0,
+    }
+    (base_dir / "manifest.json").write_text(json.dumps(m_base), encoding="utf-8")
+    (base_dir / "policy.cedar").write_text(
+        (tpl_dir / "policy.cedar").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    signed_base = tmp_path / "v23_signed_base"
+    kg = _run_cli(
+        "dev-keygen",
+        "--out",
+        str(signed_base),
+        "--bundle-id",
+        "v23-policy-check",
+        "--sign-dir",
+        str(base_dir),
+    )
+    assert kg.returncode == 0, kg.stderr + kg.stdout
+
+    # 1. Hardening: stateless_verifier -> durable reports hardening_diffs and exits 0
+    cand_harden = tmp_path / "v23_harden"
+    cand_harden.mkdir()
+    m_harden = copy.deepcopy(m_base)
+    m_harden["bundle_epoch"] = 2
+    m_harden["agents"]["ro-mcp"]["store_mode"] = "durable"
+    (cand_harden / "manifest.json").write_text(json.dumps(m_harden), encoding="utf-8")
+    (cand_harden / "policy.cedar").write_text(
+        (tpl_dir / "policy.cedar").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    h_res = _run_cli(
+        "policy",
+        "check",
+        "--base",
+        str(signed_base),
+        "--candidate",
+        str(cand_harden),
+        "--fixtures",
+        str(tpl_dir / "fixtures.json"),
+        "--trust-bundle",
+        str(signed_base / "trust_bundle.json"),
+        "--out",
+        str(tmp_path / "harden-diff.json"),
+        "--json",
+    )
+    assert h_res.returncode == 0, h_res.stderr + h_res.stdout
+    h_out = json.loads(h_res.stdout)
+    assert h_out["hardening_diffs"] == ["manifest:hardening:store_mode:ro-mcp"]
+    assert not any("store_mode" in w for w in h_out["widened_cedar_rules"])
+
+    # 2. Downgrade: durable -> stateless_verifier & remote_aud removal flagged
+    cand_down = tmp_path / "v23_down"
+    cand_down.mkdir()
+    m_down = copy.deepcopy(m_base)
+    m_down["bundle_epoch"] = 2
+    m_down["tool_registry"]["ro_tool"].pop("remote_aud")
+    m_down["agents"]["secops-triage"]["store_mode"] = "stateless_verifier"
+    m_down["agents"]["secops-triage"]["allowed_tools"] = ["ro_tool"]
+    m_down["agents"]["secops-triage"]["allowed_egress_classes"] = ["none"]
+    m_down["agents"]["secops-triage"]["allowed_mutation_classes"] = ["none"]
+    m_down["agents"]["secops-triage"]["max_depth"] = 0
+    m_down["agents"]["secops-triage"]["allow_ephemeral_children"] = False
+    (cand_down / "manifest.json").write_text(json.dumps(m_down), encoding="utf-8")
+    (cand_down / "policy.cedar").write_text(
+        (tpl_dir / "policy.cedar").read_text(encoding="utf-8"), encoding="utf-8"
+    )
+    d_res = _run_cli(
+        "policy",
+        "check",
+        "--base",
+        str(signed_base),
+        "--candidate",
+        str(cand_down),
+        "--fixtures",
+        str(tpl_dir / "fixtures.json"),
+        "--trust-bundle",
+        str(signed_base / "trust_bundle.json"),
+        "--out",
+        str(tmp_path / "down-diff.json"),
+        "--json",
+    )
+    d_out = json.loads(d_res.stdout)
+    assert "manifest:downgrade:store_mode:secops-triage" in d_out["widened_cedar_rules"]
+    assert "manifest:downgrade:remote_aud:ro_tool" in d_out["widened_cedar_rules"]
+
+    # 3. static_scan accepts wrap_fastmcp_server(srv, StatelessMcpVerifier(...))
+    app_dir = tmp_path / "stateless_app"
+    app_dir.mkdir()
+    (app_dir / "server.py").write_text(
+        "from kest import StatelessMcpVerifier\n"
+        "from kest_runtime.adapters.mcp_v2 import wrap_fastmcp_server\n"
+        "from mcp.server.mcpserver import MCPServer\n\n"
+        "def build(trust: str, m: str, p: str, signer: object) -> MCPServer:\n"
+        "    srv = MCPServer('ro')\n"
+        "    verifier = StatelessMcpVerifier.from_bundle(trust, m, p, 'ro-mcp', signer)\n"
+        "    wrap_fastmcp_server(srv, verifier)\n"
+        "    return srv\n",
+        encoding="utf-8",
+    )
+    sc = _run_cli(
+        "audit",
+        "static",
+        "--target",
+        str(app_dir),
+        "--manifest",
+        str(signed_base / "manifest.jws"),
+        "--policy",
+        str(signed_base / "policy.jws"),
+        "--trust-bundle",
+        str(signed_base / "trust_bundle.json"),
+        "--inventory",
+        str(tmp_path / "st-inv.json"),
+        "--json",
+    )
+    assert sc.returncode == 0, sc.stderr + sc.stdout
+
+    # 4. explain_session replays McpCall untrusted taint & post-response DENY steps
+    import asyncio
+
+    async def _run_explain() -> None:
+        trust_j = (signed_base / "trust_bundle.json").read_text(encoding="utf-8")
+        m_j = (signed_base / "manifest.jws").read_text(encoding="utf-8")
+        p_j = (signed_base / "policy.jws").read_text(encoding="utf-8")
+        w_priv = (signed_base / "workload_priv.pem").read_text(encoding="utf-8")
+        l_priv = (signed_base / "ledger_verifier_priv.pem").read_text(encoding="utf-8")
+        now = 1_800_000_000
+        # Re-sign base manifest with durable server-b hosting ro_tool
+        m_exp = copy.deepcopy(m_base)
+        m_exp["exp"] = now + 3600
+        m_exp["tool_registry"]["ro_tool"]["zone_mode"] = {
+            "kind": "two_phase",
+            "request_arg_pointer": "/acct",
+            "require_precall_scope": False,
+            "pointer": "/records/*/acct",
+            "zone_map": {"a1": "Client_A", "b1": "Client_B"},
+        }
+        m_exp["coi_groups"] = {"clients": ["Client_A", "Client_B"]}
+        m_exp["agents"]["ro-mcp"]["store_mode"] = "durable"
+        m_exp["agents"]["ro-mcp"]["allowed_zones"] = ["Client_A", "Client_B"]
+        m_exp["agents"]["secops-triage"]["allowed_zones"] = ["Client_A", "Client_B"]
+        m_priv, m_pub = kest_kernel.generate_keypair("EdDSA")
+        p_priv, p_pub = kest_kernel.generate_keypair("EdDSA")
+        l_priv, l_pub = kest_kernel.generate_keypair("EdDSA")
+        w_priv, w_pub = kest_kernel.generate_keypair("EdDSA")
+        trust_obj = json.loads(trust_j)
+        trust_obj["manifest_signers"] = [
+            {"kid": "m1", "alg": "EdDSA", "jwk": json.loads(m_pub), "not_after": now + 86_400}
+        ]
+        trust_obj["policy_signers"] = [
+            {"kid": "p1", "alg": "EdDSA", "jwk": json.loads(p_pub), "not_after": now + 86_400}
+        ]
+        trust_obj["ledger_verifiers"] = [
+            {
+                "kid": "la",
+                "issuer_id": "secops-triage",
+                "alg": "EdDSA",
+                "jwk": json.loads(l_pub),
+                "not_after": now + 86_400,
+            },
+            {
+                "kid": "lb",
+                "issuer_id": "ro-mcp",
+                "alg": "EdDSA",
+                "jwk": json.loads(l_pub),
+                "not_after": now + 86_400,
+            },
+        ]
+        for ag in m_exp["agents"].values():
+            ag["identities"] = [
+                {"kid": "w1", "alg": "EdDSA", "jwk": json.loads(w_pub), "not_after": now + 86_400}
+            ]
+        m_j = kest_kernel.sign_jws_jcs(
+            "application/kest-manifest+jws", "m1", "EdDSA", m_priv, json.dumps(m_exp)
+        )
+        p_j = kest_kernel.sign_jws_jcs(
+            "application/kest-policy+jws",
+            "p1",
+            "EdDSA",
+            p_priv,
+            json.dumps(
+                {
+                    "schema_version": "2.0",
+                    "bundle_epoch": m_exp["bundle_epoch"],
+                    "revocation_epoch": m_exp["revocation_epoch"],
+                    "exp": now + 3600,
+                    "cedar_schema_sha256": json.loads(
+                        base64_decode_jws(signed_base / "policy.jws")
+                    )["cedar_schema_sha256"],
+                    "cedar_policies": (
+                        '@id("allow-tools") permit(principal, action == Kest::Action::"ToolCall", resource);'
+                    ),
+                }
+            ),
+        )
+        trust_j = json.dumps(trust_obj)
+        trust_file = tmp_path / "exp_trust.json"
+        trust_file.write_text(trust_j, encoding="utf-8")
+        db_a = tmp_path / "exp_a.db"
+        db_b = tmp_path / "exp_b.db"
+        store_a = SqliteCoalescedStore(db_a, agent_id="secops-triage")
+        store_b = SqliteCoalescedStore(db_b, agent_id="ro-mcp")
+        await store_a.initialize()
+        await store_b.initialize()
+        try:
+            w_cfg = SignerConfig(kid="w1", alg="EdDSA", private_pkcs8_pem=w_priv)
+            rt_a = KestRuntime.from_bundle(
+                trust_j,
+                m_j,
+                p_j,
+                agent_id="secops-triage",
+                workload_signer=w_cfg,
+                ledger_signer=SignerConfig(
+                    kid="la", alg="EdDSA", private_pkcs8_pem=l_priv, issuer_id="secops-triage"
+                ),
+                coordinator=CoalescedCommitCoordinator(store_a),
+                identity_verifier=LocalKeyPopVerifier(w_cfg, ttl_seconds=30),
+                clock=lambda: now,
+            )
+            rt_b = KestRuntime.from_bundle(
+                trust_j,
+                m_j,
+                p_j,
+                agent_id="ro-mcp",
+                workload_signer=w_cfg,
+                ledger_signer=SignerConfig(
+                    kid="lb", alg="EdDSA", private_pkcs8_pem=l_priv, issuer_id="ro-mcp"
+                ),
+                coordinator=CoalescedCommitCoordinator(store_b),
+                clock=lambda: now,
+            )
+            srv = MCPServer("ro-mcp")
+            mode = {"het": False}
+
+            @srv.tool(name="ro_tool")
+            async def ro_tool(acct: str) -> str:
+                if mode["het"]:
+                    return json.dumps({"records": [{"acct": "a1"}, {"acct": "b1"}]})
+                return json.dumps({"records": [{"acct": acct}]})
+
+            wrap_fastmcp_server(srv, rt_b)
+            client = KestMcpClient(rt_a, target_aud="ro-mcp")
+            sess = rt_a.new_session(f"sess-{now}-abcdef0123456789")
+
+            async def _invoke(name: str, args: dict[str, Any], headers: dict[str, str]) -> Any:
+                meta = {k: v for k, v in headers.items() if k.startswith("Kest-")}
+                return await srv.call_tool(name, {**args, "_meta": meta})
+
+            async with rt_a.guard(sess, "ro_tool", {"acct": "a1"}) as permit:
+                await client.call_tool(
+                    sess, _invoke, name="ro_tool", arguments={"acct": "a1"}, permit=permit
+                )
+            mode["het"] = True
+            with pytest.raises(KestDeniedError):
+                async with rt_a.guard(sess, "ro_tool", {"acct": "a1"}) as permit:
+                    await client.call_tool(
+                        sess, _invoke, name="ro_tool", arguments={"acct": "a1"}, permit=permit
+                    )
+            srv_sid = f"mcp:{len('secops-triage')}:secops-triage:{sess.session_id}"
+            exp_payload, exp_rc = explain_session(
+                ledger_path=db_b, session_id=srv_sid, trust_bundle_path=trust_file
+            )
+            assert exp_rc == 0, exp_payload
+            assert exp_payload["causal_summary"]["first_untrusted_entry_id"] is not None
+            assert exp_payload["causal_summary"]["denial_code"] == "POST_RESPONSE_ZONE_VIOLATION"
+        finally:
+            await store_a.close()
+            await store_b.close()
+
+    def base64_decode_jws(path: Path) -> str:
+        import base64
+
+        part = path.read_text(encoding="utf-8").strip().split(".")[1]
+        return base64.urlsafe_b64decode(part + "=" * ((4 - len(part) % 4) % 4)).decode("utf-8")
+
+    import pytest
+    from kest_runtime import KestDeniedError
+
+    asyncio.run(_run_explain())

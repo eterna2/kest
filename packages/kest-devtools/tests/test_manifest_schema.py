@@ -143,3 +143,53 @@ def test_manifest_with_dollar_schema_signs_verifies_and_audits_clean(tmp_path: P
         trust_bundle_path=out_dir / "trust_bundle.json",
     )
     assert audit_exit == 0, audit_report
+
+
+def test_manifest_schema_v23_option_a_and_version_gating() -> None:
+    validator = jsonschema.Draft202012Validator(_load_schema())
+    base = json.loads((get_template_dir("research") / "manifest.json").read_text(encoding="utf-8"))
+
+    # 1. Legacy schema_version "2.0" rejects non-null store_mode and remote_aud, allows null
+    v20_bad_sm = copy.deepcopy(base)
+    v20_bad_sm["agents"]["research-lead"]["store_mode"] = "durable"
+    assert list(validator.iter_errors(v20_bad_sm))
+
+    v20_bad_ra = copy.deepcopy(base)
+    first_tool = next(iter(v20_bad_ra["tool_registry"]))
+    v20_bad_ra["tool_registry"][first_tool]["remote_aud"] = "research-lead"
+    assert list(validator.iter_errors(v20_bad_ra))
+
+    v20_nulls = copy.deepcopy(base)
+    v20_nulls["agents"]["research-lead"]["store_mode"] = None
+    v20_nulls["tool_registry"][first_tool]["remote_aud"] = None
+    validator.validate(v20_nulls)
+
+    # 2. schema_version "2.3" accepts valid stateless_verifier charter with [] or ["none"]
+    v23_ok = copy.deepcopy(base)
+    v23_ok["schema_version"] = "2.3"
+    v23_ok["tool_registry"][first_tool]["remote_aud"] = "ro-mcp"
+    v23_ok["agents"]["ro-mcp"] = {
+        "identities": [],
+        "enforcement_mode": "enforce",
+        "store_mode": "stateless_verifier",
+        "allowed_tools": [first_tool],
+        "allowed_zones": [],
+        "allowed_egress_classes": [],
+        "allowed_mutation_classes": ["none"],
+        "allowed_quarantine_schemas": [],
+        "require_quarantined_return": False,
+        "allow_ephemeral_children": False,
+        "max_depth": 0,
+    }
+    validator.validate(v23_ok)
+
+    # 3. Option A rejects egress != "none", mutation != "none", max_depth > 0, ephemeral true
+    for mutate_fn in (
+        lambda a: a.update({"allowed_egress_classes": ["implicit_egress"]}),
+        lambda a: a.update({"allowed_mutation_classes": ["privileged_mutation"]}),
+        lambda a: a.update({"max_depth": 1}),
+        lambda a: a.update({"allow_ephemeral_children": True}),
+    ):
+        bad = copy.deepcopy(v23_ok)
+        mutate_fn(bad["agents"]["ro-mcp"])
+        assert list(validator.iter_errors(bad))
