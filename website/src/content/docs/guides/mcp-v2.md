@@ -100,9 +100,31 @@ async def run_mcp_demo(runtime, deployer_runtime) -> None:
         assert exc.code is DenialCode.MCP_HEADER_BODY_MISMATCH
 ```
 
-## Production Multi-Replica Deployment
+## Production Multi-Replica Deployment (`durable` vs. `stateless_verifier`)
 
-Run stateless MCP server replicas behind a load balancer using `PostgresCoalescedStore` rather than a `StatefulSet` PVC. Concurrent calls targeting the same `(agent_id, session_id)` serialize behind a short per-session PostgreSQL row lock (`SELECT ... FOR UPDATE`, plus `pg_advisory_xact_lock` on unseen `seq = 0` sessions), and single-use `pop_jti` / `approval_jti` replays are rejected across all replicas via `consumed_jtis`. See [Choosing a Store](/guides/choosing-a-store/) and [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
+Kest `v2.3` (Spec 2) supports two org-signed MCP server profiles (`AgentCharter.store_mode`, `schema_version: "2.3"`):
+
+| Profile | Runtime | Database | Allowed Tools & Guarantees |
+| :--- | :--- | :--- | :--- |
+| **`store_mode: "durable"`** *(default)* | `KestRuntime` + `PostgresCoalescedStore` (or `SqliteCoalescedStore`) | Shared PostgreSQL (or local SQLite) | All tools including mutations, egress, and forwarded `Kest-Approval` (`target_aud`). Serializes concurrent calls behind per-session row locks, burns `pop_jti` / `approval_jti` once, anchors `witnessed_peer` links, and returns `_meta["Kest-Receipt"]`. |
+| **`store_mode: "stateless_verifier"`** *(Option A)* | `StatelessMcpVerifier` (zero DB) | **None** | Strictly read-only, non-egressing tools (`mutation_class: "none"`, `egress_class: "none"`, `max_depth: 0`, `allow_ephemeral_children: false`, no `approval_jws`, no `remote_aud` chaining). Enforces PoP TTL `<= 30s` (`15s` clock skew) and returns signed `_meta["Kest-Receipt"]` (`witnessed_peer: null`) folded by the calling agent's durable store. |
+
+> **PoP TTL for `stateless_verifier` servers:** `LocalKeyPopVerifier` defaults to `ttl_seconds=120`. When calling a `stateless_verifier` server, configure `LocalKeyPopVerifier(workload_signer, ttl_seconds=30)` so `pop.exp - pop.iat <= 30`.
+
+### `v2.3` Cross-Service `Kest-Approval`, `Kest-Receipt` & `remote_aud`
+
+- Declare `remote_aud: "<server-agent-id>"` on calling agents' remote `ToolSpec`s under `schema_version: "2.3"` so `KestRuntime.guard(...)` signs outbound `Kest-Lineage` inside Tx 1, validates `target_aud`, and **requires** a valid `_meta["Kest-Receipt"]` (`application/kest-receipt+jws`, `<= 4_096` bytes) before returning bytes to the LLM (failing closed in both `shadow` and `enforce` modes on `RECEIPT_MISSING` / `RECEIPT_VERIFICATION_FAILED`).
+- Forward human break-glass approvals to durable MCP servers with `target_aud: "<server-agent-id>"` under `schema_version: "2.3"`; `verify_mcp_http_request` strips `Kest-Approval` and rejects differing HTTP header vs. `_meta` token values with `MCP_HEADER_BODY_MISMATCH`.
+- Use `KestMcpClient.call_tool(..., permit=permit, transport="http" | "stdio")` inside `async with runtime.guard(...) as permit:` so `Kest-Lineage` comes from `permit.outbound_lineage_jws` (no extra `handoff_out()`), `permit.bind_mcp_call(...)` enforces single-use dispatch, and post-dispatch transport errors commit `RECEIPT_MISSING` immediately.
+
+### `v2.2 -> v2.3` Upgrade Order
+
+1. Upgrade all calling agents, MCP servers, and `kest verify` / `kest explain` binaries to `v2.3` (they continue accepting legacy `schema_version: "2.0"` manifests and local single-hop approvals).
+2. Publish `schema_version: "2.3"` manifests introducing `store_mode` and `remote_aud` (older `v2.2.x` pods fail closed rather than silently dropping unknown fields).
+3. Issue `schema_version: "2.3"` cross-service approvals with `target_aud`.
+4. To migrate a server from `"stateless_verifier"` to `"durable"` with zero downtime, deploy durable `KestRuntime` pods first (allowed even while the manifest says `"stateless_verifier"`), then flip `store_mode` to `"durable"` and bump `bundle_epoch`.
+
+See [Choosing a Store](/guides/choosing-a-store/) and [PostgreSQL Stateless Deployments](/guides/postgres-deployments/).
 
 ## Common Pitfalls
 
