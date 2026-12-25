@@ -84,6 +84,12 @@ pub enum PyDenialCode {
     McpHeaderBodyMismatch = 28,
     #[pyo3(name = "CEDAR_DEFAULT_DENY")]
     CedarDefaultDeny = 29,
+    #[pyo3(name = "RECEIPT_MISSING")]
+    ReceiptMissing = 30,
+    #[pyo3(name = "RECEIPT_VERIFICATION_FAILED")]
+    ReceiptVerificationFailed = 31,
+    #[pyo3(name = "STATELESS_STORE_REQUIRED")]
+    StatelessStoreRequired = 32,
 }
 
 impl From<DenialCode> for PyDenialCode {
@@ -119,6 +125,9 @@ impl From<DenialCode> for PyDenialCode {
             DenialCode::ApprovalCannotOverrideInvariant => Self::ApprovalCannotOverrideInvariant,
             DenialCode::McpHeaderBodyMismatch => Self::McpHeaderBodyMismatch,
             DenialCode::CedarDefaultDeny => Self::CedarDefaultDeny,
+            DenialCode::ReceiptMissing => Self::ReceiptMissing,
+            DenialCode::ReceiptVerificationFailed => Self::ReceiptVerificationFailed,
+            DenialCode::StatelessStoreRequired => Self::StatelessStoreRequired,
         }
     }
 }
@@ -156,6 +165,9 @@ impl From<PyDenialCode> for DenialCode {
             PyDenialCode::ApprovalCannotOverrideInvariant => Self::ApprovalCannotOverrideInvariant,
             PyDenialCode::McpHeaderBodyMismatch => Self::McpHeaderBodyMismatch,
             PyDenialCode::CedarDefaultDeny => Self::CedarDefaultDeny,
+            PyDenialCode::ReceiptMissing => Self::ReceiptMissing,
+            PyDenialCode::ReceiptVerificationFailed => Self::ReceiptVerificationFailed,
+            PyDenialCode::StatelessStoreRequired => Self::StatelessStoreRequired,
         }
     }
 }
@@ -207,6 +219,7 @@ pub struct PyExecutionPermitSpec {
     pub allow_private_egress: bool,
     pub max_response_bytes: usize,
     pub expires_at_utc: i64,
+    pub remote_aud: Option<String>,
 }
 
 impl From<ExecutionPermitSpec> for PyExecutionPermitSpec {
@@ -220,6 +233,7 @@ impl From<ExecutionPermitSpec> for PyExecutionPermitSpec {
             allow_private_egress: spec.allow_private_egress,
             max_response_bytes: spec.max_response_bytes,
             expires_at_utc: spec.expires_at_utc,
+            remote_aud: spec.remote_aud,
         }
     }
 }
@@ -253,6 +267,8 @@ pub struct PyKernelEffect {
     pub intent_draft_json: Option<String>,
     pub permit_spec: Option<PyExecutionPermitSpec>,
     pub lineage_claims_out_json: Option<String>,
+    pub receipt_claims_out_json: Option<String>,
+    pub witnessed_peer_json: Option<String>,
     pub state_mutations_json: String,
     pub consumed_pop_jti: Option<(String, i64)>,
     pub consumed_approval_jti: Option<(String, i64)>,
@@ -274,6 +290,13 @@ impl PyKernelEffect {
             .transpose()
             .map_err(|e| format!("failed to serialize intent_draft: {e}"))?;
 
+        let witnessed_peer_json = effect
+            .witnessed_peer
+            .as_ref()
+            .map(serde_json::to_string)
+            .transpose()
+            .map_err(|e| format!("failed to serialize witnessed_peer: {e}"))?;
+
         let state_mutations_json = serde_json::to_string(&effect.state_mutations)
             .map_err(|e| format!("failed to serialize state_mutations: {e}"))?;
 
@@ -284,6 +307,8 @@ impl PyKernelEffect {
             intent_draft_json,
             permit_spec: effect.permit_spec.map(PyExecutionPermitSpec::from),
             lineage_claims_out_json: effect.lineage_claims_out_json,
+            receipt_claims_out_json: effect.receipt_claims_out_json,
+            witnessed_peer_json,
             state_mutations_json,
             consumed_pop_jti: effect.consumed_pop_jti,
             consumed_approval_jti: effect.consumed_approval_jti,

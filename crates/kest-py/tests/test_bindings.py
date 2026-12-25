@@ -38,11 +38,14 @@ EXPECTED_DENIAL_CODES: tuple[str, ...] = (
     "APPROVAL_CANNOT_OVERRIDE_INVARIANT",
     "MCP_HEADER_BODY_MISMATCH",
     "CEDAR_DEFAULT_DENY",
+    "RECEIPT_MISSING",
+    "RECEIPT_VERIFICATION_FAILED",
+    "STATELESS_STORE_REQUIRED",
 )
 
 
 def test_denial_code_variants_and_immutability() -> None:
-    assert len(EXPECTED_DENIAL_CODES) == 30
+    assert len(EXPECTED_DENIAL_CODES) == 33
     seen_hashes: set[int] = set()
     for name in EXPECTED_DENIAL_CODES:
         member = getattr(kest_kernel.DenialCode, name)
@@ -50,7 +53,7 @@ def test_denial_code_variants_and_immutability() -> None:
         assert str(member) == name
         assert kest_kernel.DenialCode.from_str(name) == member
         seen_hashes.add(hash(member))
-    assert len(seen_hashes) == 30
+    assert len(seen_hashes) == 33
 
     with pytest.raises(ValueError):
         kest_kernel.DenialCode.from_str("UNKNOWN_DENIAL_CODE")
@@ -526,3 +529,98 @@ def test_shadow_mode_and_verify_ledger_chain() -> None:
         kest_kernel.compute_http_request_sha256("GET", "not-a-url", "/", b"")
     with pytest.raises(ValueError):
         kest_kernel.compute_mcp_request_sha256("srv", "tool", "{not-json")
+
+
+def test_v23_mcp_receipt_bindings() -> None:
+    fx = make_bundle_fixture()
+    bundle = kest_kernel.CompiledBundle.from_bundles(
+        fx.trust_bundle_json, fx.manifest_jws, fx.policy_jws, fx.now_utc
+    )
+
+    m_check = json.loads(
+        kest_kernel.verify_manifest_only(fx.trust_bundle_json, fx.manifest_jws, fx.now_utc)
+    )
+    assert m_check["agents"]["research-lead"]["store_mode"] == "durable"
+    assert bundle.agent_store_mode("research-lead") == "durable"
+    assert bundle.tool_remote_aud("crm_search") is None
+
+    with pytest.raises(ValueError):
+        bundle.agent_store_mode("unknown-agent")
+
+    resp_with_rcpt = json.dumps(
+        {
+            "content": [{"type": "text", "text": '{"ok":true}'}],
+            "isError": False,
+            "_meta": {"Kest-Receipt": "hdr.pay.sig"},
+        }
+    )
+    resp_clean = json.dumps({"content": [{"type": "text", "text": '{"ok":true}'}], "isError": False})
+    sha_a, len_a = kest_kernel.compute_mcp_response_sha256(resp_with_rcpt)
+    sha_b, len_b = kest_kernel.compute_mcp_response_sha256(resp_clean)
+    assert sha_a == sha_b
+    assert len_a == len_b
+    assert len(sha_a) == 64
+
+    claims = {
+        "schema_version": "2.3",
+        "kid": "lead-k1",
+        "issuer_agent_id": "research-lead",
+        "caller_agent_id": "research-lead",
+        "session_id": "sess-py-1",
+        "scope_id": "root",
+        "tool_id": "crm_search",
+        "pop_jti": "pop-1",
+        "request_sha256": sha256_hex(b"req"),
+        "response_sha256": sha_a,
+        "manifest_digest": fx.manifest_digest,
+        "bundle_epoch": 12,
+        "revocation_epoch": 4,
+        "enforcement_mode": "enforce",
+        "verifier_mode": "durable",
+        "decision": "Allow",
+        "denial_code": None,
+        "added_taints": ["sensitive_data"],
+        "observed_zones": ["Client_A"],
+        "session_locked": False,
+        "zones_truncated": False,
+        "witnessed_peer": None,
+        "iat": fx.now_utc,
+        "exp": fx.now_utc + 300,
+    }
+    finalized = bundle.finalize_mcp_receipt(
+        json.dumps(claims),
+        "EdDSA",
+        None,
+        {},
+        [],
+        override_decision="Deny",
+        override_denial_code="POST_RESPONSE_ZONE_VIOLATION",
+        override_session_locked=True,
+    )
+    assert finalized is not None
+    parsed = json.loads(finalized)
+    assert parsed["decision"] == "Deny"
+    assert parsed["denial_code"] == "POST_RESPONSE_ZONE_VIOLATION"
+    assert parsed["session_locked"] is True
+    assert parsed["added_taints"] == []
+
+    # Minimal overflow still > 4,096 bytes -> None
+    huge = dict(claims, scope_id="s" * 4000)
+    assert bundle.finalize_mcp_receipt(json.dumps(huge), "EdDSA", None, {}, []) is None
+
+    # Raw bytes inspection on local tool works without list-of-int JSON inflation
+    eff_local = bundle.inspect_mcp_response_bytes(
+        fx.snapshot_json,
+        "root",
+        "crm_search",
+        "Client_A",
+        None,
+        None,
+        None,
+        None,
+        b'{"records":[{"account_id":"a1"}]}',
+        fx.now_utc,
+    )
+    assert eff_local.decision == "Allow"
+    assert eff_local.witnessed_peer_json is None
+    assert eff_local.receipt_claims_out_json is None
