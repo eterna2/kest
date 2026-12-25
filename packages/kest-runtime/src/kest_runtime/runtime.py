@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import threading
 import time
 import uuid
 from collections.abc import AsyncIterator, Callable, Sequence
@@ -10,10 +9,12 @@ from typing import Any
 import kest_kernel
 from kest_kernel import CompiledBundle, DenialCode
 
+from kest_runtime._buffer import _ResponseBufferBudget
 from kest_runtime.coordinator import (
     BundleMetadata,
     CoalescedCommitCoordinator,
     CommitCoordinator,
+    McpCallPermitContext,
     make_entry_signer,
     make_segment_signer,
     parse_bundle_metadata,
@@ -110,8 +111,7 @@ class KestRuntime:
         self.max_concurrent_response_buffer_bytes = max_concurrent_response_buffer_bytes
         self.telemetry = telemetry or KestTelemetry()
         self._entry_signer: EntrySigner = make_entry_signer(ledger_signer)
-        self._buffer_lock = threading.Lock()
-        self._buffered_bytes_in_flight = 0
+        self._buffer_budget = _ResponseBufferBudget(max_concurrent_response_buffer_bytes)
         store = getattr(coordinator, "store", None)
         if bind_store_identity and store is not None:
             configure_identity = getattr(store, "configure_identity", None)
@@ -155,7 +155,7 @@ class KestRuntime:
         except ValueError as exc:
             code, msg = parse_kernel_value_error(exc)
             raise KestDeniedError(code, "", "0" * 32, msg) from exc
-        current_meta = parse_bundle_metadata(manifest_jws)
+        current_meta = parse_bundle_metadata(manifest_jws, current)
 
         previous: CompiledBundle | None = None
         previous_meta: BundleMetadata | None = None
@@ -182,7 +182,7 @@ class KestRuntime:
                 except ValueError as exc:
                     code, msg = parse_kernel_value_error(exc)
                     raise KestDeniedError(code, "", "0" * 32, msg) from exc
-                previous_meta = parse_bundle_metadata(previous_manifest_jws)
+                previous_meta = parse_bundle_metadata(previous_manifest_jws, previous)
 
         ring = BundleRing(trust_bundle_json, current, current_meta, previous, previous_meta)
         return cls(
@@ -209,7 +209,7 @@ class KestRuntime:
         except ValueError as exc:
             code, msg = parse_kernel_value_error(exc)
             raise KestDeniedError(code, "", "0" * 32, msg) from exc
-        new_meta = parse_bundle_metadata(manifest_jws)
+        new_meta = parse_bundle_metadata(manifest_jws, new_bundle)
         self.ring.rotate(new_bundle, new_meta)
 
     def new_session(self, session_id: str | None = None) -> KestSession:
@@ -224,9 +224,10 @@ class KestRuntime:
         tool_id: str,
         args: dict[str, Any],
         *,
-        target_aud: str = "local",
+        target_aud: str | None = None,
         normalized_request_sha256: str | None = None,
         approval_jws: str | None = None,
+        mcp_envelope: bool = False,
     ) -> AsyncIterator[ExecutionPermit]:
         now_utc = self.clock()
         active_bundle_box: list[tuple[CompiledBundle, BundleMetadata, str | None]] = []
@@ -236,20 +237,51 @@ class KestRuntime:
         ) -> Any:
             active_bundle_box.append((bundle, meta, pre_scoped_zone))
 
-            async def _inspect(response_bytes: bytes) -> Any:
-                return await self.coordinator.commit_tool_response(
-                    bundle,
-                    meta,
-                    session,
-                    ctx.permit,
-                    tool_id,
-                    self._entry_signer,
-                    response_bytes,
-                    now_utc=self.clock(),
-                    telemetry=self.telemetry,
-                    local_agent_id=self.agent_id,
-                    pre_scoped_zone=pre_scoped_zone,
-                )
+            async def _inspect(response_bytes: bytes, *, receipt_jws: str | None = None) -> Any:
+                committed_via_coordinator = False
+                try:
+                    with self._buffer_budget.acquire(
+                        len(response_bytes),
+                        entry_id=ctx.permit.entry_id,
+                        trace_id=ctx.permit.trace_id,
+                    ):
+                        committed_via_coordinator = True
+                        return await self.coordinator.commit_tool_response(
+                            bundle,
+                            meta,
+                            session,
+                            ctx.permit,
+                            tool_id,
+                            self._entry_signer,
+                            response_bytes,
+                            now_utc=self.clock(),
+                            telemetry=self.telemetry,
+                            local_agent_id=self.agent_id,
+                            pre_scoped_zone=pre_scoped_zone,
+                            receipt_jws=receipt_jws,
+                            mcp_envelope=mcp_envelope,
+                        )
+                except KestDeniedError as exc:
+                    if (
+                        not committed_via_coordinator
+                        and exc.code == DenialCode.RESPONSE_SIZE_EXCEEDED
+                        and ctx.permit.remote_aud is not None
+                    ):
+                        await self.coordinator.commit_tool_response(
+                            bundle,
+                            meta,
+                            session,
+                            ctx.permit,
+                            tool_id,
+                            self._entry_signer,
+                            b"",
+                            now_utc=self.clock(),
+                            telemetry=self.telemetry,
+                            local_agent_id=self.agent_id,
+                            pre_scoped_zone=pre_scoped_zone,
+                            receipt_jws=None,
+                        )
+                    raise
 
             return _inspect
 
@@ -266,6 +298,7 @@ class KestRuntime:
             now_utc=now_utc,
             telemetry=self.telemetry,
             response_inspector_factory=_make_inspector,
+            lineage_signer=self.workload_signer,
         )
         bundle, meta, pre_scoped_zone = active_bundle_box[0]
         body_succeeded = False
@@ -277,6 +310,7 @@ class KestRuntime:
             ctx.permit.retire()
 
         if body_succeeded and not ctx.permit.response_outcome_committed:
+            # On remote tools, missing receipt always fails closed with RECEIPT_MISSING + worst-case folding.
             await self.coordinator.commit_tool_response(
                 bundle,
                 meta,
@@ -289,7 +323,107 @@ class KestRuntime:
                 telemetry=self.telemetry,
                 local_agent_id=self.agent_id,
                 pre_scoped_zone=pre_scoped_zone,
+                receipt_jws=None,
             )
+        elif (
+            not body_succeeded
+            and ctx.permit.remote_aud is not None
+            and ctx.permit.bound_pop_jti is not None
+            and not ctx.permit.response_outcome_committed
+        ):
+            # Post-dispatch exception on remote tool commits RECEIPT_MISSING immediately.
+            try:
+                await self.coordinator.commit_tool_response(
+                    bundle,
+                    meta,
+                    session,
+                    ctx.permit,
+                    tool_id,
+                    self._entry_signer,
+                    b"",
+                    now_utc=self.clock(),
+                    telemetry=self.telemetry,
+                    local_agent_id=self.agent_id,
+                    pre_scoped_zone=pre_scoped_zone,
+                    receipt_jws=None,
+                )
+            except KestDeniedError:
+                pass
+
+    @asynccontextmanager
+    async def guard_mcp_call(
+        self,
+        tool_id: str,
+        clean_args: dict[str, Any],
+        *,
+        lineage_jws: str,
+        pop_jws: str,
+        approval_jws: str | None = None,
+        req_sha: str,
+    ) -> AsyncIterator[McpCallPermitContext]:
+        now_utc = self.clock()
+        receipt_out_box: list[str | None] = []
+
+        def _make_mcp_inspector(
+            bundle: CompiledBundle,
+            meta: BundleMetadata,
+            pre_scoped_zone: str | None,
+            base_claims_json: str,
+            server_session: KestSession,
+        ) -> Any:
+            async def _inspect(response_bytes: bytes, *, receipt_jws: str | None = None) -> Any:
+                with self._buffer_budget.acquire(
+                    len(response_bytes),
+                    entry_id=ctx.commit.entry_id,
+                    trace_id="",
+                ):
+                    try:
+                        return await self.coordinator.commit_tool_response(
+                            bundle,
+                            meta,
+                            server_session,
+                            ctx.permit,  # type: ignore[arg-type]
+                            tool_id,
+                            self._entry_signer,
+                            response_bytes,
+                            now_utc=self.clock(),
+                            telemetry=self.telemetry,
+                            local_agent_id=self.agent_id,
+                            pre_scoped_zone=pre_scoped_zone,
+                            action_kind="McpCall",
+                            receipt_jws=receipt_jws,
+                            receipt_claims_out_json=base_claims_json,
+                            workload_signer=self.workload_signer,
+                            receipt_out_box=receipt_out_box,
+                        )
+                    finally:
+                        if receipt_out_box:
+                            object.__setattr__(ctx, "signed_receipt", receipt_out_box[-1])
+
+            return _inspect
+
+        ctx = await self.coordinator.execute_mcp_call(
+            self.ring,
+            self.agent_id,
+            tool_id,
+            clean_args,
+            lineage_jws,
+            pop_jws,
+            approval_jws,
+            req_sha,
+            self._entry_signer,
+            self.workload_signer,
+            now_utc=now_utc,
+            telemetry=self.telemetry,
+            response_inspector_factory=_make_mcp_inspector,
+        )
+        try:
+            yield ctx
+        finally:
+            if ctx.permit is not None:
+                ctx.permit.retire()
+            if receipt_out_box:
+                object.__setattr__(ctx, "signed_receipt", receipt_out_box[-1])
 
     async def handoff_out(
         self,

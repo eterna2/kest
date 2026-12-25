@@ -96,6 +96,18 @@ class KestTelemetry:
                 "kest_postgres_pruned_rows_total",
                 unit="1",
             )
+            self._receipt_verifications_total = meter.create_counter(
+                "kest_receipt_verifications_total",
+                unit="1",
+            )
+            self._receipt_size_bytes = meter.create_histogram(
+                "kest_receipt_size_bytes",
+                unit="By",
+            )
+            self._mcp_request_header_meta_mismatch_total = meter.create_counter(
+                "kest_mcp_request_header_meta_mismatch_total",
+                unit="1",
+            )
 
     @contextmanager
     def start_eval_span(self) -> Iterator[tuple[Span, str]]:
@@ -123,6 +135,8 @@ class KestTelemetry:
         store_commit_ms: float | None = None,
         quarantine_outcome: str | None = None,
         store_backend: str = "",
+        verifier_mode: str = "",
+        remote_aud: str = "",
     ) -> None:
         with internal_io_scope():
             attrs: dict[str, Any] = {
@@ -139,6 +153,10 @@ class KestTelemetry:
             }
             if store_backend:
                 attrs["kest.store_backend"] = store_backend
+            if verifier_mode:
+                attrs["kest.verifier_mode"] = verifier_mode
+            if remote_aud:
+                attrs["kest.remote_aud"] = remote_aud
             span.set_attributes(attrs)
             self._decisions_total.add(
                 1,
@@ -172,6 +190,8 @@ class KestTelemetry:
         tip_hash: str = "",
         session_seq: int = 0,
         store_backend: str = "",
+        verifier_mode: str = "",
+        remote_aud: str = "",
     ) -> None:
         with internal_io_scope():
             attrs: dict[str, Any] = {
@@ -188,6 +208,10 @@ class KestTelemetry:
             }
             if store_backend:
                 attrs["kest.store_backend"] = store_backend
+            if verifier_mode:
+                attrs["kest.verifier_mode"] = verifier_mode
+            if remote_aud:
+                attrs["kest.remote_aud"] = remote_aud
             span.set_attributes(attrs)
             self._decisions_total.add(
                 1,
@@ -267,3 +291,29 @@ class KestTelemetry:
                 self._otlp_tailer_errors_total.add(int(error_delta))
             if skipped_segments_delta > 0:
                 self._otlp_tailer_skipped_segments_total.add(int(skipped_segments_delta))
+
+    def record_receipt_verification(
+        self,
+        outcome: str,
+        remote_aud: str,
+        size_bytes: int | None = None,
+    ) -> None:
+        allowed = {
+            "ok",
+            "missing",
+            "invalid_sig",
+            "binding_mismatch",
+            "downgrade",
+            "overflow_lock",
+            "verified_deny",
+        }
+        norm_outcome = outcome if outcome in allowed else "binding_mismatch"
+        with internal_io_scope():
+            attrs = {"outcome": norm_outcome, "remote_aud": remote_aud}
+            self._receipt_verifications_total.add(1, attrs)
+            if size_bytes is not None and size_bytes >= 0:
+                self._receipt_size_bytes.record(int(size_bytes), {"remote_aud": remote_aud})
+
+    def record_mcp_header_meta_mismatch(self) -> None:
+        with internal_io_scope():
+            self._mcp_request_header_meta_mismatch_total.add(1)

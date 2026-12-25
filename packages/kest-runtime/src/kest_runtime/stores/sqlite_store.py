@@ -653,6 +653,29 @@ class _SqliteTxBackend(TxBackend):
             (kind, jti, session_id, expires_at_utc),
         )
 
+    def claim_jti(
+        self, kind: str, jti: str, session_id: str, expires_at_utc: int, now_utc: int
+    ) -> bool:
+        cur = self._conn.execute(
+            """
+            INSERT INTO consumed_jtis (kind, jti, session_id, expires_at_utc)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(kind, jti) DO UPDATE SET
+                session_id = excluded.session_id,
+                expires_at_utc = excluded.expires_at_utc
+            WHERE consumed_jtis.expires_at_utc < ?
+            RETURNING jti
+            """,
+            (kind, jti, session_id, expires_at_utc, now_utc),
+        )
+        return cur.fetchone() is not None
+
+    def delete_jti(self, kind: str, jti: str) -> None:
+        self._conn.execute(
+            "DELETE FROM consumed_jtis WHERE kind = ? AND jti = ?",
+            (kind, jti),
+        )
+
     def lazy_prune(self, now_utc: int) -> None:
         self._conn.execute(
             "DELETE FROM consumed_jtis WHERE expires_at_utc < ?",
@@ -946,7 +969,7 @@ class _SqliteTxBackend(TxBackend):
             if (
                 not isinstance(claims, dict)
                 or claims.get("event_kind") != "DENY"
-                or claims.get("action_kind") != "HandoffIn"
+                or claims.get("action_kind") not in ("HandoffIn", "McpCall")
             ):
                 return False
         return True
@@ -3453,6 +3476,14 @@ class SqliteCoalescedStore:
         approval_jti: str | None = None,
         approver_kid: str | None = None,
         trace_id: str = "",
+        action_kind: str = "ToolCall",
+        pop_jti: str | None = None,
+        pop_exp: int | None = None,
+        allow_unseen_handoff: bool = False,
+        state_scope_id: str | None = None,
+        lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
     ) -> CommitResult:
         self._check_not_closing(entry_id, trace_id)
         validate_no_nul("session_id", snapshot.session_id)
@@ -3494,6 +3525,13 @@ class SqliteCoalescedStore:
                     approval_jti=approval_jti,
                     approver_kid=approver_kid,
                     trace_id=trace_id,
+                    action_kind=action_kind,
+                    pop_jti=pop_jti,
+                    pop_exp=pop_exp,
+                    allow_unseen_handoff=allow_unseen_handoff,
+                    state_scope_id=state_scope_id,
+                    lineage_finalizer=lineage_finalizer,
+                    receipt_finalizer=receipt_finalizer,
                 )
             )
             self._on_commit_disk_check_sync(now_utc)
@@ -3519,6 +3557,10 @@ class SqliteCoalescedStore:
         manifest_digest: str,
         enforcement_mode: str,
         zone_to_coi: dict[str, str],
+        extra_parent_hashes: list[str] | None = None,
+        witnessed_peer: dict[str, str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
         trace_id: str = "",
     ) -> CommitResult:
         self._check_not_closing(outcome_entry_id, trace_id)
@@ -3550,6 +3592,9 @@ class SqliteCoalescedStore:
                     enforcement_mode=enforcement_mode,
                     zone_to_coi=zone_to_coi,
                     session_ttl_seconds=self.session_ttl_seconds,
+                    extra_parent_hashes=extra_parent_hashes,
+                    witnessed_peer=witnessed_peer,
+                    receipt_finalizer=receipt_finalizer,
                     trace_id=trace_id,
                 )
             )

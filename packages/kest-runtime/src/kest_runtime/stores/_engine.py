@@ -35,7 +35,22 @@ def genesis_tip_hash(session_id: str) -> str:
 def parse_generated_session_created_utc(session_id: str) -> int | None:
     if not isinstance(session_id, str):
         return None
-    match = _GENERATED_SESSION_ID_RE.fullmatch(session_id)
+    target = session_id
+    if target.startswith("mcp:"):
+        parts = target.split(":", 2)
+        if len(parts) != 3 or not parts[1].isdigit():
+            return None
+        agent_len = int(parts[1])
+        if agent_len <= 0 or (len(parts[1]) > 1 and parts[1].startswith("0")):
+            return None
+        rest_bytes = parts[2].encode("utf-8")
+        if len(rest_bytes) <= agent_len or rest_bytes[agent_len : agent_len + 1] != b":":
+            return None
+        try:
+            target = rest_bytes[agent_len + 1 :].decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+    match = _GENERATED_SESSION_ID_RE.fullmatch(target)
     if match is None:
         return None
     return int(match.group(1))
@@ -87,6 +102,9 @@ def compute_tombstone_expiry_pure(
     """
     created_utc = parse_generated_session_created_utc(session_id)
     if created_utc is not None:
+        # Caller-supplied mcp: timestamps must never advance server global pruned_watermarks.
+        if session_id.startswith("mcp:"):
+            return (now_utc + 2 * session_ttl_seconds, None)
         watermark_candidate = created_utc if created_utc <= now_utc else None
         return (now_utc + 2 * session_ttl_seconds, watermark_candidate)
     return (now_utc + custom_tombstone_ttl_seconds, None)
@@ -156,6 +174,10 @@ class TxBackend(Protocol):
     def insert_consumed_jti(
         self, kind: str, jti: str, session_id: str, expires_at_utc: int
     ) -> None: ...
+    def claim_jti(
+        self, kind: str, jti: str, session_id: str, expires_at_utc: int, now_utc: int
+    ) -> bool: ...
+    def delete_jti(self, kind: str, jti: str) -> None: ...
     def lazy_prune(self, now_utc: int) -> None: ...
     def get_root_hash(self, session_id: str) -> str | None: ...
     def get_ledger_head(self, session_id: str) -> tuple[int, str | None]: ...
@@ -791,7 +813,24 @@ def _apply_state_mutations(
     for sc_id, parent_id in mutations.get("new_scope_parents", {}).items():
         state.scope_parents[sc_id] = parent_id
     for sc_id, lim in mutations.get("new_scope_limits", {}).items():
-        state.scope_limits[sc_id] = lim
+        if sc_id == "root" and sc_id in state.scope_limits:
+            existing_rec = state.scope_limits[sc_id]
+            existing_eff = existing_rec.get("effective_limits", {})
+            incoming_eff = lim.get("effective_limits", {}) if isinstance(lim, dict) else {}
+            existing_mode = str(existing_eff.get("enforcement_mode", "shadow"))
+            incoming_mode = str(incoming_eff.get("enforcement_mode", "shadow"))
+            merged_lim = dict(lim) if isinstance(lim, dict) else lim
+            if isinstance(merged_lim, dict) and isinstance(incoming_eff, dict):
+                merged_eff = dict(incoming_eff)
+                merged_eff["enforcement_mode"] = (
+                    "enforce"
+                    if existing_mode == "enforce" or incoming_mode == "enforce"
+                    else "shadow"
+                )
+                merged_lim["effective_limits"] = merged_eff
+            state.scope_limits[sc_id] = merged_lim
+        else:
+            state.scope_limits[sc_id] = lim
     for grp, zone in mutations.get("added_coi_locks", {}).items():
         state.coi_locks.setdefault(grp, zone)
     obs = mutations.get("added_observed_zones", [])
@@ -966,20 +1005,32 @@ def tx_commit_precall_reservation(
     approval_jti: str | None = None,
     approver_kid: str | None = None,
     trace_id: str = "",
+    action_kind: str = "ToolCall",
+    pop_jti: str | None = None,
+    pop_exp: int | None = None,
+    allow_unseen_handoff: bool = False,
+    state_scope_id: str | None = None,
+    lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
+    receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None] | None = None,
 ) -> CommitResult:
+    eff_state_scope_id = state_scope_id if state_scope_id is not None else scope_id
     backend.lazy_prune(now_utc)
     state = backend.get_session(snapshot.session_id)
+    is_new_session = False
+    unpersisted_head: tuple[str, int, str] | None = None
+    ledger_head: tuple[int, str | None] = (0, None)
     if state is None:
+        is_new_session = True
         _validate_unseen_session_admission(
             backend,
             snapshot.session_id,
             now_utc,
             session_ttl_seconds=session_ttl_seconds,
-            allow_unseen_handoff=False,
+            allow_unseen_handoff=allow_unseen_handoff,
             entry_id=entry_id,
             trace_id=trace_id,
         )
-        state, _, _ = _hydrate_new_stored_session(
+        state, unpersisted_head, ledger_head = _hydrate_new_stored_session(
             backend,
             snapshot,
             session_ttl_seconds=session_ttl_seconds,
@@ -987,7 +1038,10 @@ def tx_commit_precall_reservation(
             entry_id=entry_id,
             trace_id=trace_id,
         )
-        if parse_generated_session_created_utc(snapshot.session_id) is None:
+        if (
+            not snapshot.session_id.startswith("mcp:")
+            and parse_generated_session_created_utc(snapshot.session_id) is None
+        ):
             check_optional_row_cap_pure(
                 backend.count_session_tombstones(),
                 _backend_max_tombstone_rows(backend),
@@ -1006,160 +1060,128 @@ def tx_commit_precall_reservation(
             )
         state.expires_at_utc = now_utc + session_ttl_seconds
 
+    persist_deny = not (is_new_session and action_kind in ("HandoffIn", "McpCall"))
+    is_new_unseen_chain = is_new_session and unpersisted_head is None and ledger_head == (0, None)
     active_inflight = _apply_expired_lease_recovery(
         backend, state, entry_signer, now_utc=now_utc, zone_to_coi=zone_to_coi
     )
     mutations = json.loads(effect.state_mutations_json)
     matched_rules = list(effect.matched_cedar_rule_ids)
 
-    # Check watermark invariants even if Step 2 didn't observe a concurrent bump
-    max_be, max_re = backend.get_epoch_watermarks()
-    if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
+    def _deny(code: DenialCode, rule_ids: list[str]) -> CommitResult:
         return _append_deny_and_upsert(
             backend,
             state,
             entry_signer,
             entry_id=entry_id,
             scope_id=scope_id,
-            action_kind="ToolCall",
-            code=DenialCode.BUNDLE_ROLLBACK_DETECTED,
-            tool_id=tool_id,
-            zone_id=None,
-            bundle_epoch=bundle_epoch,
-            manifest_digest=manifest_digest,
-            enforcement_mode=enforcement_mode,
-            rule_ids=[f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
-            payload_sha256=payload_sha256,
-            now_utc=now_utc,
-            trace_id=trace_id,
-        )
-
-    if effect.decision == "Deny":
-        code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-        apply_deny_state_mutations_pure(state, mutations)
-        return _append_deny_and_upsert(
-            backend,
-            state,
-            entry_signer,
-            entry_id=entry_id,
-            scope_id=scope_id,
-            action_kind="ToolCall",
+            action_kind=action_kind,
             code=code,
             tool_id=tool_id,
             zone_id=None,
             bundle_epoch=bundle_epoch,
             manifest_digest=manifest_digest,
             enforcement_mode=enforcement_mode,
-            rule_ids=matched_rules,
+            rule_ids=rule_ids,
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            persist_session=persist_deny,
+            is_new_unseen_chain=is_new_unseen_chain,
+            session_ttl_seconds=session_ttl_seconds,
+            receipt_finalizer=receipt_finalizer,
             trace_id=trace_id,
         )
 
-    # Post-recovery lock check aborts ALLOW / ShadowAllow cleanly
-    if state.is_locked:
-        return _append_deny_and_upsert(
-            backend,
-            state,
-            entry_signer,
-            entry_id=entry_id,
-            scope_id=scope_id,
-            action_kind="ToolCall",
-            code=DenialCode.SESSION_LOCKED,
-            tool_id=tool_id,
-            zone_id=None,
-            bundle_epoch=bundle_epoch,
-            manifest_digest=manifest_digest,
-            enforcement_mode=enforcement_mode,
-            rule_ids=[f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
-            payload_sha256=payload_sha256,
-            now_utc=now_utc,
-            trace_id=trace_id,
+    # 2. Epoch watermark rollback check
+    max_be, max_re = backend.get_epoch_watermarks()
+    if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
+        return _deny(
+            DenialCode.BUNDLE_ROLLBACK_DETECTED,
+            [f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
         )
 
-    # Atomically verify single-use approval_jti wasn't consumed concurrently
-    if effect.consumed_approval_jti is not None:
-        jti_str, _exp = effect.consumed_approval_jti
-        if backend.is_jti_consumed("approval", jti_str, now_utc):
-            return _append_deny_and_upsert(
-                backend,
-                state,
-                entry_signer,
-                entry_id=entry_id,
-                scope_id=scope_id,
-                action_kind="ToolCall",
-                code=DenialCode.APPROVAL_REPLAYED,
-                tool_id=tool_id,
-                zone_id=None,
-                bundle_epoch=bundle_epoch,
-                manifest_digest=manifest_digest,
-                enforcement_mode=enforcement_mode,
-                rule_ids=[f"kest:invariant:{DenialCode.APPROVAL_REPLAYED.value}"],
-                payload_sha256=payload_sha256,
-                now_utc=now_utc,
-                trace_id=trace_id,
+    # 3. Pre-existing session lock check (for Allow / ShadowAllow before claiming JTIs)
+    if effect.decision != "Deny" and state.is_locked:
+        return _deny(
+            DenialCode.SESSION_LOCKED,
+            [f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
+        )
+
+    # 4. Claim pop_jti atomically for durable McpCall (stays burned on post-auth Deny; rolled back on retry)
+    claimed_pop_jti: str | None = None
+    eff_pop_jti = pop_jti
+    eff_pop_exp = pop_exp
+    if eff_pop_jti is None and effect.consumed_pop_jti is not None:
+        eff_pop_jti, eff_pop_exp = effect.consumed_pop_jti
+    if eff_pop_jti is not None and not (
+        effect.decision == "Deny" and effect.denial_code == DenialCode.TOKEN_ROLLBACK_DETECTED
+    ):
+        pop_expiry = max((eff_pop_exp if eff_pop_exp is not None else now_utc), now_utc + 60)
+        if not backend.claim_jti("pop", eff_pop_jti, state.session_id, pop_expiry, now_utc):
+            return _deny(
+                DenialCode.TOKEN_ROLLBACK_DETECTED,
+                [f"kest:invariant:{DenialCode.TOKEN_ROLLBACK_DETECTED.value}"],
             )
+        claimed_pop_jti = eff_pop_jti
 
+    # 5. Kernel Deny (pop_jti remains burned on post-auth Deny)
+    if effect.decision == "Deny":
+        code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
+        apply_deny_state_mutations_pure(state, mutations)
+        return _deny(code, matched_rules)
+
+    # 6. Atomically claim single-use approval_jti (never unburn on APPROVAL_REPLAYED)
+    claimed_approval_jti: str | None = None
+    if effect.consumed_approval_jti is not None:
+        jti_str, jti_exp = effect.consumed_approval_jti
+        appr_expiry = max(jti_exp + 60, now_utc + 60)
+        if not backend.claim_jti("approval", jti_str, state.session_id, appr_expiry, now_utc):
+            return _deny(
+                DenialCode.APPROVAL_REPLAYED,
+                [f"kest:invariant:{DenialCode.APPROVAL_REPLAYED.value}"],
+            )
+        claimed_approval_jti = jti_str
+
+    # 7. COI conflict check (unburn newly claimed approval_jti; keep pop_jti burned)
     added_coi = dict(mutations.get("added_coi_locks", {}))
     if effect.decision == "Allow" and has_coi_conflict_pure(
-        state, active_inflight, added_coi, zone_to_coi
+        state,
+        active_inflight,
+        added_coi,
+        zone_to_coi,
+        added_observed_zones=list(mutations.get("added_observed_zones", [])),
     ):
-        return _append_deny_and_upsert(
-            backend,
-            state,
-            entry_signer,
-            entry_id=entry_id,
-            scope_id=scope_id,
-            action_kind="ToolCall",
-            code=DenialCode.CHINESE_WALL_CONFLICT,
-            tool_id=tool_id,
-            zone_id=None,
-            bundle_epoch=bundle_epoch,
-            manifest_digest=manifest_digest,
-            enforcement_mode=enforcement_mode,
-            rule_ids=[f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
-            payload_sha256=payload_sha256,
-            now_utc=now_utc,
-            trace_id=trace_id,
+        if claimed_approval_jti is not None:
+            backend.delete_jti("approval", claimed_approval_jti)
+        return _deny(
+            DenialCode.CHINESE_WALL_CONFLICT,
+            [f"kest:invariant:{DenialCode.CHINESE_WALL_CONFLICT.value}"],
         )
 
-    # Retry kernel eval ONLY if ancestor/scope taints for egress/mutation grew since Step 1 read
+    # 8. Retry kernel eval ONLY if ancestor/scope taints grew since Step 1 read (unburn both JTIs)
     if egress_or_mutation and should_retry_taint_growth_pure(
-        snapshot, state, active_inflight, scope_id
+        snapshot, state, active_inflight, eff_state_scope_id
     ):
+        if claimed_approval_jti is not None:
+            backend.delete_jti("approval", claimed_approval_jti)
+        if claimed_pop_jti is not None:
+            backend.delete_jti("pop", claimed_pop_jti)
         raise NeedRetryEvalError
-
-    # Commit ALLOW / ShadowAllow state reservation + write-ahead INTENT (or SHADOW_WOULD_DENY)
-    state.state_version += 1
-    _apply_state_mutations(state, mutations)
 
     intent_obj = json.loads(effect.intent_draft_json) if effect.intent_draft_json else {}
     zone_id = intent_obj.get("zone_id")
     worst_taints = list(intent_obj.get("worst_taints", []))
     worst_zones = list(intent_obj.get("worst_zones", []))
 
-    if effect.consumed_approval_jti is not None:
-        jti_str, jti_exp = effect.consumed_approval_jti
-        backend.insert_consumed_jti(
-            "approval", jti_str, state.session_id, max(jti_exp + 60, now_utc + 60)
-        )
-
-    backend.set_epoch_watermarks(
-        max(max_be, bundle_epoch),
-        max(max_re, revocation_epoch),
-        now_utc,
-    )
-
     event_kind = "SHADOW_WOULD_DENY" if effect.decision == "ShadowAllow" else "INTENT"
     denial_str = effect.denial_code.value if effect.denial_code is not None else None
-    _, root_hash = _append_signed_entry(
-        backend,
+    jws, entry_sha256, seq, parent_hashes = _sign_entry_jws(
         state,
         entry_signer,
         entry_id=entry_id,
         scope_id=scope_id,
         event_kind=event_kind,
-        action_kind="ToolCall",
+        action_kind=action_kind,
         denial_code=denial_str,
         tool_id=tool_id,
         zone_id=zone_id,
@@ -1172,14 +1194,76 @@ def tx_commit_precall_reservation(
         approver_kid=approver_kid,
         witnessed_peer=None,
         now_utc=now_utc,
+    )
+
+    signed_lineage: str | None = None
+    if lineage_finalizer is not None:
+        live_taints = _collect_lineage_taints(
+            state.scope_taints, state.scope_parents, active_inflight, eff_state_scope_id
+        )
+        for added_t in mutations.get("added_scope_taints", {}).get(eff_state_scope_id, []):
+            live_taints.add(added_t)
+        live_coi_locks = dict(state.coi_locks)
+        for grp, zone in mutations.get("added_coi_locks", {}).items():
+            live_coi_locks.setdefault(str(grp), str(zone))
+        for rec in active_inflight:
+            by_grp: dict[str, set[str]] = {}
+            for z in rec.worst_zones:
+                grp = zone_to_coi.get(z)
+                if grp is not None:
+                    by_grp.setdefault(grp, set()).add(z)
+            for grp, zones in by_grp.items():
+                if len(zones) == 1 and grp not in live_coi_locks:
+                    live_coi_locks[grp] = next(iter(zones))
+        signed_lineage = lineage_finalizer(
+            entry_sha256, state.state_version + 1, live_taints, live_coi_locks
+        )
+        if len(signed_lineage.encode("utf-8")) > 2048:
+            if claimed_approval_jti is not None:
+                backend.delete_jti("approval", claimed_approval_jti)
+            return _deny(
+                DenialCode.MANIFEST_CEILING_EXCEEDED,
+                [f"kest:invariant:{DenialCode.MANIFEST_CEILING_EXCEEDED.value}"],
+            )
+
+    # Commit ALLOW / ShadowAllow state reservation + write-ahead INTENT (or SHADOW_WOULD_DENY)
+    state.state_version += 1
+    _apply_state_mutations(state, mutations)
+    backend.set_epoch_watermarks(
+        max(max_be, bundle_epoch),
+        max(max_re, revocation_epoch),
+        now_utc,
+    )
+    _, root_hash = _commit_signed_entry_record(
+        backend,
+        state,
+        entry_id=entry_id,
+        event_kind=event_kind,
+        denial_code=denial_str,
+        now_utc=now_utc,
+        jws=jws,
+        entry_sha256=entry_sha256,
+        seq=seq,
+        parent_hashes=parent_hashes,
         trace_id=trace_id,
     )
+
+    signed_receipt: str | None = None
+    if receipt_finalizer is not None:
+        signed_receipt = receipt_finalizer(
+            state.session_id,
+            entry_id,
+            entry_sha256,
+            effect.decision,
+            denial_str,
+            state.is_locked,
+        )
 
     backend.insert_inflight(
         InflightIntentRecord(
             entry_id=entry_id,
             session_id=state.session_id,
-            scope_id=scope_id,
+            scope_id=eff_state_scope_id,
             worker_instance_id=worker_instance_id,
             lease_expires_at_utc=now_utc + lease_ttl_seconds,
             tool_id=tool_id,
@@ -1200,6 +1284,8 @@ def tx_commit_precall_reservation(
         bundle_epoch=bundle_epoch,
         decision=effect.decision,
         denial_code=denial_str,
+        signed_lineage=signed_lineage,
+        signed_receipt=signed_receipt,
     )
 
 
@@ -1268,6 +1354,9 @@ def _append_deny_and_upsert(
     persist_session: bool = True,
     is_new_unseen_chain: bool = False,
     session_ttl_seconds: int | None = None,
+    extra_parent_hashes: list[str] | None = None,
+    witnessed_peer: dict[str, str] | None = None,
+    receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None] | None = None,
     trace_id: str | None = "",
 ) -> CommitResult:
     if not persist_session:
@@ -1283,7 +1372,7 @@ def _append_deny_and_upsert(
             entry_id=entry_id,
             trace_id=trace_id or "",
         )
-    _, root_hash = _append_signed_entry(
+    entry_sha256, root_hash = _append_signed_entry(
         backend,
         state,
         entry_signer,
@@ -1301,10 +1390,16 @@ def _append_deny_and_upsert(
         payload_sha256=payload_sha256,
         approval_jti=None,
         approver_kid=None,
-        witnessed_peer=None,
+        witnessed_peer=witnessed_peer,
         now_utc=now_utc,
+        extra_parent_hashes=extra_parent_hashes,
         trace_id=trace_id,
     )
+    signed_receipt: str | None = None
+    if receipt_finalizer is not None:
+        signed_receipt = receipt_finalizer(
+            state.session_id, entry_id, entry_sha256, "Deny", code.value, state.is_locked
+        )
     if persist_session:
         backend.upsert_session(state)
         backend.delete_unpersisted_handoff_head(state.session_id)
@@ -1325,6 +1420,7 @@ def _append_deny_and_upsert(
         bundle_epoch=bundle_epoch,
         decision="Deny",
         denial_code=code.value,
+        signed_receipt=signed_receipt,
     )
 
 
@@ -1346,6 +1442,9 @@ def tx_commit_post_response(
     enforcement_mode: str,
     zone_to_coi: dict[str, str],
     session_ttl_seconds: int,
+    extra_parent_hashes: list[str] | None = None,
+    witnessed_peer: dict[str, str] | None = None,
+    receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None] | None = None,
     trace_id: str = "",
 ) -> CommitResult:
     state = backend.get_session(session_id)
@@ -1395,6 +1494,9 @@ def tx_commit_post_response(
             rule_ids=matched_rules,
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            extra_parent_hashes=extra_parent_hashes,
+            witnessed_peer=witnessed_peer,
+            receipt_finalizer=receipt_finalizer,
             trace_id=trace_id,
         )
 
@@ -1415,13 +1517,20 @@ def tx_commit_post_response(
             rule_ids=[f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            extra_parent_hashes=extra_parent_hashes,
+            witnessed_peer=witnessed_peer,
+            receipt_finalizer=receipt_finalizer,
             trace_id=trace_id,
         )
 
     # Enforce conflict-only lock check before committing discovered Phase-2 COI lock
     added_coi = dict(mutations.get("added_coi_locks", {}))
     if effect.decision == "Allow" and has_coi_conflict_pure(
-        state, remaining_active_inflight, added_coi, zone_to_coi
+        state,
+        remaining_active_inflight,
+        added_coi,
+        zone_to_coi,
+        added_observed_zones=list(mutations.get("added_observed_zones", [])),
     ):
         state.state_version += 1
         state.is_locked = True
@@ -1441,6 +1550,9 @@ def tx_commit_post_response(
             rule_ids=[f"kest:invariant:{DenialCode.POST_RESPONSE_ZONE_VIOLATION.value}"],
             payload_sha256=payload_sha256,
             now_utc=now_utc,
+            extra_parent_hashes=extra_parent_hashes,
+            witnessed_peer=witnessed_peer,
+            receipt_finalizer=receipt_finalizer,
             trace_id=trace_id,
         )
 
@@ -1448,7 +1560,7 @@ def tx_commit_post_response(
     _apply_state_mutations(state, mutations)
     event_kind = "SHADOW_WOULD_DENY" if effect.decision == "ShadowAllow" else "OUTCOME"
     denial_str = effect.denial_code.value if effect.denial_code is not None else None
-    _, root_hash = _append_signed_entry(
+    entry_sha256, root_hash = _append_signed_entry(
         backend,
         state,
         entry_signer,
@@ -1466,10 +1578,21 @@ def tx_commit_post_response(
         payload_sha256=payload_sha256,
         approval_jti=None,
         approver_kid=None,
-        witnessed_peer=None,
+        witnessed_peer=witnessed_peer,
         now_utc=now_utc,
+        extra_parent_hashes=extra_parent_hashes,
         trace_id=trace_id,
     )
+    signed_receipt: str | None = None
+    if receipt_finalizer is not None:
+        signed_receipt = receipt_finalizer(
+            state.session_id,
+            outcome_entry_id,
+            entry_sha256,
+            effect.decision,
+            denial_str,
+            state.is_locked,
+        )
     backend.upsert_session(state)
     backend.delete_unpersisted_handoff_head(state.session_id)
     return CommitResult(
@@ -1481,6 +1604,7 @@ def tx_commit_post_response(
         bundle_epoch=bundle_epoch,
         decision=effect.decision,
         denial_code=denial_str,
+        signed_receipt=signed_receipt,
     )
 
 
@@ -1508,7 +1632,7 @@ def tx_commit_handoff_or_return(
     max_quarantined_return_bytes: int | None = None,
     lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
 ) -> tuple[CommitResult, StoredSessionState, str | None]:
-    allow_unseen_handoff = action_kind == "HandoffIn"
+    allow_unseen_handoff = action_kind in ("HandoffIn", "McpCall")
     backend.lazy_prune(now_utc)
     state = backend.get_session(snapshot.session_id)
     is_new_session = state is None
@@ -1533,7 +1657,8 @@ def tx_commit_handoff_or_return(
             trace_id=trace_id,
         )
         if (
-            action_kind != "HandoffIn"
+            action_kind not in ("HandoffIn", "McpCall")
+            and not snapshot.session_id.startswith("mcp:")
             and parse_generated_session_created_utc(snapshot.session_id) is None
         ):
             check_optional_row_cap_pure(
@@ -1554,7 +1679,7 @@ def tx_commit_handoff_or_return(
             )
         state.expires_at_utc = now_utc + session_ttl_seconds
 
-    persist_deny = not (is_new_session and action_kind == "HandoffIn")
+    persist_deny = not (is_new_session and action_kind in ("HandoffIn", "McpCall"))
     is_new_unseen_chain = is_new_session and unpersisted_head is None and ledger_head == (0, None)
     active_inflight = _apply_expired_lease_recovery(
         backend, state, entry_signer, now_utc=now_utc, zone_to_coi=zone_to_coi
@@ -1646,7 +1771,7 @@ def tx_commit_handoff_or_return(
             None,
         )
 
-    if action_kind == "HandoffIn" and has_coi_conflict_pure(
+    if action_kind in ("HandoffIn", "McpCall") and has_coi_conflict_pure(
         state,
         active_inflight,
         dict(mutations.get("added_coi_locks", {})),

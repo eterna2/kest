@@ -908,7 +908,7 @@ class PostgresCoalescedStore:
             if (
                 not isinstance(claims, dict)
                 or claims.get("event_kind") != "DENY"
-                or claims.get("action_kind") != "HandoffIn"
+                or claims.get("action_kind") not in ("HandoffIn", "McpCall")
             ):
                 return False, None
         root_hash = str(root_row[0]) if root_row is not None and root_row[0] is not None else None
@@ -1295,12 +1295,21 @@ class PostgresCoalescedStore:
         approval_jti: str | None = None,
         approver_kid: str | None = None,
         trace_id: str = "",
+        action_kind: str = "ToolCall",
+        pop_jti: str | None = None,
+        pop_exp: int | None = None,
+        allow_unseen_handoff: bool = False,
+        state_scope_id: str | None = None,
+        lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
     ) -> CommitResult:
         agent_id = self._require_ready(entry_id=entry_id, trace_id=trace_id)
         _validate_no_nul("session_id", snapshot.session_id)
         worker_id = self._worker_instance_id
         lock_to = f"{self.lock_timeout_ms}ms"
         stmt_to = f"{self.statement_timeout_ms}ms"
+        eff_state_scope_id = state_scope_id if state_scope_id is not None else scope_id
 
         async def _op(conn: Any) -> CommitResult:
             async with conn.transaction():
@@ -1326,6 +1335,7 @@ class PostgresCoalescedStore:
                 inflight_all = [_row_to_inflight(r) for r in infl_rows]
                 max_be = int(ep_row[0]) if ep_row is not None else 0
                 max_re = int(ep_row[1]) if ep_row is not None else 0
+                is_new_session = False
 
                 if state is None:
                     (
@@ -1342,13 +1352,14 @@ class PostgresCoalescedStore:
                         eff_now,
                     ) = await self._fetch_unseen_bundle(conn, agent_id, snapshot.session_id)
                     if state is None:
+                        is_new_session = True
                         check_unseen_session_admission_pure(
                             snapshot.session_id,
                             eff_now,
                             is_tombstoned=is_tomb,
                             max_pruned_created_utc=max_pw,
                             session_ttl_seconds=self.session_ttl_seconds,
-                            allow_unseen_handoff=False,
+                            allow_unseen_handoff=allow_unseen_handoff,
                             entry_id=entry_id,
                             trace_id=trace_id,
                         )
@@ -1382,6 +1393,7 @@ class PostgresCoalescedStore:
                         )
                     state.expires_at_utc = eff_now + self.session_ttl_seconds
 
+                persist_deny = not (is_new_session and action_kind in ("HandoffIn", "McpCall"))
                 await self._ensure_root_hash_if_missing(conn, agent_id, state)
                 active_inflight, expired_ids, indet_records = plan_expired_lease_recovery_pure(
                     state,
@@ -1400,7 +1412,7 @@ class PostgresCoalescedStore:
                         entry_id=entry_id,
                         scope_id=scope_id,
                         event_kind="DENY",
-                        action_kind="ToolCall",
+                        action_kind=action_kind,
                         denial_code=code.value,
                         tool_id=tool_id,
                         zone_id=None,
@@ -1415,6 +1427,21 @@ class PostgresCoalescedStore:
                         now_utc=eff_now,
                         trace_id=trace_id,
                     )
+                    signed_rcpt: str | None = None
+                    if receipt_finalizer is not None:
+                        signed_rcpt = receipt_finalizer(
+                            state.session_id,
+                            entry_id,
+                            deny_rec.entry_sha256,
+                            "Deny",
+                            code.value,
+                            state.is_locked,
+                        )
+                    handoff_upsert = (
+                        (root_h, state.next_seq, state.tip_hash, state.expires_at_utc)
+                        if not persist_deny
+                        else None
+                    )
                     await self._write_pipeline_and_ledger(
                         conn,
                         agent_id,
@@ -1422,6 +1449,8 @@ class PostgresCoalescedStore:
                         state=state,
                         records=[*indet_records, deny_rec],
                         expired_inflight_ids=expired_ids,
+                        persist_session=persist_deny,
+                        handoff_head_upsert=handoff_upsert,
                     )
                     return CommitResult(
                         entry_id=entry_id,
@@ -1432,6 +1461,7 @@ class PostgresCoalescedStore:
                         bundle_epoch=bundle_epoch,
                         decision="Deny",
                         denial_code=code.value,
+                        signed_receipt=signed_rcpt,
                     )
 
                 if is_bundle_rollback_pure(bundle_epoch, revocation_epoch, max_be, max_re):
@@ -1440,21 +1470,45 @@ class PostgresCoalescedStore:
                         [f"kest:invariant:{DenialCode.BUNDLE_ROLLBACK_DETECTED.value}"],
                     )
 
-                if effect.decision == "Deny":
-                    code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
-                    apply_deny_state_mutations_pure(state, mutations)
-                    return await _commit_deny(code, matched_rules)
-
-                if state.is_locked:
+                if effect.decision != "Deny" and state.is_locked:
                     return await _commit_deny(
                         DenialCode.SESSION_LOCKED,
                         [f"kest:invariant:{DenialCode.SESSION_LOCKED.value}"],
                     )
 
+                # Claim pop_jti atomically for durable McpCall (remains burned on post-auth Deny;
+                # transaction rollback releases it on NeedRetryEvalError).
+                eff_pop_jti = pop_jti
+                eff_pop_exp = pop_exp
+                if eff_pop_jti is None and effect.consumed_pop_jti is not None:
+                    eff_pop_jti, eff_pop_exp = effect.consumed_pop_jti
+                if eff_pop_jti is not None and not (
+                    effect.decision == "Deny"
+                    and effect.denial_code == DenialCode.TOKEN_ROLLBACK_DETECTED
+                ):
+                    pop_expiry = max(
+                        (eff_pop_exp if eff_pop_exp is not None else eff_now), eff_now + 60
+                    )
+                    cur_pop = await conn.execute(
+                        self._q.claim_jti,
+                        (agent_id, "pop", eff_pop_jti, state.session_id, pop_expiry, eff_now),
+                    )
+                    if (await cur_pop.fetchone()) is None:
+                        return await _commit_deny(
+                            DenialCode.TOKEN_ROLLBACK_DETECTED,
+                            [f"kest:invariant:{DenialCode.TOKEN_ROLLBACK_DETECTED.value}"],
+                        )
+
+                if effect.decision == "Deny":
+                    code = effect.denial_code or DenialCode.CEDAR_DEFAULT_DENY
+                    apply_deny_state_mutations_pure(state, mutations)
+                    return await _commit_deny(code, matched_rules)
+
                 # Conditional JTI claim gate matches SQLite precedence: APPROVAL_REPLAYED
                 # fires before CHINESE_WALL_CONFLICT and NeedRetryEvalError. If a later
-                # check denies (CHINESE_WALL_CONFLICT), release our uncommitted row-locked
-                # claim; if NeedRetryEvalError is raised, transaction rollback releases it.
+                # check denies (CHINESE_WALL_CONFLICT / MANIFEST_CEILING_EXCEEDED), release
+                # our newly claimed row-locked approval_jti; transaction rollback releases both
+                # JTIs on NeedRetryEvalError.
                 claimed_approval_jti: str | None = None
                 claimed_approval_exp = 0
                 if effect.consumed_approval_jti is not None:
@@ -1480,7 +1534,11 @@ class PostgresCoalescedStore:
 
                 added_coi = dict(mutations.get("added_coi_locks", {}))
                 if effect.decision == "Allow" and has_coi_conflict_pure(
-                    state, active_inflight, added_coi, zone_to_coi
+                    state,
+                    active_inflight,
+                    added_coi,
+                    zone_to_coi,
+                    added_observed_zones=list(mutations.get("added_observed_zones", [])),
                 ):
                     if claimed_approval_jti is not None:
                         await conn.execute(
@@ -1499,12 +1557,10 @@ class PostgresCoalescedStore:
                     )
 
                 if egress_or_mutation and should_retry_taint_growth_pure(
-                    snapshot, state, active_inflight, scope_id
+                    snapshot, state, active_inflight, eff_state_scope_id
                 ):
                     raise NeedRetryEvalError
 
-                state.state_version += 1
-                _apply_state_mutations(state, mutations)
                 intent_obj = (
                     json.loads(effect.intent_draft_json) if effect.intent_draft_json else {}
                 )
@@ -1520,7 +1576,7 @@ class PostgresCoalescedStore:
                     entry_id=entry_id,
                     scope_id=scope_id,
                     event_kind=event_kind,
-                    action_kind="ToolCall",
+                    action_kind=action_kind,
                     denial_code=denial_str,
                     tool_id=tool_id,
                     zone_id=zone_id,
@@ -1535,10 +1591,67 @@ class PostgresCoalescedStore:
                     now_utc=eff_now,
                     trace_id=trace_id,
                 )
+
+                signed_lineage: str | None = None
+                if lineage_finalizer is not None:
+                    live_taints = _collect_lineage_taints(
+                        state.scope_taints, state.scope_parents, active_inflight, eff_state_scope_id
+                    )
+                    for added_t in mutations.get("added_scope_taints", {}).get(
+                        eff_state_scope_id, []
+                    ):
+                        live_taints.add(added_t)
+                    live_coi_locks = dict(state.coi_locks)
+                    for grp, zone in mutations.get("added_coi_locks", {}).items():
+                        live_coi_locks.setdefault(str(grp), str(zone))
+                    for rec in active_inflight:
+                        by_grp: dict[str, set[str]] = {}
+                        for z in rec.worst_zones:
+                            grp = zone_to_coi.get(z)
+                            if grp is not None:
+                                by_grp.setdefault(grp, set()).add(z)
+                        for grp, zones in by_grp.items():
+                            if len(zones) == 1 and grp not in live_coi_locks:
+                                live_coi_locks[grp] = next(iter(zones))
+                    signed_lineage = lineage_finalizer(
+                        intent_rec.entry_sha256,
+                        state.state_version + 1,
+                        live_taints,
+                        live_coi_locks,
+                    )
+                    if len(signed_lineage.encode("utf-8")) > 2048:
+                        if claimed_approval_jti is not None:
+                            await conn.execute(
+                                self._q.delete_jti,
+                                (
+                                    agent_id,
+                                    "approval",
+                                    claimed_approval_jti,
+                                    state.session_id,
+                                    claimed_approval_exp,
+                                ),
+                            )
+                        return await _commit_deny(
+                            DenialCode.MANIFEST_CEILING_EXCEEDED,
+                            [f"kest:invariant:{DenialCode.MANIFEST_CEILING_EXCEEDED.value}"],
+                        )
+
+                state.state_version += 1
+                _apply_state_mutations(state, mutations)
+                signed_rcpt: str | None = None
+                if receipt_finalizer is not None:
+                    signed_rcpt = receipt_finalizer(
+                        state.session_id,
+                        entry_id,
+                        intent_rec.entry_sha256,
+                        effect.decision,
+                        denial_str,
+                        state.is_locked,
+                    )
                 infl_rec = InflightIntentRecord(
                     entry_id=entry_id,
                     session_id=state.session_id,
-                    scope_id=scope_id,
+                    scope_id=eff_state_scope_id,
                     worker_instance_id=worker_id,
                     lease_expires_at_utc=eff_now + self.lease_ttl_seconds,
                     tool_id=tool_id,
@@ -1571,6 +1684,8 @@ class PostgresCoalescedStore:
                     bundle_epoch=bundle_epoch,
                     decision=effect.decision,
                     denial_code=denial_str,
+                    signed_lineage=signed_lineage,
+                    signed_receipt=signed_rcpt,
                 )
 
         result = await self._run_with_retries(
@@ -1599,6 +1714,10 @@ class PostgresCoalescedStore:
         manifest_digest: str,
         enforcement_mode: str,
         zone_to_coi: dict[str, str],
+        extra_parent_hashes: list[str] | None = None,
+        witnessed_peer: dict[str, str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
         trace_id: str = "",
     ) -> CommitResult:
         agent_id = self._require_ready(entry_id=outcome_entry_id, trace_id=trace_id)
@@ -1667,10 +1786,21 @@ class PostgresCoalescedStore:
                         payload_sha256=payload_sha256,
                         approval_jti=None,
                         approver_kid=None,
-                        witnessed_peer=None,
+                        witnessed_peer=witnessed_peer,
                         now_utc=eff_now,
                         trace_id=trace_id,
+                        extra_parent_hashes=extra_parent_hashes,
                     )
+                    signed_rcpt: str | None = None
+                    if receipt_finalizer is not None:
+                        signed_rcpt = receipt_finalizer(
+                            state.session_id,
+                            outcome_entry_id,
+                            deny_rec.entry_sha256,
+                            "Deny",
+                            code.value,
+                            state.is_locked,
+                        )
                     await self._write_pipeline_and_ledger(
                         conn, agent_id, worker_id, state=state, records=[deny_rec]
                     )
@@ -1683,6 +1813,7 @@ class PostgresCoalescedStore:
                         bundle_epoch=bundle_epoch,
                         decision="Deny",
                         denial_code=code.value,
+                        signed_receipt=signed_rcpt,
                     )
 
                 if effect.decision == "Deny":
@@ -1699,7 +1830,11 @@ class PostgresCoalescedStore:
 
                 added_coi = dict(mutations.get("added_coi_locks", {}))
                 if effect.decision == "Allow" and has_coi_conflict_pure(
-                    state, remaining_active, added_coi, zone_to_coi
+                    state,
+                    remaining_active,
+                    added_coi,
+                    zone_to_coi,
+                    added_observed_zones=list(mutations.get("added_observed_zones", [])),
                 ):
                     state.state_version += 1
                     state.is_locked = True
@@ -1729,10 +1864,21 @@ class PostgresCoalescedStore:
                     payload_sha256=payload_sha256,
                     approval_jti=None,
                     approver_kid=None,
-                    witnessed_peer=None,
+                    witnessed_peer=witnessed_peer,
                     now_utc=eff_now,
                     trace_id=trace_id,
+                    extra_parent_hashes=extra_parent_hashes,
                 )
+                signed_rcpt: str | None = None
+                if receipt_finalizer is not None:
+                    signed_rcpt = receipt_finalizer(
+                        state.session_id,
+                        outcome_entry_id,
+                        out_rec.entry_sha256,
+                        effect.decision,
+                        denial_str,
+                        state.is_locked,
+                    )
                 await self._write_pipeline_and_ledger(
                     conn, agent_id, worker_id, state=state, records=[out_rec]
                 )
@@ -1745,6 +1891,7 @@ class PostgresCoalescedStore:
                     bundle_epoch=bundle_epoch,
                     decision=effect.decision,
                     denial_code=denial_str,
+                    signed_receipt=signed_rcpt,
                 )
 
         result = await self._run_with_retries(
@@ -1784,7 +1931,7 @@ class PostgresCoalescedStore:
         worker_id = self._worker_instance_id
         lock_to = f"{self.lock_timeout_ms}ms"
         stmt_to = f"{self.statement_timeout_ms}ms"
-        allow_unseen_handoff = action_kind == "HandoffIn"
+        allow_unseen_handoff = action_kind in ("HandoffIn", "McpCall")
 
         async def _op(conn: Any) -> tuple[CommitResult, Any, str | None]:
             async with conn.transaction():
@@ -1869,7 +2016,7 @@ class PostgresCoalescedStore:
                         )
                     state.expires_at_utc = eff_now + self.session_ttl_seconds
 
-                persist_deny = not (is_new_session and action_kind == "HandoffIn")
+                persist_deny = not (is_new_session and action_kind in ("HandoffIn", "McpCall"))
                 await self._ensure_root_hash_if_missing(conn, agent_id, state)
                 active_inflight, expired_ids, indet_records = plan_expired_lease_recovery_pure(
                     state,
@@ -1957,7 +2104,7 @@ class PostgresCoalescedStore:
                         persist=persist_deny,
                     )
 
-                if action_kind == "HandoffIn" and has_coi_conflict_pure(
+                if action_kind in ("HandoffIn", "McpCall") and has_coi_conflict_pure(
                     state,
                     active_inflight,
                     dict(mutations.get("added_coi_locks", {})),

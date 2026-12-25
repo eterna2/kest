@@ -185,6 +185,8 @@ class CommitResult:
     bundle_epoch: int
     decision: str
     denial_code: str | None = None
+    signed_lineage: str | None = None
+    signed_receipt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -252,6 +254,14 @@ class SessionStateStore(Protocol):
         approval_jti: str | None = None,
         approver_kid: str | None = None,
         trace_id: str = "",
+        action_kind: str = "ToolCall",
+        pop_jti: str | None = None,
+        pop_exp: int | None = None,
+        allow_unseen_handoff: bool = False,
+        state_scope_id: str | None = None,
+        lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
     ) -> CommitResult: ...
 
     async def commit_post_response(
@@ -271,6 +281,10 @@ class SessionStateStore(Protocol):
         manifest_digest: str,
         enforcement_mode: str,
         zone_to_coi: dict[str, str],
+        extra_parent_hashes: list[str] | None = None,
+        witnessed_peer: dict[str, str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
         trace_id: str = "",
     ) -> CommitResult: ...
 

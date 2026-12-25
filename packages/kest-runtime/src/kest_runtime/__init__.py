@@ -8,6 +8,7 @@ from kest_runtime.coordinator import CoalescedCommitCoordinator, CommitCoordinat
 from kest_runtime.errors import KestDeniedError
 from kest_runtime.identity.base import IdentityVerifier
 from kest_runtime.identity.pop import LocalKeyPopVerifier
+from kest_runtime.mcp_verifier import StatelessMcpVerifier
 from kest_runtime.otel import KestTelemetry
 from kest_runtime.permit import ExecutionPermit, PermitState, get_active_permit
 from kest_runtime.runtime import BundleRing, KestRuntime
@@ -91,6 +92,7 @@ __all__ = [
     "SessionStateStore",
     "SignerConfig",
     "SqliteCoalescedStore",
+    "StatelessMcpVerifier",
     "TailerConfig",
     "ToolCallPermitContext",
     "ToolSpec",
