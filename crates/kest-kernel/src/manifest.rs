@@ -5,7 +5,7 @@ use crate::quarantine::{CompiledQuarantineSchema, compile_quarantine_schema};
 use crate::types::{
     AgentCharter, AgentManifestSummary, DEFAULT_MAX_RESPONSE_BYTES, DenialCode, EffectiveLimits,
     EnforcementMode, EphemeralBounds, JWS_TYP_MANIFEST, KernelError, Manifest, NarrowedBounds,
-    SignerKey, TrustBundle, VerifyManifestResult, ZoneMode,
+    SignerKey, StoreMode, TrustBundle, VerifyManifestResult, ZoneMode,
 };
 use crate::zone_extract::{validate_precall_pointer, validate_response_pointer};
 
@@ -16,6 +16,7 @@ pub struct ValidatedManifest {
     pub zone_to_coi: BTreeMap<String, String>,
     pub compiled_quarantine_schemas: BTreeMap<String, CompiledQuarantineSchema>,
     pub tool_max_response_bytes: BTreeMap<String, usize>,
+    pub agent_store_modes: BTreeMap<String, StoreMode>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -62,8 +63,26 @@ pub fn validate_and_compile_manifest(
     if now_utc > signer_key.not_after {
         return Err(manifest_err("manifest signer key not_after exceeded"));
     }
-    if manifest.schema_version != "2.0" {
-        return Err(manifest_err("manifest schema_version must be '2.0'"));
+    if manifest.schema_version != "2.0" && manifest.schema_version != "2.3" {
+        return Err(manifest_err(
+            "manifest schema_version must be '2.0' or '2.3'",
+        ));
+    }
+    if manifest.schema_version == "2.0" {
+        for (tool_id, spec) in &manifest.tool_registry {
+            if spec.remote_aud.is_some() {
+                return Err(manifest_err(format!(
+                    "tool '{tool_id}' sets remote_aud which requires schema_version '2.3'"
+                )));
+            }
+        }
+        for (agent_id, charter) in &manifest.agents {
+            if charter.store_mode.is_some() {
+                return Err(manifest_err(format!(
+                    "agent '{agent_id}' sets store_mode which requires schema_version '2.3'"
+                )));
+            }
+        }
     }
     if now_utc > manifest.exp {
         return Err(KernelError::new(
@@ -154,9 +173,27 @@ pub fn validate_and_compile_manifest(
                 "tool '{tool_id}' effective max_response_bytes cannot be 0"
             )));
         }
+        if let Some(ref aud) = spec.remote_aud {
+            if aud.is_empty() || aud.contains('*') {
+                return Err(manifest_err(format!(
+                    "tool '{tool_id}' has invalid remote_aud '{aud}'"
+                )));
+            }
+            if !manifest.agents.contains_key(aud) {
+                return Err(manifest_err(format!(
+                    "tool '{tool_id}' remote_aud '{aud}' missing from manifest.agents"
+                )));
+            }
+            if tool_id.contains("://") {
+                return Err(manifest_err(format!(
+                    "tool '{tool_id}' with URI scheme '://' cannot set remote_aud (resources/read deferred)"
+                )));
+            }
+        }
         tool_max_response_bytes.insert(tool_id.clone(), effective_cap);
     }
 
+    let mut agent_store_modes = BTreeMap::new();
     for (agent_id, charter) in &manifest.agents {
         if agent_id.is_empty() || agent_id.contains('*') {
             return Err(manifest_err("invalid agent_id"));
@@ -234,6 +271,51 @@ pub fn validate_and_compile_manifest(
                 &format!("agent '{agent_id}' allowed_mutation_classes"),
             )?;
         }
+
+        let store_mode = charter.store_mode.unwrap_or(StoreMode::Durable);
+        if store_mode == StoreMode::StatelessVerifier {
+            if charter.allowed_egress_classes.iter().any(|c| c != "none") {
+                return Err(manifest_err(format!(
+                    "agent '{agent_id}' with store_mode 'stateless_verifier' may only allow egress_class 'none'"
+                )));
+            }
+            if charter.allowed_mutation_classes.iter().any(|c| c != "none") {
+                return Err(manifest_err(format!(
+                    "agent '{agent_id}' with store_mode 'stateless_verifier' may only allow mutation_class 'none'"
+                )));
+            }
+            if charter.max_depth > 0 {
+                return Err(manifest_err(format!(
+                    "agent '{agent_id}' with store_mode 'stateless_verifier' must set max_depth = 0"
+                )));
+            }
+            if charter.allow_ephemeral_children {
+                return Err(manifest_err(format!(
+                    "agent '{agent_id}' with store_mode 'stateless_verifier' must set allow_ephemeral_children = false"
+                )));
+            }
+            for t in &charter.allowed_tools {
+                let Some(tool_spec) = manifest.tool_registry.get(t) else {
+                    continue;
+                };
+                if tool_spec.egress_class != "none" || tool_spec.mutation_class != "none" {
+                    return Err(manifest_err(format!(
+                        "agent '{agent_id}' with store_mode 'stateless_verifier' cannot allow tool '{t}' with egress='{}' mutation='{}'",
+                        tool_spec.egress_class, tool_spec.mutation_class
+                    )));
+                }
+                if tool_spec
+                    .remote_aud
+                    .as_deref()
+                    .is_some_and(|aud| aud != agent_id)
+                {
+                    return Err(manifest_err(format!(
+                        "agent '{agent_id}' with store_mode 'stateless_verifier' cannot allow remote tool '{t}'"
+                    )));
+                }
+            }
+        }
+        agent_store_modes.insert(agent_id.clone(), store_mode);
     }
 
     Ok(ValidatedManifest {
@@ -242,6 +324,7 @@ pub fn validate_and_compile_manifest(
         zone_to_coi,
         compiled_quarantine_schemas,
         tool_max_response_bytes,
+        agent_store_modes,
     })
 }
 
@@ -526,6 +609,7 @@ pub fn verify_manifest_only(
                         AgentManifestSummary {
                             enforcement_mode: c.enforcement_mode,
                             shadow_expires_at: c.shadow_expires_at,
+                            store_mode: c.store_mode.unwrap_or(StoreMode::Durable),
                         },
                     )
                 })

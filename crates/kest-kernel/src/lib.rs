@@ -14,7 +14,8 @@ pub use crypto::{
 };
 pub use engine::{CANONICAL_CEDAR_SCHEMA_TEXT, CompiledBundle, canonical_cedar_schema_sha256};
 pub use jcs::{
-    canonicalize_jcs, canonicalize_value, compute_http_request_sha256, compute_mcp_request_sha256,
+    CANONICAL_MCP_DENIAL_RESULT_JSON, canonicalize_jcs, canonicalize_value,
+    compute_http_request_sha256, compute_mcp_request_sha256, compute_mcp_response_sha256,
     sha256_hex, verify_jcs_canonical_bytes,
 };
 pub use ledger::{verify_ledger_chain, verify_ledger_chain_with_options, verify_segment_meta};
@@ -23,3 +24,4 @@ pub use quarantine::{
     CompiledQuarantineSchema, compile_quarantine_schema, validate_quarantine_value,
 };
 pub use types::*;
+pub use zone_extract::inspect_mcp_two_phase_response;
