@@ -9,7 +9,9 @@ __all__ = [
     "compute_http_request_sha256",
     "compute_mcp_request_sha256",
     "compute_mcp_response_sha256",
+    "evaluate_mcp_server_response",
     "generate_keypair",
+    "inspect_mcp_two_phase_response",
     "sign_jws_jcs",
     "verify_ledger_chain",
     "verify_manifest_only",
@@ -184,6 +186,25 @@ def compute_mcp_request_sha256(
     params_json: str,
 ) -> str: ...
 def compute_mcp_response_sha256(result_json: str) -> tuple[str, int]: ...
+def inspect_mcp_two_phase_response(
+    result_json: str,
+    pointer: str,
+    zone_map: dict[str, str],
+    coi_locks: dict[str, str],
+    observed_zones_history: list[str],
+    zone_to_coi: dict[str, str],
+    pre_scoped_zone: str | None,
+    max_response_bytes: int,
+) -> str: ...
+def evaluate_mcp_server_response(
+    bundle: CompiledBundle,
+    now_utc: int,
+    session_snapshot_json: str,
+    scope_id: str,
+    tool_id: str,
+    pre_scoped_zone: str | None,
+    envelope_json: str,
+) -> KernelEffect: ...
 def verify_manifest_only(
     trust_bundle_json: str,
     manifest_jws: str,

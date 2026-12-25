@@ -320,11 +320,31 @@ pub fn inspect_mcp_two_phase_response(
     let mut had_conflict = false;
 
     if let Some(sc) = structured {
-        let Ok(sc_bytes) = serde_json::to_vec(sc) else {
-            return ResponseInspectResult::Conflict {
-                observed_zones: Vec::new(),
-                denial_code: DenialCode::UntaggedMultitenantResponse,
+        // mcp>=2.0 wraps `-> str` tool outputs as `{"result": "<json>"}`.
+        // Inspect the inner string only when `structuredContent` has the exact single key
+        // `"result"` holding a string and the pointer does not target `/result`.
+        let wrapped_str = if pointer != "/result"
+            && !pointer.starts_with("/result/")
+            && let Some(obj) = sc.as_object()
+            && obj.len() == 1
+            && let Some(Value::String(inner)) = obj.get("result")
+        {
+            Some(inner.as_bytes())
+        } else {
+            None
+        };
+        let owned_sc_bytes;
+        let sc_bytes: &[u8] = if let Some(inner_b) = wrapped_str {
+            inner_b
+        } else {
+            let Ok(bytes) = serde_json::to_vec(sc) else {
+                return ResponseInspectResult::Conflict {
+                    observed_zones: Vec::new(),
+                    denial_code: DenialCode::UntaggedMultitenantResponse,
+                };
             };
+            owned_sc_bytes = bytes;
+            &owned_sc_bytes
         };
         match inspect_two_phase_response(
             pointer,
@@ -334,7 +354,7 @@ pub fn inspect_mcp_two_phase_response(
             zone_to_coi,
             pre_scoped_zone,
             usize::MAX,
-            &sc_bytes,
+            sc_bytes,
         ) {
             ResponseInspectResult::Clean { observed_zones, .. } => {
                 all_observed.extend(observed_zones);

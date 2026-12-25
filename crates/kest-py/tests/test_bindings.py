@@ -554,7 +554,9 @@ def test_v23_mcp_receipt_bindings() -> None:
             "_meta": {"Kest-Receipt": "hdr.pay.sig"},
         }
     )
-    resp_clean = json.dumps({"content": [{"type": "text", "text": '{"ok":true}'}], "isError": False})
+    resp_clean = json.dumps(
+        {"content": [{"type": "text", "text": '{"ok":true}'}], "isError": False}
+    )
     sha_a, len_a = kest_kernel.compute_mcp_response_sha256(resp_with_rcpt)
     sha_b, len_b = kest_kernel.compute_mcp_response_sha256(resp_clean)
     assert sha_a == sha_b

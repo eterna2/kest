@@ -283,6 +283,267 @@ fn compute_mcp_response_sha256(result_json: &str) -> PyResult<(String, usize)> {
 }
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    result_json,
+    pointer,
+    zone_map,
+    coi_locks,
+    observed_zones_history,
+    zone_to_coi,
+    pre_scoped_zone,
+    max_response_bytes,
+))]
+fn inspect_mcp_two_phase_response(
+    py: Python<'_>,
+    result_json: &str,
+    pointer: &str,
+    zone_map: BTreeMap<String, String>,
+    coi_locks: BTreeMap<String, String>,
+    observed_zones_history: Vec<String>,
+    zone_to_coi: BTreeMap<String, String>,
+    pre_scoped_zone: Option<&str>,
+    max_response_bytes: usize,
+) -> PyResult<String> {
+    let result_owned = result_json.to_string();
+    let pointer_owned = pointer.to_string();
+    let pre_owned = pre_scoped_zone.map(str::to_string);
+    let json_out = py.detach(move || {
+        let res = kest_kernel::inspect_mcp_two_phase_response(
+            &result_owned,
+            &pointer_owned,
+            &zone_map,
+            &coi_locks,
+            &observed_zones_history,
+            &zone_to_coi,
+            pre_owned.as_deref(),
+            max_response_bytes,
+        );
+        match res {
+            kest_kernel::zone_extract::ResponseInspectResult::Clean {
+                observed_zones,
+                effective_zone,
+            } => serde_json::json!({
+                "status": "clean",
+                "observed_zones": observed_zones,
+                "effective_zone": effective_zone,
+            }),
+            kest_kernel::zone_extract::ResponseInspectResult::Conflict {
+                observed_zones,
+                denial_code,
+            } => serde_json::json!({
+                "status": "conflict",
+                "observed_zones": observed_zones,
+                "denial_code": denial_code.as_str(),
+            }),
+        }
+        .to_string()
+    });
+    Ok(json_out)
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+#[pyo3(signature = (
+    bundle,
+    now_utc,
+    session_snapshot_json,
+    scope_id,
+    tool_id,
+    pre_scoped_zone,
+    envelope_json,
+))]
+fn evaluate_mcp_server_response(
+    py: Python<'_>,
+    bundle: &PyCompiledBundle,
+    now_utc: i64,
+    session_snapshot_json: &str,
+    scope_id: &str,
+    tool_id: &str,
+    pre_scoped_zone: Option<&str>,
+    envelope_json: &str,
+) -> PyResult<PyKernelEffect> {
+    let inner = Arc::clone(&bundle.inner);
+    let snap_owned = session_snapshot_json.to_string();
+    let scope_owned = scope_id.to_string();
+    let tool_owned = tool_id.to_string();
+    let pre_owned = pre_scoped_zone.map(str::to_string);
+    let env_owned = envelope_json.to_string();
+    let result: Result<PyKernelEffect, String> = py.detach(move || {
+        let snapshot: SessionSnapshot = serde_json::from_str(&snap_owned)
+            .map_err(|e| format!("invalid session_snapshot_json: {e}"))?;
+        let deny = |code: DenialCode, lock: bool, obs: Vec<String>| kest_kernel::KernelEffect {
+            decision: KernelDecision::Deny,
+            denial_code: Some(code),
+            matched_cedar_rule_ids: vec![format!("kest:invariant:{}", code.as_str())],
+            intent_draft: None,
+            permit_spec: None,
+            lineage_claims_out_json: None,
+            receipt_claims_out_json: None,
+            witnessed_peer: None,
+            state_mutations: kest_kernel::StateMutations {
+                lock_session: lock,
+                added_observed_zones: obs,
+                ..Default::default()
+            },
+            consumed_pop_jti: None,
+            consumed_approval_jti: None,
+        };
+
+        let Some(scope_rec) = snapshot.scope_limits.get(&scope_owned) else {
+            return PyKernelEffect::from_kernel_effect(deny(
+                DenialCode::ManifestCeilingExceeded,
+                false,
+                vec![],
+            ));
+        };
+        let is_enforce =
+            scope_rec.effective_limits.enforcement_mode == kest_kernel::EnforcementMode::Enforce;
+        if snapshot.is_locked {
+            return PyKernelEffect::from_kernel_effect(deny(DenialCode::SessionLocked, true, vec![]));
+        }
+        let Some(tool_spec) = inner.validated_manifest.manifest.tool_registry.get(&tool_owned)
+        else {
+            return PyKernelEffect::from_kernel_effect(deny(
+                DenialCode::ToolUnclassified,
+                false,
+                vec![],
+            ));
+        };
+        let max_bytes = inner
+            .validated_manifest
+            .tool_max_response_bytes
+            .get(&tool_owned)
+            .copied()
+            .unwrap_or(kest_kernel::DEFAULT_MAX_RESPONSE_BYTES);
+
+        let effect = match &tool_spec.zone_mode {
+            kest_kernel::ZoneMode::TwoPhase {
+                pointer, zone_map, ..
+            } => {
+                match kest_kernel::inspect_mcp_two_phase_response(
+                    &env_owned,
+                    pointer,
+                    zone_map,
+                    &snapshot.coi_locks,
+                    &snapshot.observed_zones,
+                    &inner.validated_manifest.zone_to_coi,
+                    pre_owned.as_deref(),
+                    max_bytes,
+                ) {
+                    kest_kernel::zone_extract::ResponseInspectResult::Clean {
+                        observed_zones,
+                        effective_zone,
+                    } => {
+                        let mut added_scope_taints = BTreeMap::new();
+                        if !tool_spec.adds_taints.is_empty() {
+                            added_scope_taints
+                                .insert(scope_owned.clone(), tool_spec.adds_taints.clone());
+                        }
+                        let mut added_coi_locks = BTreeMap::new();
+                        if is_enforce
+                            && let Some(z) = effective_zone
+                            && let Some(grp) = inner.validated_manifest.zone_to_coi.get(&z)
+                            && !snapshot.coi_locks.contains_key(grp)
+                        {
+                            added_coi_locks.insert(grp.clone(), z);
+                        }
+                        kest_kernel::KernelEffect {
+                            decision: KernelDecision::Allow,
+                            denial_code: None,
+                            matched_cedar_rule_ids: vec![],
+                            intent_draft: None,
+                            permit_spec: None,
+                            lineage_claims_out_json: None,
+                            receipt_claims_out_json: None,
+                            witnessed_peer: None,
+                            state_mutations: kest_kernel::StateMutations {
+                                added_scope_taints,
+                                added_coi_locks,
+                                added_observed_zones: observed_zones,
+                                ..Default::default()
+                            },
+                            consumed_pop_jti: None,
+                            consumed_approval_jti: None,
+                        }
+                    }
+                    kest_kernel::zone_extract::ResponseInspectResult::Conflict {
+                        observed_zones,
+                        denial_code,
+                    } => {
+                        if denial_code == DenialCode::ResponseSizeExceeded
+                            || denial_code == DenialCode::UntaggedMultitenantResponse
+                        {
+                            let lock = denial_code == DenialCode::UntaggedMultitenantResponse;
+                            deny(denial_code, lock, observed_zones)
+                        } else if !is_enforce {
+                            let mut added_scope_taints = BTreeMap::new();
+                            if !tool_spec.adds_taints.is_empty() {
+                                added_scope_taints
+                                    .insert(scope_owned.clone(), tool_spec.adds_taints.clone());
+                            }
+                            kest_kernel::KernelEffect {
+                                decision: KernelDecision::ShadowAllow,
+                                denial_code: Some(denial_code),
+                                matched_cedar_rule_ids: vec![format!(
+                                    "kest:invariant:{}",
+                                    denial_code.as_str()
+                                )],
+                                intent_draft: None,
+                                permit_spec: None,
+                                lineage_claims_out_json: None,
+                                receipt_claims_out_json: None,
+                                witnessed_peer: None,
+                                state_mutations: kest_kernel::StateMutations {
+                                    added_scope_taints,
+                                    added_observed_zones: observed_zones,
+                                    lock_session: false,
+                                    ..Default::default()
+                                },
+                                consumed_pop_jti: None,
+                                consumed_approval_jti: None,
+                            }
+                        } else {
+                            deny(denial_code, true, observed_zones)
+                        }
+                    }
+                }
+            }
+            _ => match kest_kernel::compute_mcp_response_sha256(&env_owned) {
+                Ok((_sha, canonical_len)) if canonical_len <= max_bytes => {
+                    let mut added_scope_taints = BTreeMap::new();
+                    if !tool_spec.adds_taints.is_empty() {
+                        added_scope_taints
+                            .insert(scope_owned.clone(), tool_spec.adds_taints.clone());
+                    }
+                    kest_kernel::KernelEffect {
+                        decision: KernelDecision::Allow,
+                        denial_code: None,
+                        matched_cedar_rule_ids: vec![],
+                        intent_draft: None,
+                        permit_spec: None,
+                        lineage_claims_out_json: None,
+                        receipt_claims_out_json: None,
+                        witnessed_peer: None,
+                        state_mutations: kest_kernel::StateMutations {
+                            added_scope_taints,
+                            ..Default::default()
+                        },
+                        consumed_pop_jti: None,
+                        consumed_approval_jti: None,
+                    }
+                }
+                Ok(_) => deny(DenialCode::ResponseSizeExceeded, false, vec![]),
+                Err(_) => deny(DenialCode::NonCanonicalPayload, false, vec![]),
+            },
+        };
+        let _ = now_utc;
+        PyKernelEffect::from_kernel_effect(effect)
+    });
+    result.map_err(PyValueError::new_err)
+}
+
+#[pyfunction]
 fn verify_manifest_only(
     py: Python<'_>,
     trust_bundle_json: &str,
@@ -351,6 +612,8 @@ fn _kest_kernel(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(compute_http_request_sha256, m)?)?;
     m.add_function(wrap_pyfunction!(compute_mcp_request_sha256, m)?)?;
     m.add_function(wrap_pyfunction!(compute_mcp_response_sha256, m)?)?;
+    m.add_function(wrap_pyfunction!(inspect_mcp_two_phase_response, m)?)?;
+    m.add_function(wrap_pyfunction!(evaluate_mcp_server_response, m)?)?;
     m.add_function(wrap_pyfunction!(verify_manifest_only, m)?)?;
     m.add_function(wrap_pyfunction!(verify_ledger_chain, m)?)?;
     m.add_function(wrap_pyfunction!(verify_segment_meta, m)?)?;
