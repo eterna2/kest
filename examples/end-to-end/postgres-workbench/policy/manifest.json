@@ -1,5 +1,5 @@
 {
-  "schema_version": "2.0",
+  "schema_version": "2.3",
   "bundle_epoch": 1,
   "revocation_epoch": 1,
   "exp": 2000000000,
@@ -76,19 +76,38 @@
       "egress_class": "none",
       "mutation_class": "privileged_mutation",
       "zone_mode": { "kind": "none" }
+    },
+    "kb_lookup": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "remote_aud": "mcp-ro",
+      "zone_mode": { "kind": "none" }
+    },
+    "record_ticket": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "remote_aud": "mcp-durable",
+      "zone_mode": { "kind": "none" }
     }
   },
   "agents": {
     "orchestrator": {
       "identities": [],
       "enforcement_mode": "enforce",
+      "store_mode": "durable",
       "shadow_expires_at": null,
       "allowed_tools": [
         "save_note",
         "web_search",
         "crm_search",
         "send_email",
-        "grant_iam_role"
+        "grant_iam_role",
+        "kb_lookup",
+        "record_ticket"
       ],
       "allowed_zones": ["US", "EU", "CN", "ROW"],
       "allowed_egress_classes": ["none", "explicit_egress"],
@@ -103,6 +122,7 @@
     "researcher": {
       "identities": [],
       "enforcement_mode": "enforce",
+      "store_mode": "durable",
       "shadow_expires_at": null,
       "allowed_tools": ["web_search"],
       "allowed_zones": [],
@@ -116,8 +136,37 @@
     "compliance-writer": {
       "identities": [],
       "enforcement_mode": "enforce",
+      "store_mode": "durable",
       "shadow_expires_at": null,
       "allowed_tools": ["save_note"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    },
+    "mcp-ro": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "store_mode": "stateless_verifier",
+      "shadow_expires_at": null,
+      "allowed_tools": ["kb_lookup"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    },
+    "mcp-durable": {
+      "identities": [],
+      "enforcement_mode": "enforce",
+      "store_mode": "durable",
+      "shadow_expires_at": null,
+      "allowed_tools": ["record_ticket"],
       "allowed_zones": [],
       "allowed_egress_classes": ["none"],
       "allowed_mutation_classes": ["none"],

@@ -1,18 +1,26 @@
 ---
 title: Kernel Architecture Overview
-description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, SQLite WAL Merkle DAGs, and PostgreSQL 14+ stateless stores.
+description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, SQLite WAL Merkle DAGs, PostgreSQL 14+ stateless stores, and v2.3 cross-service MCP (StatelessMcpVerifier & Kest-Receipt).
 ---
 import KestHowItWorks from '../../../components/KestHowItWorks.astro';
+import KestMcpTopology from '../../../components/KestMcpTopology.astro';
 
-Kest `v2` embeds directly inside your Python application and splits trust enforcement across three runtime layers and **four PyPI packages** (`kest` -> `kest-runtime` -> `kest-kernel`, plus `kest-devtools` for CLI/CI auditing and skills):
+Kest embeds directly inside your Python application and splits trust enforcement across three runtime layers and **four PyPI packages** (`kest` -> `kest-runtime` -> `kest-kernel`, plus `kest-devtools` for CLI/CI auditing and skills). It supports single-host SQLite WAL ledgers, stateless multi-replica PostgreSQL `14+` stores (`v2.2`), and zero-DB cross-service MCP verifiers (`v2.3` `schema_version: "2.3"`):
 
 <KestHowItWorks defaultMode="overview" />
+
+## Cross-Service MCP & PostgreSQL Topology (`v2.3`)
+
+For multi-service deployments, Kest separates single-process enforcement (above) from cross-service MCP `McpCall` verification. Choose `store_mode: "stateless_verifier"` (Option A, zero DB) for internal read-only tool wrappers or `store_mode: "durable"` (default) on PostgreSQL `14+` for mutations, egress, approvals, and `WitnessedPeer` anchoring:
+
+<KestMcpTopology defaultMode="all" />
 
 ## 1. Pure-Data Rust Kernel (`crates/kest-kernel`)
 
 - **Zero I/O, Zero Network, Zero Env**: No `tokio`, `reqwest`, `rusqlite`, `std::fs`, or `std::net` exists in `kest-kernel`. Enforced on every commit by `kest-monorepo:check-kernel-no-io` and Semgrep.
 - **Crypto Primitives**: `ed25519-dalek` (`EdDSA`), `p256` (`ES256`), `sha2`, `serde_json_canonicalizer` (RFC 8785 JCS).
 - **Policy Evaluation**: Stage 1A verifies crypto/protocol envelopes (`EdDSA`/`ES256`, JCS, epoch watermarks, approvals); Stage 1B evaluates non-bypassable Rust invariants unconditionally **before** Stage 2 organization `cedar-policy` `4.15` rules.
+- **Cross-Service MCP & Closed Denial Taxonomy (`v2.3`)**: Evaluates `McpCall` events, enforces Option A `stateless_verifier` charter invariants (`mutation_class: "none"`, `egress_class: "none"`, `max_depth: 0`, no approvals, no `remote_aud` chaining), exposes `evaluate_mcp_server_response` (strict `mcp>=2.0` structured payload extraction) and `finalize_mcp_receipt` (signed `_meta["Kest-Receipt"]`), and enforces **33** closed `DenialCode` variants (including `RECEIPT_MISSING`, `RECEIPT_VERIFICATION_FAILED`, and `STATELESS_STORE_REQUIRED`).
 - **SLO & Coverage**: Verified via release latency benchmarks (`latency_slo`) and `>= 90%` line coverage.
 
 ## 2. PyO3 `abi3-py311` Native Bindings (`crates/kest-py`)
@@ -21,12 +29,20 @@ Compiles `kest-kernel` into a single `abi3` wheel compatible across CPython `3.1
 
 ## 3. Pure-Python Runtime SDK (`packages/kest-runtime`)
 
-- Owns `SqliteCoalescedStore` (single-host SQLite WAL with optional generation rotation, archival, and async SIEM tailing), `PostgresCoalescedStore` (stateless multi-replica PostgreSQL `14+` store behind transaction-mode poolers, via `kest-runtime[postgres]`), local `LocalKeyPopVerifier`, clock injection for deterministic testing, and `CoalescedCommitCoordinator`.
+- **Storage & Verifier Modes**:
+  - `SqliteCoalescedStore` — single-host SQLite WAL with optional generation rotation, archival, online backups, and async SIEM tailing.
+  - `PostgresCoalescedStore` — stateless multi-replica PostgreSQL `14+` store behind transaction-mode poolers (`kest-runtime[postgres]`), supporting durable MCP partitions with single-use `pop_jti`/`approval_jti` replay protection and `WitnessedPeer` cross-ledger links.
+  - `StatelessMcpVerifier` *(v2.3, Option A)* — zero-DB verifier for internal read-only MCP wrappers; requires no database or ledger signer key, caps caller PoP TTL at `<= 30s`, verifies lineage/PoP/policy/two-phase responses in pure Rust, and returns signed `_meta["Kest-Receipt"]` (`witnessed_peer: null`) for the calling agent's durable store to fold.
+- **Cross-Service MCP Runtime (`v2.3`)**: Uses `guard_mcp_call` on durable MCP servers (isolating caller sessions under `mcp:<len>:<issuer_id>:<session_id>`), `KestMcpClient.call_tool(..., permit=permit)` for paired `Kest-Lineage`/`Kest-PoP`/`Kest-Approval` propagation and receipt verification, `LocalKeyPopVerifier` (`ttl_seconds=30` for `stateless_verifier` targets), and sanitized metadata-only telemetry (omitting raw payloads, JWS tokens, and `pop_jti`).
 - Never includes CLI frameworks or developer dependencies, keeping production container images minimal.
 - Every tool execution occurs inside `async with runtime.guard(...) as permit:` with strict `ContextVar` scoping (`get_active_permit()`).
 
-## Related Specifications
+## Related Specifications & Guides
 
 - [Normative Architecture Specification (v2.0)](/architecture/specification/)
 - [Enterprise User Journeys & BDD Scenarios](/architecture/user-journeys/)
+- [MCP v2 & v2.3 Cross-Service Guide](/guides/mcp-v2/)
+- [Choosing a Store (SQLite vs. PostgreSQL)](/guides/choosing-a-store/)
+- [PostgreSQL Production Deployments](/guides/postgres-deployments/)
+- [Blog: Stateless & Durable MCP in Kest v2.3](/blog/kest-v2-3-stateless-and-durable-mcp/)
 - [Rust Kernel FFI Reference](/reference/rust-kernel-ffi/)

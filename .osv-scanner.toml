@@ -1,3 +1,33 @@
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0543"
 reason = "chrono 0.4.46 (latest on crates.io) is an uncompiled optional/dev transitive dependency of serde_with; empty in `cargo tree --target all --all-features -i chrono`."
+
+[[IgnoredVulns]]
+id = "GHSA-42h4-gpjh-8xhf"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."
+
+[[IgnoredVulns]]
+id = "GHSA-67qx-9g9r-35qr"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."
+
+[[IgnoredVulns]]
+id = "GHSA-5pwf-qwq7-cwxj"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."
+
+[[IgnoredVulns]]
+id = "GHSA-f3vc-4w2g-4762"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."
+
+[[IgnoredVulns]]
+id = "GHSA-pvqx-4ghw-x6gp"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."
+
+[[IgnoredVulns]]
+id = "GHSA-qx47-vpjg-465w"
+effectiveUntil = 2027-01-31
+reason = "website/ and postgres-workbench/web/ are upgraded to domutils@4.1.2; only example mcp-websearch/bun.lock stays on domutils@3.2.2 because latest cheerio@1.2.0/cheerio-select@2.1.0 crash without domutils.isTag (removed in v4)."

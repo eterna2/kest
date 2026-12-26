@@ -98,10 +98,20 @@ def _replay_state_version_step(
         open_intents[tool_key] = open_intents.get(tool_key, 0) + 1
         return True
 
+    if kind == "SHADOW_WOULD_DENY" and action == "McpCall":
+        if open_intents.get(tool_key, 0) > 0:
+            open_intents[tool_key] -= 1
+        else:
+            open_intents[tool_key] = open_intents.get(tool_key, 0) + 1
+        return True
+
     if kind in ("OUTCOME", "INDETERMINATE") or (
         kind == "SHADOW_WOULD_DENY" and action == "ToolResponseInspect"
     ):
-        if action in ("ToolCall", "ToolResponseInspect") and open_intents.get(tool_key, 0) > 0:
+        if (
+            action in ("ToolCall", "ToolResponseInspect", "McpCall")
+            and open_intents.get(tool_key, 0) > 0
+        ):
             open_intents[tool_key] -= 1
         return True
 
@@ -109,6 +119,7 @@ def _replay_state_version_step(
         is_open = open_intents.get(tool_key, 0) > 0
         if (
             action == "ToolResponseInspect"
+            or (action == "McpCall" and is_open)
             or denial == "RESPONSE_SIZE_EXCEEDED"
             or (denial == "SHADOW_WINDOW_EXPIRED" and is_open)
         ):
@@ -160,10 +171,13 @@ def _find_first_untrusted_entry_id(
             if sv == target_sv:
                 return str(ev["entry_id"])
 
-    # Inherited taint from an earlier parent state_version before this service's HandoffIn
+    # Inherited taint from an earlier parent state_version before this service's HandoffIn/McpCall
     if base_sv == 0:
         for ev in events:
-            if ev.get("action_kind") == "HandoffIn" and ev.get("event_kind") == "OUTCOME":
+            if (
+                ev.get("action_kind") in ("HandoffIn", "McpCall")
+                and ev.get("event_kind") == "OUTCOME"
+            ):
                 return str(ev["entry_id"])
     return None
 

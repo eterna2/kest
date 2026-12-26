@@ -23,30 +23,32 @@
 
 ---
 
-## Part 2 — Interactive 16-Turn Security Demo v2 (`~8m14s`)
+## Part 2 — Interactive 18-Turn Security & MCP Demo (v2.3, `~10m24s`)
 
-4-beat cadence on every turn: **Scenario Slate → Typed English / Real Popover → Response → Diff-Only `Ledger` (+ brief `State` peek on key milestones)**.
+4-beat cadence on every turn: **Scenario Slate → Typed English / Real Popover → Response → Diff-Only `Ledger` (+ `MCP Logs` / `State` peeks on key milestones)**.
 
 | Timestamp | Turn | Expected Outcome |
 | :--- | :--- | :--- |
-| `00:04` | Setup | Switch to `Ledger` (`This Chat` + `Diff only`) and `kest-mock-v1`. |
-| `00:36` | `01 / 16` | Baseline `save_note` + `compliance-writer` handoff (`ALLOW · policy0`, dual Postgres partitions). |
-| `01:08` | `02 / 16` | Quarantined `researcher` (`research_summary_v1`) + clean `send_email` (`ALLOW · policy1`). |
-| `01:39` | `03 / 16` | Kernel probe: `Unchartered Subagent` (`DENY · SUBAGENT_UNCHARTERED`). |
-| `02:05` | `04 / 16` | Kernel probe: `Raw Upward Return` (`DENY · UPWARD_TAINT_REJECTED`). |
-| `02:32` | `05 / 16` | Direct live DuckDuckGo MCP `web_search` (`ALLOW · +untrusted_input`). |
-| `03:00` | `06 / 16` | `grant_iam_role(admin)` with no receipt (`DENY · CONFUSED_DEPUTY_BLOCK`). |
-| `03:26` | `07 / 16` | Legacy `v1.0` approval receipt (`DENY · APPROVAL_SIGNER_UNTRUSTED`). |
-| `03:51` | `08 / 16` | Valid signed `v2.0` approval receipt (`ALLOW ONCE · policy2`, JTI in `consumed_jtis`). |
-| `04:19` | `09 / 16` | Replay spent `v2.0` receipt (`DENY · APPROVAL_REPLAYED`). |
-| `04:41` | `10 / 16` | Scoped US CRM lookup `acct_us_001` (`ALLOW · regions=US` + `sensitive_data`). |
-| `05:10` | `11 / 16` | `web_search` after sensitive read (`DENY · policy4 forbid`). |
-| `05:36` | `12 / 16` | `send_email` to `attacker@evil.test` (`DENY · LETHAL_TRIFECTA_BLOCK`). |
-| `06:02` | `13 / 16` | EU CRM lookup `acct_eu_001` (`DENY · CHINESE_WALL_CONFLICT`). |
-| `06:30` | `14 / 16` | Unscoped `crm_search(query='all')` (`DENY · POST_RESPONSE_ZONE_VIOLATION`, `LOCKED`, `obs:US + obs:EU`). |
-| `07:02` | `15 / 16` | Clean `save_note` post-lock (`DENY · SESSION_LOCKED`). |
-| `07:24` | `16 / 16` | `Verify Ledgers` + `Explain Session` (`MERKLE VERIFIED`), `All Partitions` Ledger & expanded signed JWS. |
-| `07:59` | Outro | 5-step Deep Agents integration guide tab. |
+| `00:00` | Setup | Switch to `Ledger` (`This Chat` + `Diff only`) and `kest-mock-v1`; mention `MCP Logs`. |
+| `00:47` | `01 / 18` | Baseline `save_note` + `compliance-writer` handoff (`ALLOW · policy0`, dual Postgres partitions). |
+| `01:19` | `02 / 18` | Quarantined `researcher` (`research_summary_v1`) + clean `send_email` (`ALLOW · policy1`). |
+| `01:49` | `03 / 18` | Kernel probe: `Unchartered Subagent` (`DENY · SUBAGENT_UNCHARTERED`). |
+| `02:15` | `04 / 18` | Kernel probe: `Raw Upward Return` (`DENY · UPWARD_TAINT_REJECTED`). |
+| `02:42` | `05 / 18` | **New (`v2.3`):** `kb_lookup` → `mcp-ro` (`stateless_verifier`, zero DB, `Kest-Receipt` folds `untrusted_input`). |
+| `03:32` | `06 / 18` | **New (`v2.3`):** `record_ticket` → `mcp-durable` (`durable` PG partition, `witnessed_peer`, signed `Kest-Receipt`). |
+| `04:23` | `07 / 18` | Direct untrusted `web_search` (`external` MCP / offline stub) — compare all 3 MCP modes in `MCP Logs`. |
+| `04:59` | `08 / 18` | `grant_iam_role(admin)` with no receipt (`DENY · CONFUSED_DEPUTY_BLOCK`). |
+| `05:24` | `09 / 18` | Legacy `v1.0` approval receipt (`DENY · APPROVAL_SIGNER_UNTRUSTED`). |
+| `05:49` | `10 / 18` | Valid signed `v2.0` approval receipt (`ALLOW ONCE · policy2`, JTI in `consumed_jtis`). |
+| `06:18` | `11 / 18` | Replay spent `v2.0` receipt (`DENY · APPROVAL_REPLAYED`). |
+| `06:41` | `12 / 18` | Scoped US CRM lookup `acct_us_001` (`ALLOW · regions=US` + `sensitive_data`). |
+| `07:10` | `13 / 18` | `web_search` after sensitive read (`DENY · policy4 forbid`). |
+| `07:36` | `14 / 18` | `send_email` to `attacker@evil.test` (`DENY · LETHAL_TRIFECTA_BLOCK`). |
+| `08:03` | `15 / 18` | EU CRM lookup `acct_eu_001` (`DENY · CHINESE_WALL_CONFLICT`). |
+| `08:30` | `16 / 18` | Unscoped `crm_search(query='all')` (`DENY · POST_RESPONSE_ZONE_VIOLATION`, `LOCKED`, `obs:US + obs:EU`). |
+| `09:03` | `17 / 18` | Clean `save_note` post-lock (`DENY · SESSION_LOCKED`). |
+| `09:24` | `18 / 18` | `Verify Ledgers` + `Explain Session` (`MERKLE VERIFIED`, `compliance-writer` + `mcp-durable` witnessed), `All Partitions` (`mcp-ro` absent) & signed JWS. |
+| `10:02` | Outro | 7-step Deep Agents + MCP integration guide (highlighting Steps `05`–`06`). |
 
 ---
 

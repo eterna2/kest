@@ -1,11 +1,11 @@
 from __future__ import annotations
 
 import threading
-from collections.abc import Awaitable, Callable, Iterator
+from collections.abc import Awaitable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from kest_kernel import DenialCode, ExecutionPermitSpec
 
@@ -23,7 +23,11 @@ class PermitState(StrEnum):
 
 _ACTIVE_PERMIT: ContextVar[ExecutionPermit | None] = ContextVar("_ACTIVE_PERMIT", default=None)
 
-ResponseInspector = Callable[[bytes], Awaitable["ResponseGateResult"]]
+
+class ResponseInspector(Protocol):
+    def __call__(
+        self, response_bytes: bytes, *, receipt_jws: str | None = None
+    ) -> Awaitable[ResponseGateResult]: ...
 
 
 class ExecutionPermit:
@@ -38,6 +42,8 @@ class ExecutionPermit:
         *,
         is_two_phase: bool = False,
         manifest_digest: str = "",
+        remote_aud: str | None = None,
+        outbound_lineage_jws: str | None = None,
     ) -> None:
         self.spec = spec
         self.entry_id = entry_id
@@ -45,11 +51,45 @@ class ExecutionPermit:
         self._inspector = inspector
         self.is_two_phase = is_two_phase
         self.manifest_digest = manifest_digest
+        self._remote_aud = remote_aud if remote_aud is not None else spec.remote_aud
+        self._outbound_lineage_jws = outbound_lineage_jws
         self._lock = threading.Lock()
         self._state = PermitState.ISSUED
         self._intent_flushed = False
         self._response_inspected = False
         self._response_outcome_committed = False
+        self._bound_pop_jti: str | None = None
+        self._bound_request_sha256: str | None = None
+
+    @property
+    def remote_aud(self) -> str | None:
+        return self._remote_aud
+
+    @property
+    def outbound_lineage_jws(self) -> str | None:
+        return self._outbound_lineage_jws
+
+    @property
+    def bound_pop_jti(self) -> str | None:
+        with self._lock:
+            return self._bound_pop_jti
+
+    @property
+    def bound_request_sha256(self) -> str | None:
+        with self._lock:
+            return self._bound_request_sha256
+
+    def bind_mcp_call(self, pop_jti: str, request_sha256: str) -> None:
+        with self._lock:
+            if self._bound_pop_jti is not None or self._bound_request_sha256 is not None:
+                raise KestDeniedError(
+                    DenialCode.EXECUTION_PERMIT_MISSING,
+                    self.entry_id,
+                    self.trace_id,
+                    "ExecutionPermit already bound to an outbound MCP call",
+                )
+            self._bound_pop_jti = pop_jti
+            self._bound_request_sha256 = request_sha256
 
     @property
     def state(self) -> PermitState:
@@ -101,7 +141,9 @@ class ExecutionPermit:
         with self._lock:
             self._response_outcome_committed = True
 
-    async def inspect_response(self, response_bytes: bytes) -> ResponseGateResult:
+    async def inspect_response(
+        self, response_bytes: bytes, *, receipt_jws: str | None = None
+    ) -> ResponseGateResult:
         with self._lock:
             if not self._intent_flushed:
                 raise KestDeniedError(
@@ -115,7 +157,7 @@ class ExecutionPermit:
             inspector = self._inspector
         if inspector is None:
             raise RuntimeError("ExecutionPermit has no attached response inspector")
-        result = await inspector(response_bytes)
+        result = await inspector(response_bytes, receipt_jws=receipt_jws)
         with self._lock:
             self._response_inspected = True
             self._response_outcome_committed = True

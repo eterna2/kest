@@ -247,3 +247,196 @@ pub fn inspect_two_phase_response(
         observed_zones,
     }
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn inspect_mcp_two_phase_response(
+    result_json: &str,
+    pointer: &str,
+    zone_map: &BTreeMap<String, String>,
+    coi_locks: &BTreeMap<String, String>,
+    observed_zones_history: &[String],
+    zone_to_coi: &BTreeMap<String, String>,
+    pre_scoped_zone: Option<&str>,
+    max_response_bytes: usize,
+) -> ResponseInspectResult {
+    let Ok((_sha, canonical_len)) = crate::jcs::compute_mcp_response_sha256(result_json) else {
+        return ResponseInspectResult::Conflict {
+            observed_zones: Vec::new(),
+            denial_code: DenialCode::UntaggedMultitenantResponse,
+        };
+    };
+    if canonical_len > max_response_bytes {
+        return ResponseInspectResult::Conflict {
+            observed_zones: Vec::new(),
+            denial_code: DenialCode::ResponseSizeExceeded,
+        };
+    }
+
+    let Ok(root) = serde_json::from_str::<Value>(result_json) else {
+        return ResponseInspectResult::Conflict {
+            observed_zones: Vec::new(),
+            denial_code: DenialCode::UntaggedMultitenantResponse,
+        };
+    };
+    let structured = root.get("structuredContent").filter(|v| !v.is_null());
+    let Some(content_arr) = root.get("content").and_then(Value::as_array) else {
+        return ResponseInspectResult::Conflict {
+            observed_zones: Vec::new(),
+            denial_code: DenialCode::UntaggedMultitenantResponse,
+        };
+    };
+
+    let mut text_blocks = Vec::with_capacity(content_arr.len());
+    for block in content_arr {
+        let Some(obj) = block.as_object() else {
+            return ResponseInspectResult::Conflict {
+                observed_zones: Vec::new(),
+                denial_code: DenialCode::UntaggedMultitenantResponse,
+            };
+        };
+        if obj.get("type").and_then(Value::as_str) != Some("text") {
+            return ResponseInspectResult::Conflict {
+                observed_zones: Vec::new(),
+                denial_code: DenialCode::UntaggedMultitenantResponse,
+            };
+        }
+        let Some(text_str) = obj.get("text").and_then(Value::as_str) else {
+            return ResponseInspectResult::Conflict {
+                observed_zones: Vec::new(),
+                denial_code: DenialCode::UntaggedMultitenantResponse,
+            };
+        };
+        text_blocks.push(text_str);
+    }
+
+    if structured.is_none() && content_arr.is_empty() {
+        return ResponseInspectResult::Conflict {
+            observed_zones: Vec::new(),
+            denial_code: DenialCode::UntaggedMultitenantResponse,
+        };
+    }
+
+    let mut all_observed = BTreeSet::new();
+    let mut had_conflict = false;
+
+    if let Some(sc) = structured {
+        // mcp>=2.0 wraps `-> str` tool outputs as `{"result": "<json>"}`.
+        // Inspect the inner string only when `structuredContent` has the exact single key
+        // `"result"` holding a string and the pointer does not target `/result`.
+        let wrapped_str = if pointer != "/result"
+            && !pointer.starts_with("/result/")
+            && let Some(obj) = sc.as_object()
+            && obj.len() == 1
+            && let Some(Value::String(inner)) = obj.get("result")
+        {
+            Some(inner.as_bytes())
+        } else {
+            None
+        };
+        let owned_sc_bytes;
+        let sc_bytes: &[u8] = if let Some(inner_b) = wrapped_str {
+            inner_b
+        } else {
+            let Ok(bytes) = serde_json::to_vec(sc) else {
+                return ResponseInspectResult::Conflict {
+                    observed_zones: Vec::new(),
+                    denial_code: DenialCode::UntaggedMultitenantResponse,
+                };
+            };
+            owned_sc_bytes = bytes;
+            &owned_sc_bytes
+        };
+        match inspect_two_phase_response(
+            pointer,
+            zone_map,
+            coi_locks,
+            observed_zones_history,
+            zone_to_coi,
+            pre_scoped_zone,
+            usize::MAX,
+            sc_bytes,
+        ) {
+            ResponseInspectResult::Clean { observed_zones, .. } => {
+                all_observed.extend(observed_zones);
+            }
+            ResponseInspectResult::Conflict {
+                observed_zones,
+                denial_code: DenialCode::UntaggedMultitenantResponse,
+            } => {
+                all_observed.extend(observed_zones);
+                return ResponseInspectResult::Conflict {
+                    observed_zones: all_observed.into_iter().collect(),
+                    denial_code: DenialCode::UntaggedMultitenantResponse,
+                };
+            }
+            ResponseInspectResult::Conflict { observed_zones, .. } => {
+                all_observed.extend(observed_zones);
+                had_conflict = true;
+            }
+        }
+    }
+
+    for text_str in text_blocks {
+        match inspect_two_phase_response(
+            pointer,
+            zone_map,
+            coi_locks,
+            observed_zones_history,
+            zone_to_coi,
+            pre_scoped_zone,
+            usize::MAX,
+            text_str.as_bytes(),
+        ) {
+            ResponseInspectResult::Clean { observed_zones, .. } => {
+                all_observed.extend(observed_zones);
+            }
+            ResponseInspectResult::Conflict {
+                observed_zones,
+                denial_code: DenialCode::UntaggedMultitenantResponse,
+            } => {
+                all_observed.extend(observed_zones);
+                return ResponseInspectResult::Conflict {
+                    observed_zones: all_observed.into_iter().collect(),
+                    denial_code: DenialCode::UntaggedMultitenantResponse,
+                };
+            }
+            ResponseInspectResult::Conflict { observed_zones, .. } => {
+                all_observed.extend(observed_zones);
+                had_conflict = true;
+            }
+        }
+    }
+
+    let observed_zones: Vec<String> = all_observed.iter().cloned().collect();
+    let heterogeneous = all_observed.len() > 1;
+    let mismatches_prescope =
+        pre_scoped_zone.is_some_and(|pre| all_observed.iter().any(|z| z.as_str() != pre));
+    let coi_conflict = all_observed.iter().any(|z| {
+        zone_to_coi
+            .get(z)
+            .and_then(|grp| coi_locks.get(grp))
+            .is_some_and(|locked| locked != z)
+    });
+    let observed_conflict = all_observed.iter().any(|z| {
+        zone_to_coi.get(z).is_some_and(|grp| {
+            observed_zones_history
+                .iter()
+                .any(|oz| zone_to_coi.get(oz) == Some(grp) && oz != z)
+        })
+    });
+
+    if had_conflict || heterogeneous || mismatches_prescope || coi_conflict || observed_conflict {
+        return ResponseInspectResult::Conflict {
+            observed_zones,
+            denial_code: DenialCode::PostResponseZoneViolation,
+        };
+    }
+
+    ResponseInspectResult::Clean {
+        effective_zone: observed_zones
+            .first()
+            .cloned()
+            .or_else(|| pre_scoped_zone.map(String::from)),
+        observed_zones,
+    }
+}

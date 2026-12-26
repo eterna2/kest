@@ -526,7 +526,7 @@ def _compute_widened_cedar_rules(base_cedar: str, cand_cedar: str) -> list[str]:
 def _compute_manifest_privilege_widenings(
     base_manifest: dict[str, Any],
     cand_manifest: dict[str, Any],
-) -> tuple[list[str], list[str], list[str], list[str], bool, list[str]]:
+) -> tuple[list[str], list[str], list[str], list[str], bool, list[str], list[str]]:
     base_tools = dict(base_manifest.get("tool_registry", {}))
     cand_tools = dict(cand_manifest.get("tool_registry", {}))
     base_agents = dict(base_manifest.get("agents", {}))
@@ -542,6 +542,7 @@ def _compute_manifest_privilege_widenings(
         cand_manifest, "mutation_class", "allowed_mutation_classes"
     ) - _extract_classes(base_manifest, "mutation_class", "allowed_mutation_classes")
     downgrades: list[str] = []
+    hardening_diffs: list[str] = []
 
     # Per-agent permission additions for tools/zones/classes already present globally
     for ag_id, cand_c in cand_agents.items():
@@ -586,6 +587,12 @@ def _compute_manifest_privilege_widenings(
                 "require_quarantined_return"
             ):
                 downgrades.append(f"manifest:downgrade:quarantine:{ag_id}")
+            base_store_mode = str(base_c.get("store_mode") or "durable")
+            cand_store_mode = str(cand_c.get("store_mode") or "durable")
+            if base_store_mode == "durable" and cand_store_mode == "stateless_verifier":
+                downgrades.append(f"manifest:downgrade:store_mode:{ag_id}")
+            elif base_store_mode == "stateless_verifier" and cand_store_mode == "durable":
+                hardening_diffs.append(f"manifest:hardening:store_mode:{ag_id}")
 
     # Tool-registry security downgrades
     for t_id, base_t in base_tools.items():
@@ -606,6 +613,10 @@ def _compute_manifest_privilege_widenings(
             "allow_private_egress", False
         ):
             downgrades.append(f"manifest:widen:allow_private_egress:{t_id}")
+        base_ra = base_t.get("remote_aud")
+        cand_ra = cand_t.get("remote_aud")
+        if base_ra is not None and cand_ra != base_ra:
+            downgrades.append(f"manifest:downgrade:remote_aud:{t_id}")
         default_max_rb = 1_048_576
         base_rb = base_t.get("max_response_bytes")
         cand_rb = cand_t.get("max_response_bytes")
@@ -690,6 +701,7 @@ def _compute_manifest_privilege_widenings(
         sorted(added_mutation),
         increased_max_depth,
         sorted(set(downgrades)),
+        sorted(set(hardening_diffs)),
     )
 
 
@@ -787,6 +799,7 @@ def run_policy_check(
         added_mutation,
         increased_max_depth,
         manifest_downgrades,
+        hardening_diffs,
     ) = _compute_manifest_privilege_widenings(base_manifest, cand_manifest)
     widened_rules = sorted(
         set(_compute_widened_cedar_rules(base_cedar, cand_cedar)) | set(manifest_downgrades)
@@ -849,6 +862,7 @@ def run_policy_check(
         "added_mutation_classes": added_mutation,
         "increased_max_depth": increased_max_depth,
         "widened_cedar_rules": widened_rules,
+        "hardening_diffs": hardening_diffs,
         "fixture_results": fixture_results,
     }
     target_out = out_path if out_path is not None else Path("kest-policy-diff.json")

@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 import kest_kernel
 from kest_kernel import CompiledBundle, DenialCode, KernelEffect
 
+from kest_runtime._mcp_wire import CANONICAL_MCP_DENIAL_RESULT_JSON
 from kest_runtime.errors import KestDeniedError, parse_kernel_value_error
 from kest_runtime.otel import KestTelemetry
 from kest_runtime.permit import ExecutionPermit, ResponseInspector
@@ -101,6 +102,19 @@ def make_segment_signer(ledger_signer: SignerConfig) -> SegmentSigner:
     return _sign
 
 
+_CANONICAL_DENIAL_SHA256 = hashlib.sha256(
+    CANONICAL_MCP_DENIAL_RESULT_JSON.encode("utf-8")
+).hexdigest()
+
+
+@dataclass(frozen=True)
+class McpCallPermitContext:
+    permit: ExecutionPermit | None
+    commit: CommitResult
+    pre_scoped_zone: str | None
+    signed_receipt: str | None = None
+
+
 @dataclass(frozen=True)
 class BundleMetadata:
     zone_to_coi: dict[str, str]
@@ -109,6 +123,8 @@ class BundleMetadata:
     agent_allowed_tools: dict[str, tuple[str, ...]]
     agent_max_quarantined_returns: dict[str, int] = field(default_factory=dict)
     agent_max_quarantined_bytes: dict[str, int] = field(default_factory=dict)
+    agent_store_mode: dict[str, str] = field(default_factory=dict)
+    tool_remote_aud: dict[str, str] = field(default_factory=dict)
 
 
 def _extract_unverified_jws_header(jws: str) -> dict[str, Any] | None:
@@ -126,17 +142,31 @@ def _extract_unverified_jws_header(jws: str) -> dict[str, Any] | None:
         return None
 
 
-def parse_bundle_metadata(manifest_jws: str) -> BundleMetadata:
+def parse_bundle_metadata(
+    manifest_jws: str,
+    compiled_bundle: CompiledBundle | None = None,
+) -> BundleMetadata:
     payload = _extract_unverified_jws_payload(manifest_jws) or {}
     zone_to_coi: dict[str, str] = {}
     for grp, zones in payload.get("coi_groups", {}).items():
         for z in zones:
             zone_to_coi[str(z)] = str(grp)
     tool_specs = {str(tid): dict(spec) for tid, spec in payload.get("tool_registry", {}).items()}
+    tool_remote_aud: dict[str, str] = {}
+    for tid, spec in tool_specs.items():
+        if compiled_bundle is not None:
+            ra = compiled_bundle.tool_remote_aud(tid)
+            if ra is not None:
+                tool_remote_aud[tid] = ra
+        else:
+            raw_ra = spec.get("remote_aud")
+            if isinstance(raw_ra, str) and raw_ra:
+                tool_remote_aud[tid] = raw_ra
     agent_enforcement: dict[str, str] = {}
     agent_allowed_tools: dict[str, tuple[str, ...]] = {}
     agent_max_quarantined_returns: dict[str, int] = {}
     agent_max_quarantined_bytes: dict[str, int] = {}
+    agent_store_mode: dict[str, str] = {}
     for aid, charter in payload.get("agents", {}).items():
         aid_s = str(aid)
         agent_enforcement[aid_s] = str(charter.get("enforcement_mode", "enforce"))
@@ -145,6 +175,10 @@ def parse_bundle_metadata(manifest_jws: str) -> BundleMetadata:
             charter.get("max_quarantined_returns_per_session", 8)
         )
         agent_max_quarantined_bytes[aid_s] = int(charter.get("max_quarantined_return_bytes", 4096))
+        if compiled_bundle is not None:
+            agent_store_mode[aid_s] = compiled_bundle.agent_store_mode(aid_s)
+        else:
+            agent_store_mode[aid_s] = str(charter.get("store_mode") or "durable")
     return BundleMetadata(
         zone_to_coi=zone_to_coi,
         tool_specs=tool_specs,
@@ -152,6 +186,8 @@ def parse_bundle_metadata(manifest_jws: str) -> BundleMetadata:
         agent_allowed_tools=agent_allowed_tools,
         agent_max_quarantined_returns=agent_max_quarantined_returns,
         agent_max_quarantined_bytes=agent_max_quarantined_bytes,
+        agent_store_mode=agent_store_mode,
+        tool_remote_aud=tool_remote_aud,
     )
 
 
@@ -290,7 +326,7 @@ class CommitCoordinator(Protocol):
         session: KestSession,
         tool_id: str,
         args: dict[str, Any],
-        target_aud: str,
+        target_aud: str | None,
         entry_signer: EntrySigner,
         normalized_request_sha256: str | None = None,
         approval_jws: str | None = None,
@@ -298,7 +334,25 @@ class CommitCoordinator(Protocol):
         now_utc: int = 0,
         telemetry: KestTelemetry | None = None,
         response_inspector_factory: Any = None,
+        lineage_signer: SignerConfig | None = None,
     ) -> ToolCallPermitContext: ...
+
+    async def execute_mcp_call(
+        self,
+        ring: BundleRing,
+        local_agent_id: str,
+        tool_id: str,
+        clean_args: dict[str, Any],
+        lineage_jws: str,
+        pop_jws: str,
+        approval_jws: str | None,
+        req_sha: str,
+        entry_signer: EntrySigner,
+        workload_signer: SignerConfig,
+        now_utc: int = 0,
+        telemetry: KestTelemetry | None = None,
+        response_inspector_factory: Any = None,
+    ) -> McpCallPermitContext: ...
 
     async def commit_tool_response(
         self,
@@ -313,6 +367,12 @@ class CommitCoordinator(Protocol):
         telemetry: KestTelemetry | None = None,
         local_agent_id: str = "",
         pre_scoped_zone: str | None = None,
+        action_kind: str | None = None,
+        receipt_jws: str | None = None,
+        receipt_claims_out_json: str | None = None,
+        workload_signer: SignerConfig | None = None,
+        receipt_out_box: list[str | None] | None = None,
+        mcp_envelope: bool = False,
     ) -> ResponseGateResult: ...
 
     async def commit_handoff_out(
@@ -396,6 +456,8 @@ class CoalescedCommitCoordinator:
         store_commit_ms: float | None = None,
         quarantine_outcome: str | None = None,
         store_backend: str = "unknown",
+        verifier_mode: str = "",
+        remote_aud: str = "",
     ) -> None:
         tel.annotate_eval_span(
             span,
@@ -414,6 +476,8 @@ class CoalescedCommitCoordinator:
             store_commit_ms=store_commit_ms,
             quarantine_outcome=quarantine_outcome,
             store_backend=store_backend,
+            verifier_mode=verifier_mode,
+            remote_aud=remote_aud,
         )
         if commit_res.decision == "Deny":
             code = (
@@ -507,7 +571,7 @@ class CoalescedCommitCoordinator:
         session: KestSession,
         tool_id: str,
         args: dict[str, Any],
-        target_aud: str,
+        target_aud: str | None,
         entry_signer: EntrySigner,
         normalized_request_sha256: str | None = None,
         approval_jws: str | None = None,
@@ -515,6 +579,7 @@ class CoalescedCommitCoordinator:
         now_utc: int = 0,
         telemetry: KestTelemetry | None = None,
         response_inspector_factory: Any = None,
+        lineage_signer: SignerConfig | None = None,
     ) -> ToolCallPermitContext:
         tel = telemetry or KestTelemetry()
         with tel.start_eval_span() as (span, trace_id):
@@ -586,6 +651,31 @@ class CoalescedCommitCoordinator:
                     ) from exc
 
                 bundle, meta = self._select_session_bundle(ring, existing, entry_id, trace_id)
+                spec_remote = meta.tool_remote_aud.get(tool_id)
+                remote_aud = (
+                    spec_remote
+                    if spec_remote is not None and spec_remote != local_agent_id
+                    else None
+                )
+                if remote_aud is not None:
+                    if target_aud is not None and target_aud != remote_aud:
+                        raise KestDeniedError(
+                            DenialCode.APPROVAL_ARGS_MISMATCH,
+                            entry_id,
+                            trace_id,
+                            "target_aud disagrees with ToolSpec.remote_aud",
+                        )
+                    effective_target_aud = remote_aud
+                else:
+                    if target_aud is not None and target_aud not in ("local", local_agent_id):
+                        raise KestDeniedError(
+                            DenialCode.APPROVAL_ARGS_MISMATCH,
+                            entry_id,
+                            trace_id,
+                            "target_aud disagrees with local tool hosting",
+                        )
+                    effective_target_aud = target_aud or "local"
+
                 snap = existing or _genesis_snapshot(
                     local_agent_id=local_agent_id,
                     session_id=session.session_id,
@@ -613,7 +703,7 @@ class CoalescedCommitCoordinator:
                         "scope_id": session.scope_id,
                         "tool_id": tool_id,
                         "args_json": args,
-                        "target_aud": target_aud,
+                        "target_aud": effective_target_aud,
                         "normalized_request_sha256": normalized_request_sha256,
                     }
                 )
@@ -639,6 +729,68 @@ class CoalescedCommitCoordinator:
                     or tool_spec.get("mutation_class", "none") != "none"
                 )
 
+                lineage_finalizer = None
+                if (
+                    remote_aud is not None
+                    and lineage_signer is not None
+                    and effect.decision != "Deny"
+                ):
+                    eff_limits_snapshot = virtual_snap["scope_limits"].get(
+                        session.scope_id, {}
+                    ).get("effective_limits") or json.loads(
+                        bundle.charter_effective_limits_json(local_agent_id)
+                    )
+                    parent_scope_val = virtual_snap["scope_parents"].get(session.scope_id)
+                    base_lineage_obj: dict[str, Any] = (
+                        json.loads(effect.lineage_claims_out_json)
+                        if effect.lineage_claims_out_json is not None
+                        else {
+                            "schema_version": "2.0",
+                            "kid": lineage_signer.kid,
+                            "issuer_agent_id": local_agent_id,
+                            "subject_agent_id": remote_aud,
+                            "scope_id": session.scope_id,
+                            "parent_scope_id": parent_scope_val,
+                            "session_id": session.session_id,
+                            "parent_entry_id": entry_id,
+                            "tip_hash": "0" * 64,
+                            "state_version": snap.state_version + 1,
+                            "bundle_epoch": bundle.bundle_epoch,
+                            "revocation_epoch": bundle.revocation_epoch,
+                            "effective_limits": eff_limits_snapshot,
+                            "taints": [],
+                            "coi_locks": {},
+                            "depth": len(
+                                eff_limits_snapshot.get("lineage_chain", [local_agent_id])
+                            ),
+                            "iat": now_utc,
+                            "exp": now_utc + 300,
+                        }
+                    )
+
+                    def _finalize_outbound_lineage(
+                        outcome_tip_hash: str,
+                        state_version: int,
+                        live_taints: set[str],
+                        live_coi_locks: dict[str, str],
+                        _base_obj: dict[str, Any] = base_lineage_obj,
+                        _signer: SignerConfig = lineage_signer,
+                    ) -> str:
+                        claims = dict(_base_obj)
+                        claims["tip_hash"] = outcome_tip_hash
+                        claims["state_version"] = state_version
+                        claims["taints"] = sorted(live_taints)
+                        claims["coi_locks"] = live_coi_locks
+                        return kest_kernel.sign_jws_jcs(
+                            "application/kest-lineage+jws",
+                            _signer.kid,
+                            _signer.alg,
+                            _signer.private_pkcs8_pem,
+                            json.dumps(claims),
+                        )
+
+                    lineage_finalizer = _finalize_outbound_lineage
+
                 t_commit0 = time.perf_counter()
                 try:
                     commit_res = await self.store.commit_precall_reservation(
@@ -659,6 +811,7 @@ class CoalescedCommitCoordinator:
                         approval_jti=appr_jti if effect.consumed_approval_jti is not None else None,
                         approver_kid=appr_kid if effect.consumed_approval_jti is not None else None,
                         trace_id=trace_id,
+                        lineage_finalizer=lineage_finalizer,
                     )
                 except NeedRetryEvalError:
                     continue
@@ -707,6 +860,7 @@ class CoalescedCommitCoordinator:
                     kernel_eval_ms=eval_ms,
                     store_commit_ms=commit_ms,
                     store_backend=store_backend,
+                    remote_aud=remote_aud or "",
                 )
                 if effect.permit_spec is None:
                     raise RuntimeError("Allow effect missing permit_spec")
@@ -716,31 +870,515 @@ class CoalescedCommitCoordinator:
                 pre_scoped_zone = intent_obj.get("zone_id")
                 permit_box: list[ExecutionPermit] = []
 
-                async def _inspector(
-                    resp_bytes: bytes,
-                    _b: CompiledBundle = bundle,
-                    _m: BundleMetadata = meta,
-                    _box: list[ExecutionPermit] = permit_box,
-                ) -> ResponseGateResult:
-                    return await self.commit_tool_response(
-                        _b,
-                        _m,
-                        session,
-                        _box[0],
-                        tool_id,
-                        entry_signer,
-                        resp_bytes,
-                        now_utc=now_utc,
-                        telemetry=tel,
-                        local_agent_id=local_agent_id,
-                    )
+                def _make_default_inspector(
+                    _b: CompiledBundle,
+                    _m: BundleMetadata,
+                    _box: list[ExecutionPermit],
+                ) -> ResponseInspector:
+                    async def _inspector(
+                        response_bytes: bytes,
+                        *,
+                        receipt_jws: str | None = None,
+                    ) -> ResponseGateResult:
+                        return await self.commit_tool_response(
+                            _b,
+                            _m,
+                            session,
+                            _box[0],
+                            tool_id,
+                            entry_signer,
+                            response_bytes,
+                            now_utc=now_utc,
+                            telemetry=tel,
+                            local_agent_id=local_agent_id,
+                            receipt_jws=receipt_jws,
+                        )
+
+                    return _inspector
 
                 inspector: ResponseInspector = (
                     response_inspector_factory(bundle, meta, pre_scoped_zone)
                     if response_inspector_factory is not None
-                    else _inspector
+                    else _make_default_inspector(bundle, meta, permit_box)
                 )
                 session.pinned_manifest_digest = bundle.manifest_digest
+                permit = ExecutionPermit(
+                    spec=effect.permit_spec,
+                    entry_id=commit_res.entry_id,
+                    trace_id=trace_id,
+                    inspector=inspector,
+                    is_two_phase=(tool_spec.get("zone_mode", {}).get("kind") == "two_phase"),
+                    manifest_digest=bundle.manifest_digest,
+                    remote_aud=effect.permit_spec.remote_aud,
+                    outbound_lineage_jws=commit_res.signed_lineage,
+                )
+                permit_box.append(permit)
+                permit.mark_intent_flushed(commit_res.entry_id)
+                return ToolCallPermitContext(
+                    permit=permit,
+                    commit=commit_res,
+                    pre_scoped_zone=pre_scoped_zone,
+                )
+
+            tel.record_store_error("session_state")
+            raise KestDeniedError(
+                DenialCode.SESSION_STORE_UNAVAILABLE,
+                entry_id,
+                trace_id,
+                "parallel taint retry limit exhausted",
+            )
+
+    async def execute_mcp_call(
+        self,
+        ring: BundleRing,
+        local_agent_id: str,
+        tool_id: str,
+        clean_args: dict[str, Any],
+        lineage_jws: str,
+        pop_jws: str,
+        approval_jws: str | None,
+        req_sha: str,
+        entry_signer: EntrySigner,
+        workload_signer: SignerConfig,
+        now_utc: int = 0,
+        telemetry: KestTelemetry | None = None,
+        response_inspector_factory: Any = None,
+    ) -> McpCallPermitContext:
+        tel = telemetry or KestTelemetry()
+        with tel.start_eval_span() as (span, trace_id):
+            entry_id = f"ent-{uuid.uuid4().hex[:24]}"
+            unverified = _extract_unverified_jws_payload(lineage_jws)
+            if not isinstance(unverified, dict):
+                raise KestDeniedError(
+                    DenialCode.MANIFEST_POP_FAILED,
+                    entry_id,
+                    trace_id,
+                    "malformed Kest-Lineage payload",
+                )
+            issuer_id = unverified.get("issuer_agent_id")
+            caller_sid = unverified.get("session_id")
+            caller_scope_id = unverified.get("scope_id")
+            eff_limits = unverified.get("effective_limits")
+            if (
+                not isinstance(issuer_id, str)
+                or not isinstance(caller_sid, str)
+                or not isinstance(caller_scope_id, str)
+                or not isinstance(eff_limits, dict)
+            ):
+                raise KestDeniedError(
+                    DenialCode.MANIFEST_POP_FAILED,
+                    entry_id,
+                    trace_id,
+                    "malformed Kest-Lineage claim types",
+                )
+            raw_digest = eff_limits.get("manifest_digest")
+            manifest_digest = raw_digest if isinstance(raw_digest, str) else ""
+            matched = ring.select_for_digest(manifest_digest)
+            if matched is None:
+                raise KestDeniedError(
+                    DenialCode.BUNDLE_ROLLBACK_DETECTED,
+                    entry_id,
+                    trace_id,
+                    "incoming Kest-Lineage manifest_digest not present in BundleRing",
+                )
+            server_session_id = f"mcp:{len(issuer_id.encode('utf-8'))}:{issuer_id}:{caller_sid}"
+            caller_coi_raw = unverified.get("coi_locks")
+            caller_coi = (
+                {str(k): str(v) for k, v in caller_coi_raw.items()}
+                if isinstance(caller_coi_raw, dict)
+                else {}
+            )
+            args_canonical = kest_kernel.canonicalize_jcs(
+                json.dumps({"tool_id": tool_id, "args": clean_args})
+            )
+            payload_sha = _sha256_hex(args_canonical)
+
+            pop_claims = _extract_unverified_jws_payload(pop_jws) or {}
+            raw_pop_jti = pop_claims.get("jti")
+            pop_jti = raw_pop_jti if isinstance(raw_pop_jti, str) else None
+
+            appr_jti: str | None = None
+            appr_kid: str | None = None
+            if approval_jws is not None:
+                appr_header = _extract_unverified_jws_header(approval_jws)
+                if appr_header is not None and isinstance(appr_header.get("kid"), str):
+                    appr_kid = appr_header["kid"]
+                appr_claims = _extract_unverified_jws_payload(approval_jws)
+                if appr_claims is not None:
+                    raw_appr_jti = appr_claims.get("jti")
+                    if isinstance(raw_appr_jti, str):
+                        appr_jti = raw_appr_jti
+                    if appr_kid is None and isinstance(appr_claims.get("kid"), str):
+                        appr_kid = appr_claims["kid"]
+
+            store_backend = str(getattr(self.store, "backend_name", "unknown"))
+            for _attempt in range(6):
+                t_eval0 = time.perf_counter()
+                try:
+                    existing = await self.store.get_snapshot(
+                        server_session_id, "root", now_utc, allow_unseen_handoff=True
+                    )
+                    if existing is not None:
+                        max_be, max_re = existing.max_bundle_epoch, existing.max_revocation_epoch
+                    else:
+                        max_be, max_re = await self.store.get_epoch_watermarks()
+                except KestDeniedError as denied:
+                    self._handle_store_denied(
+                        tel,
+                        span,
+                        denied,
+                        store_name="session_state",
+                        fallback_entry_id=entry_id,
+                        fallback_trace_id=trace_id,
+                        event_kind="McpCall",
+                        direction="inbound",
+                        enforcement_mode=matched[1].agent_enforcement.get(
+                            local_agent_id, "enforce"
+                        ),
+                        manifest_id=matched[0].manifest_digest,
+                        bundle_epoch=matched[0].bundle_epoch,
+                        store_backend=store_backend,
+                    )
+                except Exception as exc:
+                    raise self._annotate_store_exception(
+                        tel,
+                        span,
+                        exc,
+                        code=DenialCode.SESSION_STORE_UNAVAILABLE,
+                        store_name="session_state",
+                        entry_id=entry_id,
+                        trace_id=trace_id,
+                        event_kind="McpCall",
+                        direction="inbound",
+                        enforcement_mode=matched[1].agent_enforcement.get(
+                            local_agent_id, "enforce"
+                        ),
+                        manifest_id=matched[0].manifest_digest,
+                        bundle_epoch=matched[0].bundle_epoch,
+                        store_backend=store_backend,
+                    ) from exc
+
+                bundle, meta = (
+                    self._select_session_bundle(ring, existing, entry_id, trace_id)
+                    if existing is not None
+                    else matched
+                )
+                snap = existing or _genesis_snapshot(
+                    local_agent_id=local_agent_id,
+                    session_id=server_session_id,
+                    scope_id="root",
+                    bundle=bundle,
+                    max_bundle_epoch=max_be,
+                    max_revocation_epoch=max_re,
+                    include_root_tree=False,
+                )
+                virtual_snap = _apply_inflight_to_virtual_snapshot(
+                    snap,
+                    local_agent_id,
+                    bundle,
+                    meta.zone_to_coi,
+                    populate_root_tree=(existing is not None),
+                )
+                try:
+                    local_charter_limits = json.loads(
+                        bundle.charter_effective_limits_json(local_agent_id)
+                    )
+                except ValueError as exc:
+                    code, msg = parse_kernel_value_error(exc)
+                    raise KestDeniedError(code, entry_id, trace_id, msg) from exc
+
+                event_json = json.dumps(
+                    {
+                        "kind": "McpCall",
+                        "entry_id": entry_id,
+                        "scope_id": caller_scope_id,
+                        "server_session_id": server_session_id,
+                        "target_aud": local_agent_id,
+                        "expected_pop_sha256": req_sha,
+                        "lineage_jws": lineage_jws,
+                        "tool_id": tool_id,
+                        "args_json": clean_args,
+                        "normalized_request_sha256": req_sha,
+                        "local_charter_limits": local_charter_limits,
+                        "verifier_mode": "durable",
+                    }
+                )
+                raw_proofs_json = json.dumps(
+                    {
+                        "pop_jws": pop_jws,
+                        "approval_jws": approval_jws,
+                        "max_bundle_epoch": max_be,
+                        "max_revocation_epoch": max_re,
+                        "pop_jti_consumed": (
+                            pop_jti in snap.consumed_pop_jtis if pop_jti else False
+                        ),
+                        "approval_jti_consumed": (
+                            appr_jti in snap.consumed_approval_jtis if appr_jti else False
+                        ),
+                    }
+                )
+                effect: KernelEffect = bundle.evaluate(
+                    now_utc, json.dumps(virtual_snap), event_json, raw_proofs_json
+                )
+                eval_ms = (time.perf_counter() - t_eval0) * 1000.0
+                mut_obj = json.loads(effect.state_mutations_json)
+                enf_mode = str(
+                    mut_obj.get("new_scope_limits", {})
+                    .get("root", {})
+                    .get("effective_limits", {})
+                    .get(
+                        "enforcement_mode",
+                        virtual_snap["scope_limits"]
+                        .get("root", {})
+                        .get("effective_limits", {})
+                        .get(
+                            "enforcement_mode",
+                            local_charter_limits.get(
+                                "enforcement_mode",
+                                meta.agent_enforcement.get(local_agent_id, "enforce"),
+                            ),
+                        ),
+                    )
+                )
+
+                # Pre-auth failures never invoke Ed25519/ES256 receipt signing or DB writes.
+                if effect.decision == "Deny" and effect.receipt_claims_out_json is None:
+                    code = effect.denial_code or DenialCode.MANIFEST_POP_FAILED
+                    tel.annotate_aborted_eval_span(
+                        span,
+                        entry_id=entry_id,
+                        denial_code=code.value,
+                        event_kind="McpCall",
+                        direction="inbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
+                        verifier_mode="durable",
+                    )
+                    raise KestDeniedError(code, entry_id, trace_id)
+
+                tool_spec = meta.tool_specs.get(tool_id, {})
+                egress_or_mutation = (
+                    tool_spec.get("egress_class", "none") != "none"
+                    or tool_spec.get("mutation_class", "none") != "none"
+                )
+                base_claims_json = effect.receipt_claims_out_json
+                receipt_finalizer = None
+                if base_claims_json is not None:
+                    merged_coi = dict(caller_coi)
+                    merged_coi.update(snap.coi_locks)
+                    obs_hist = list(snap.observed_zones)
+
+                    def _finalize_tx1_receipt(
+                        sid: str,
+                        eid: str,
+                        entry_sha: str,
+                        final_decision: str,
+                        final_denial_code: str | None,
+                        final_session_locked: bool,
+                        _base_json: str = base_claims_json,
+                        _bundle: CompiledBundle = bundle,
+                        _signer: SignerConfig = workload_signer,
+                        _coi: dict[str, str] = merged_coi,
+                        _obs_hist: list[str] = obs_hist,
+                    ) -> str | None:
+                        claims = json.loads(_base_json)
+                        claims["kid"] = _signer.kid
+                        wp_json = json.dumps(
+                            {"session_id": sid, "entry_id": eid, "tip_hash": entry_sha}
+                        )
+                        finalized = _bundle.finalize_mcp_receipt(
+                            json.dumps(claims),
+                            _signer.alg,
+                            wp_json,
+                            _coi,
+                            _obs_hist,
+                            override_decision=final_decision,
+                            override_denial_code=final_denial_code,
+                            override_session_locked=final_session_locked,
+                            override_response_sha256=(
+                                _CANONICAL_DENIAL_SHA256 if final_decision == "Deny" else None
+                            ),
+                        )
+                        if finalized is None:
+                            return None
+                        return kest_kernel.sign_jws_jcs(
+                            "application/kest-receipt+jws",
+                            _signer.kid,
+                            _signer.alg,
+                            _signer.private_pkcs8_pem,
+                            finalized,
+                        )
+
+                    receipt_finalizer = _finalize_tx1_receipt
+
+                t_commit0 = time.perf_counter()
+                try:
+                    commit_res = await self.store.commit_precall_reservation(
+                        snap,
+                        effect,
+                        entry_signer,
+                        now_utc,
+                        entry_id=entry_id,
+                        scope_id=caller_scope_id,
+                        tool_id=tool_id,
+                        payload_sha256=payload_sha,
+                        bundle_epoch=bundle.bundle_epoch,
+                        revocation_epoch=bundle.revocation_epoch,
+                        manifest_digest=bundle.manifest_digest,
+                        enforcement_mode=enf_mode,
+                        egress_or_mutation=egress_or_mutation,
+                        zone_to_coi=meta.zone_to_coi,
+                        approval_jti=appr_jti if effect.consumed_approval_jti is not None else None,
+                        approver_kid=appr_kid if effect.consumed_approval_jti is not None else None,
+                        trace_id=trace_id,
+                        action_kind="McpCall",
+                        pop_jti=(
+                            effect.consumed_pop_jti[0]
+                            if effect.consumed_pop_jti is not None
+                            else None
+                        ),
+                        pop_exp=(
+                            effect.consumed_pop_jti[1]
+                            if effect.consumed_pop_jti is not None
+                            else None
+                        ),
+                        allow_unseen_handoff=True,
+                        state_scope_id="root",
+                        receipt_finalizer=receipt_finalizer,
+                    )
+                except NeedRetryEvalError:
+                    continue
+                except KestDeniedError as denied:
+                    self._handle_store_denied(
+                        tel,
+                        span,
+                        denied,
+                        store_name=store_backend,
+                        fallback_entry_id=entry_id,
+                        fallback_trace_id=trace_id,
+                        event_kind="McpCall",
+                        direction="inbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
+                    )
+                except Exception as exc:
+                    raise self._annotate_store_exception(
+                        tel,
+                        span,
+                        exc,
+                        code=DenialCode.LEDGER_WRITE_FAILED,
+                        store_name=store_backend,
+                        entry_id=entry_id,
+                        trace_id=trace_id,
+                        event_kind="McpCall",
+                        direction="inbound",
+                        enforcement_mode=enf_mode,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=bundle.bundle_epoch,
+                        store_backend=store_backend,
+                    ) from exc
+
+                commit_ms = (time.perf_counter() - t_commit0) * 1000.0
+                if commit_res.decision == "Deny":
+                    tel.annotate_eval_span(
+                        span,
+                        entry_id=commit_res.entry_id,
+                        root_hash=commit_res.root_hash,
+                        tip_hash=commit_res.tip_hash,
+                        manifest_id=bundle.manifest_digest,
+                        bundle_epoch=commit_res.bundle_epoch,
+                        session_seq=commit_res.seq,
+                        event_kind="McpCall",
+                        decision=commit_res.decision,
+                        denial_code=commit_res.denial_code,
+                        enforcement_mode=enf_mode,
+                        direction="inbound",
+                        kernel_eval_ms=eval_ms,
+                        store_commit_ms=commit_ms,
+                        store_backend=store_backend,
+                        verifier_mode="durable",
+                    )
+                    return McpCallPermitContext(
+                        permit=None,
+                        commit=commit_res,
+                        pre_scoped_zone=None,
+                        signed_receipt=commit_res.signed_receipt,
+                    )
+
+                self._finalize_commit(
+                    tel,
+                    span,
+                    commit_res=commit_res,
+                    trace_id=trace_id,
+                    manifest_digest=bundle.manifest_digest,
+                    event_kind="McpCall",
+                    enforcement_mode=enf_mode,
+                    direction="inbound",
+                    kernel_eval_ms=eval_ms,
+                    store_commit_ms=commit_ms,
+                    store_backend=store_backend,
+                    verifier_mode="durable",
+                )
+                if effect.permit_spec is None or base_claims_json is None:
+                    raise RuntimeError("Allow McpCall effect missing permit_spec or receipt claims")
+                intent_obj = (
+                    json.loads(effect.intent_draft_json) if effect.intent_draft_json else {}
+                )
+                pre_scoped_zone = intent_obj.get("zone_id")
+                server_session = KestSession(
+                    session_id=server_session_id,
+                    scope_id="root",
+                    trace_id=trace_id,
+                    pinned_manifest_digest=bundle.manifest_digest,
+                )
+                permit_box: list[ExecutionPermit] = []
+
+                def _make_default_mcp_inspector(
+                    _b: CompiledBundle,
+                    _m: BundleMetadata,
+                    _ss: KestSession,
+                    _psz: str | None,
+                    _bcj: str,
+                    _box: list[ExecutionPermit],
+                ) -> ResponseInspector:
+                    async def _mcp_inspector(
+                        response_bytes: bytes,
+                        *,
+                        receipt_jws: str | None = None,
+                    ) -> ResponseGateResult:
+                        return await self.commit_tool_response(
+                            _b,
+                            _m,
+                            _ss,
+                            _box[0],
+                            tool_id,
+                            entry_signer,
+                            response_bytes,
+                            now_utc=now_utc,
+                            telemetry=tel,
+                            local_agent_id=local_agent_id,
+                            pre_scoped_zone=_psz,
+                            action_kind="McpCall",
+                            receipt_jws=receipt_jws,
+                            receipt_claims_out_json=_bcj,
+                            workload_signer=workload_signer,
+                        )
+
+                    return _mcp_inspector
+
+                inspector: ResponseInspector = (
+                    response_inspector_factory(
+                        bundle, meta, pre_scoped_zone, base_claims_json, server_session
+                    )
+                    if response_inspector_factory is not None
+                    else _make_default_mcp_inspector(
+                        bundle, meta, server_session, pre_scoped_zone, base_claims_json, permit_box
+                    )
+                )
                 permit = ExecutionPermit(
                     spec=effect.permit_spec,
                     entry_id=commit_res.entry_id,
@@ -751,10 +1389,11 @@ class CoalescedCommitCoordinator:
                 )
                 permit_box.append(permit)
                 permit.mark_intent_flushed(commit_res.entry_id)
-                return ToolCallPermitContext(
+                return McpCallPermitContext(
                     permit=permit,
                     commit=commit_res,
                     pre_scoped_zone=pre_scoped_zone,
+                    signed_receipt=commit_res.signed_receipt,
                 )
 
             tel.record_store_error("session_state")
@@ -778,6 +1417,12 @@ class CoalescedCommitCoordinator:
         telemetry: KestTelemetry | None = None,
         local_agent_id: str = "",
         pre_scoped_zone: str | None = None,
+        action_kind: str | None = None,
+        receipt_jws: str | None = None,
+        receipt_claims_out_json: str | None = None,
+        workload_signer: SignerConfig | None = None,
+        receipt_out_box: list[str | None] | None = None,
+        mcp_envelope: bool = False,
     ) -> ResponseGateResult:
         tel = telemetry or KestTelemetry()
         with tel.start_eval_span() as (span, trace_id):
@@ -785,7 +1430,13 @@ class CoalescedCommitCoordinator:
             payload_sha = _sha256_hex(response_bytes)
             tool_spec = meta.tool_specs.get(tool_id, {})
             is_two_phase = tool_spec.get("zone_mode", {}).get("kind") == "two_phase"
-            action_kind = "ToolResponseInspect" if is_two_phase else "ToolCall"
+            eff_action_kind = (
+                action_kind
+                if action_kind is not None
+                else ("ToolResponseInspect" if is_two_phase else "ToolCall")
+            )
+            is_mcp_server_tx2 = eff_action_kind == "McpCall"
+            is_remote_caller = (not is_mcp_server_tx2) and (permit.remote_aud is not None)
             store_backend = str(getattr(self.store, "backend_name", "unknown"))
             t_eval0 = time.perf_counter()
             try:
@@ -800,7 +1451,7 @@ class CoalescedCommitCoordinator:
                     store_name="session_state",
                     fallback_entry_id=outcome_entry_id,
                     fallback_trace_id=trace_id,
-                    event_kind=action_kind,
+                    event_kind=eff_action_kind,
                     direction="inbound",
                     enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
                     manifest_id=bundle.manifest_digest,
@@ -816,7 +1467,7 @@ class CoalescedCommitCoordinator:
                     store_name="session_state",
                     entry_id=outcome_entry_id,
                     trace_id=trace_id,
-                    event_kind=action_kind,
+                    event_kind=eff_action_kind,
                     direction="inbound",
                     enforcement_mode=meta.agent_enforcement.get(local_agent_id, "enforce"),
                     manifest_id=bundle.manifest_digest,
@@ -838,7 +1489,7 @@ class CoalescedCommitCoordinator:
                     store_name=store_backend,
                     fallback_entry_id=outcome_entry_id,
                     fallback_trace_id=trace_id,
-                    event_kind=action_kind,
+                    event_kind=eff_action_kind,
                     direction="inbound",
                     enforcement_mode="enforce",
                     manifest_id=bundle.manifest_digest,
@@ -862,23 +1513,138 @@ class CoalescedCommitCoordinator:
                 .get("enforcement_mode", "enforce")
             )
 
-            if len(response_bytes) > permit.spec.max_response_bytes:
-                # Avoid shipping oversized buffer into PyO3; kernel still enforces size too
-                truncated_for_eval = response_bytes[: permit.spec.max_response_bytes + 1]
-            else:
-                truncated_for_eval = response_bytes
+            witnessed_peer: dict[str, str] | None = None
+            extra_parents: list[str] | None = None
+            receipt_finalizer = None
 
-            event_json = json.dumps(
-                {
-                    "kind": "ToolResponseInspect",
-                    "entry_id": outcome_entry_id,
-                    "scope_id": session.scope_id,
-                    "tool_id": tool_id,
-                    "pre_scoped_zone": pre_scoped_zone,
-                    "response_bytes": list(truncated_for_eval),
-                }
-            )
-            effect = bundle.evaluate(now_utc, json.dumps(virtual_snap), event_json, "{}")
+            if is_mcp_server_tx2 or (mcp_envelope and not is_remote_caller):
+                try:
+                    envelope_json = response_bytes.decode("utf-8")
+                    resp_sha, _canonical_len = kest_kernel.compute_mcp_response_sha256(
+                        envelope_json
+                    )
+                    effect = kest_kernel.evaluate_mcp_server_response(
+                        bundle,
+                        now_utc,
+                        json.dumps(virtual_snap),
+                        session.scope_id,
+                        tool_id,
+                        pre_scoped_zone,
+                        envelope_json,
+                    )
+                except (UnicodeDecodeError, ValueError):
+                    resp_sha = _CANONICAL_DENIAL_SHA256
+                    effect = kest_kernel.evaluate_mcp_server_response(
+                        bundle,
+                        now_utc,
+                        json.dumps(virtual_snap),
+                        session.scope_id,
+                        tool_id,
+                        pre_scoped_zone,
+                        "",
+                    )
+                if (
+                    is_mcp_server_tx2
+                    and receipt_claims_out_json is not None
+                    and workload_signer is not None
+                ):
+                    resp_muts = json.loads(effect.state_mutations_json)
+                    pre_claims_obj = json.loads(receipt_claims_out_json)
+                    resp_obs = list(resp_muts.get("added_observed_zones", [])) or list(
+                        pre_claims_obj.get("observed_zones", [])
+                    )
+                    resp_taints = sorted(
+                        set(pre_claims_obj.get("added_taints", []))
+                        | set(resp_muts.get("added_scope_taints", {}).get(session.scope_id, []))
+                    )
+
+                    coi_snapshot = dict(existing.coi_locks)
+                    obs_hist_snapshot = list(existing.observed_zones)
+
+                    def _finalize_tx2_receipt(
+                        sid: str,
+                        eid: str,
+                        entry_sha: str,
+                        final_decision: str,
+                        final_denial_code: str | None,
+                        final_session_locked: bool,
+                        _base_obj: dict[str, Any] = pre_claims_obj,
+                        _bundle: CompiledBundle = bundle,
+                        _signer: SignerConfig = workload_signer,
+                        _coi: dict[str, str] = coi_snapshot,
+                        _obs_hist: list[str] = obs_hist_snapshot,
+                        _resp_obs: list[str] = resp_obs,
+                        _resp_taints: list[str] = resp_taints,
+                        _resp_sha: str = resp_sha,
+                    ) -> str | None:
+                        claims = dict(_base_obj)
+                        claims["kid"] = _signer.kid
+                        claims["observed_zones"] = sorted(set(_resp_obs))
+                        claims["added_taints"] = _resp_taints
+                        wp_json = json.dumps(
+                            {"session_id": sid, "entry_id": eid, "tip_hash": entry_sha}
+                        )
+                        finalized = _bundle.finalize_mcp_receipt(
+                            json.dumps(claims),
+                            _signer.alg,
+                            wp_json,
+                            _coi,
+                            _obs_hist,
+                            override_decision=final_decision,
+                            override_denial_code=final_denial_code,
+                            override_session_locked=final_session_locked,
+                            override_response_sha256=(
+                                _CANONICAL_DENIAL_SHA256 if final_decision == "Deny" else _resp_sha
+                            ),
+                        )
+                        if finalized is None:
+                            return None
+                        return kest_kernel.sign_jws_jcs(
+                            "application/kest-receipt+jws",
+                            _signer.kid,
+                            _signer.alg,
+                            _signer.private_pkcs8_pem,
+                            finalized,
+                        )
+
+                    receipt_finalizer = _finalize_tx2_receipt
+            elif is_remote_caller:
+                effect = bundle.inspect_mcp_response_bytes(
+                    json.dumps(virtual_snap),
+                    session.scope_id,
+                    tool_id,
+                    pre_scoped_zone,
+                    receipt_jws,
+                    permit.remote_aud,
+                    permit.bound_pop_jti,
+                    permit.bound_request_sha256,
+                    response_bytes,
+                    now_utc,
+                )
+                if effect.witnessed_peer_json is not None:
+                    raw_wp = json.loads(effect.witnessed_peer_json)
+                    if isinstance(raw_wp, dict):
+                        witnessed_peer = {str(k): str(v) for k, v in raw_wp.items()}
+                        if witnessed_peer.get("tip_hash"):
+                            extra_parents = [witnessed_peer["tip_hash"]]
+            else:
+                if len(response_bytes) > permit.spec.max_response_bytes:
+                    # Avoid shipping oversized buffer into PyO3; kernel still enforces size too
+                    truncated_for_eval = response_bytes[: permit.spec.max_response_bytes + 1]
+                else:
+                    truncated_for_eval = response_bytes
+
+                event_json = json.dumps(
+                    {
+                        "kind": "ToolResponseInspect",
+                        "entry_id": outcome_entry_id,
+                        "scope_id": session.scope_id,
+                        "tool_id": tool_id,
+                        "pre_scoped_zone": pre_scoped_zone,
+                        "response_bytes": list(truncated_for_eval),
+                    }
+                )
+                effect = bundle.evaluate(now_utc, json.dumps(virtual_snap), event_json, "{}")
             eval_ms = (time.perf_counter() - t_eval0) * 1000.0
 
             t_commit0 = time.perf_counter()
@@ -889,7 +1655,7 @@ class CoalescedCommitCoordinator:
                     permit.entry_id,
                     outcome_entry_id,
                     tool_id,
-                    action_kind,
+                    eff_action_kind,
                     effect,
                     entry_signer,
                     now_utc,
@@ -898,6 +1664,9 @@ class CoalescedCommitCoordinator:
                     manifest_digest=bundle.manifest_digest,
                     enforcement_mode=enf_mode,
                     zone_to_coi=meta.zone_to_coi,
+                    extra_parent_hashes=extra_parents,
+                    witnessed_peer=witnessed_peer,
+                    receipt_finalizer=receipt_finalizer,
                     trace_id=trace_id,
                 )
             except KestDeniedError as denied:
@@ -910,7 +1679,7 @@ class CoalescedCommitCoordinator:
                     store_name=store_backend,
                     fallback_entry_id=outcome_entry_id,
                     fallback_trace_id=trace_id,
-                    event_kind=action_kind,
+                    event_kind=eff_action_kind,
                     direction="inbound",
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
@@ -926,7 +1695,7 @@ class CoalescedCommitCoordinator:
                     store_name=store_backend,
                     entry_id=outcome_entry_id,
                     trace_id=trace_id,
-                    event_kind=action_kind,
+                    event_kind=eff_action_kind,
                     direction="inbound",
                     enforcement_mode=enf_mode,
                     manifest_id=bundle.manifest_digest,
@@ -934,18 +1703,35 @@ class CoalescedCommitCoordinator:
                     store_backend=store_backend,
                 ) from exc
             commit_ms = (time.perf_counter() - t_commit0) * 1000.0
+            if receipt_out_box is not None:
+                receipt_out_box.append(commit_res.signed_receipt)
+            if is_remote_caller:
+                rcpt_size = len(receipt_jws.encode("utf-8")) if receipt_jws is not None else None
+                if commit_res.denial_code == DenialCode.RECEIPT_MISSING.value:
+                    rcpt_outcome = "missing"
+                elif commit_res.denial_code == DenialCode.RECEIPT_VERIFICATION_FAILED.value:
+                    rcpt_outcome = "invalid_sig"
+                elif commit_res.decision == "Deny" and witnessed_peer is not None:
+                    rcpt_outcome = "verified_deny"
+                elif commit_res.decision == "Deny":
+                    rcpt_outcome = "overflow_lock"
+                else:
+                    rcpt_outcome = "ok"
+                tel.record_receipt_verification(rcpt_outcome, permit.remote_aud or "", rcpt_size)
             self._finalize_commit(
                 tel,
                 span,
                 commit_res=commit_res,
                 trace_id=trace_id,
                 manifest_digest=bundle.manifest_digest,
-                event_kind=action_kind,
+                event_kind=eff_action_kind,
                 enforcement_mode=enf_mode,
                 direction="inbound",
                 kernel_eval_ms=eval_ms,
                 store_commit_ms=commit_ms,
                 store_backend=store_backend,
+                verifier_mode="durable" if is_mcp_server_tx2 else "",
+                remote_aud=permit.remote_aud or "",
             )
             return ResponseGateResult(
                 decision=commit_res.decision,

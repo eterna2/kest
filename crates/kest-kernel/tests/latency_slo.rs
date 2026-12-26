@@ -48,6 +48,7 @@ fn latency_slo_under_1ms_p99() {
             mutation_class: "none".into(),
             allow_private_egress: false,
             max_response_bytes: None,
+            remote_aud: None,
             zone_mode: ZoneMode::None,
         },
     );
@@ -76,6 +77,7 @@ fn latency_slo_under_1ms_p99() {
             }],
             enforcement_mode: EnforcementMode::Enforce,
             shadow_expires_at: None,
+            store_mode: None,
             allowed_tools: vec!["read_email".into()],
             allowed_zones: vec![],
             allowed_egress_classes: vec!["none".into()],
@@ -100,6 +102,7 @@ fn latency_slo_under_1ms_p99() {
             }],
             enforcement_mode: EnforcementMode::Enforce,
             shadow_expires_at: None,
+            store_mode: None,
             allowed_tools: vec!["read_email".into()],
             allowed_zones: vec![],
             allowed_egress_classes: vec!["none".into()],
@@ -114,6 +117,7 @@ fn latency_slo_under_1ms_p99() {
     );
 
     let manifest = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 1,
         revocation_epoch: 1,

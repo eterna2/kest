@@ -307,6 +307,7 @@ def verify_rds_records(
     expected_sessions: dict[str, str],
     expected_denial_codes: set[str],
     expected_agents: set[str],
+    absent_agents: set[str] | None = None,
     expected_approval_jti: str,
     canary_secret: str,
     api_key_secret: str | None,
@@ -371,6 +372,16 @@ def verify_rds_records(
         assert expected_agents.issubset(seen_agents), (
             f"Missing agents in ledger_entries: expected {expected_agents}, got {seen_agents}"
         )
+        if absent_agents:
+            unexpected_in_ledger = absent_agents & seen_agents
+            assert not unexpected_in_ledger, (
+                f"Stateless verifier agents must have zero ledger_entries rows: {unexpected_in_ledger}"
+            )
+            session_agents = {aid for aid, _sid in session_map}
+            unexpected_in_state = absent_agents & session_agents
+            assert not unexpected_in_state, (
+                f"Stateless verifier agents must have zero session_state rows: {unexpected_in_state}"
+            )
         assert expected_denial_codes.issubset(seen_denials), (
             f"Missing denials in ledger_entries: expected {expected_denial_codes}, got {seen_denials}"
         )
@@ -392,6 +403,15 @@ def verify_rds_records(
             ).format(sch)
         ).fetchall()
         assert wm_rows, "Expected epoch_watermarks rows"
+        if absent_agents:
+            jti_agents = {str(r[0]) for r in jti_rows}
+            wm_agents = {str(r[0]) for r in wm_rows}
+            assert not (absent_agents & jti_agents), (
+                f"Stateless agents must have zero consumed_jtis rows: {absent_agents & jti_agents}"
+            )
+            assert not (absent_agents & wm_agents), (
+                f"Stateless agents must have zero epoch_watermarks rows: {absent_agents & wm_agents}"
+            )
 
     # Prove append-only defense-in-depth on BOTH runtime role (REVOKE) and admin role (trigger).
     sample_sid = next(iter(expected_sessions.keys()))

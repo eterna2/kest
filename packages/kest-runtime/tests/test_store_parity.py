@@ -1547,3 +1547,233 @@ async def test_has_entry_parity_and_rotated_sqlite(tmp_path: Path) -> None:
         await sq.close()
         await sq_rot.close()
         await pg.close()
+
+
+@pytest.mark.asyncio
+async def test_v23_mcp_store_parity_and_session_unwrapping(tmp_path: Path) -> None:
+    import kest_kernel
+    from kest_runtime.stores._engine import (
+        compute_tombstone_expiry_pure,
+        parse_generated_session_created_utc,
+    )
+
+    from tests.test_stateless_mcp_verifier import _make_v23_bundle
+
+    # 1. parse_generated_session_created_utc unwraps length-prefixed mcp:{len}:{agent}:{sid}
+    now = 1_800_000_000
+    inner_sid = f"sess-{now}-{'a' * 32}"
+    colon_agent = "org:team:é"
+    wrapped = f"mcp:{len(colon_agent.encode('utf-8'))}:{colon_agent}:{inner_sid}"
+    assert parse_generated_session_created_utc(wrapped) == now
+    assert parse_generated_session_created_utc("mcp:notlen:a:sess-1-x") is None
+    assert parse_generated_session_created_utc("mcp:99:short:sess-1-x") is None
+    assert parse_generated_session_created_utc(f"mcp:3:abc:{inner_sid}") == now
+
+    # watermark_candidate is always None for mcp:-prefixed IDs
+    exp_utc, wm_cand = compute_tombstone_expiry_pure(
+        wrapped,
+        now_utc=now + 50,
+        session_ttl_seconds=100,
+        custom_tombstone_ttl_seconds=500,
+    )
+    assert exp_utc == now + 250
+    assert wm_cand is None
+
+    # 2. Parity across memory, SQLite, and fake PostgreSQL for dual-JTI, state_scope_id="root",
+    #    monotonic enforcement_mode meet, lineage_finalizer > 2048 rollback, and witnessed_peer
+    env = _make_v23_bundle(now=now)
+    bundle = kest_kernel.CompiledBundle.from_bundles(env["trust"], env["m_jws"], env["p_jws"], now)
+    mem = InMemoryCoalescedStore()
+    sq = SqliteCoalescedStore(
+        tmp_path / "v23_parity.db",
+        agent_id="mcp-dur",
+        worker_instance_id="w1",
+        session_ttl_seconds=100,
+        lease_ttl_seconds=10,
+        custom_tombstone_ttl_seconds=500,
+    )
+    db_pg = _ParityPgBackend(now_utc=now)
+    pg = PostgresCoalescedStore(
+        _TxFakePool(db_pg),  # type: ignore[arg-type]
+        agent_id="mcp-dur",
+        worker_instance_id="w1",
+        session_ttl_seconds=100,
+        lease_ttl_seconds=10,
+        custom_tombstone_ttl_seconds=500,
+        opportunistic_prune_cooldown_seconds=None,
+    )
+    await sq.initialize()
+    await pg.initialize()
+    try:
+        for store in (mem, sq, pg):
+            sid = f"mcp:{len('agent-a')}:agent-a:sess-{now}-p1"
+            snap = _make_snapshot(sid)
+            snap = SessionSnapshotData(
+                **{
+                    **snap.__dict__,
+                    "local_agent_id": "mcp-dur",
+                    "pinned_manifest_digest": bundle.manifest_digest,
+                    "pinned_policy_digest": bundle.policy_digest,
+                    "pinned_bundle_epoch": bundle.bundle_epoch,
+                    "scope_parents": {},
+                    "scope_limits": {},
+                }
+            )
+            eff_allow = bundle.evaluate(
+                now,
+                json.dumps(
+                    {
+                        "local_agent_id": "mcp-dur",
+                        "session_id": sid,
+                        "scope_id": "root",
+                        "tip_hash": genesis_tip_hash(sid),
+                        "state_version": 0,
+                        "pinned_manifest_digest": bundle.manifest_digest,
+                        "pinned_policy_digest": bundle.policy_digest,
+                        "pinned_bundle_epoch": bundle.bundle_epoch,
+                        "is_locked": False,
+                        "scope_taints": {},
+                        "scope_parents": {"root": None},
+                        "scope_limits": {
+                            "root": {
+                                "agent_id": "mcp-dur",
+                                "effective_limits": json.loads(
+                                    bundle.charter_effective_limits_json("mcp-dur")
+                                ),
+                                "remaining_depth": 0,
+                            }
+                        },
+                        "coi_locks": {},
+                        "observed_zones": [],
+                        "quarantined_returns": 0,
+                        "quarantined_return_bytes": 0,
+                    }
+                ),
+                json.dumps(
+                    {
+                        "kind": "ToolCall",
+                        "entry_id": "e-p1",
+                        "scope_id": "root",
+                        "tool_id": "ro_static",
+                        "args_json": {},
+                        "target_aud": "local",
+                    }
+                ),
+                "{}",
+            )
+            # Oversized lineage_finalizer (> 2,048 bytes) flips Tx 1 to DENY MANIFEST_CEILING_EXCEEDED
+            # and unburns newly claimed approval_jti while keeping pop_jti burned
+            res_big = await store.commit_precall_reservation(
+                snap,
+                eff_allow,
+                _dummy_signer,
+                now,
+                entry_id="e-big-lin",
+                scope_id="turn-1",
+                tool_id="ro_static",
+                payload_sha256="1" * 64,
+                bundle_epoch=1,
+                revocation_epoch=1,
+                manifest_digest=bundle.manifest_digest,
+                enforcement_mode="enforce",
+                egress_or_mutation=False,
+                zone_to_coi={"Client_A": "clients", "Client_B": "clients"},
+                action_kind="McpCall",
+                pop_jti="pop-big-1",
+                pop_exp=now + 60,
+                approval_jti="appr-big-1",
+                approver_kid="a1",
+                allow_unseen_handoff=True,
+                state_scope_id="root",
+                lineage_finalizer=lambda *_a: "x" * 2049,
+                receipt_finalizer=lambda *_a: None,
+            )
+            assert res_big.decision == "Deny"
+            assert res_big.denial_code == DenialCode.MANIFEST_CEILING_EXCEEDED.value
+            assert res_big.signed_receipt is None
+
+            # pop_jti stayed burned -> replay denies with TOKEN_ROLLBACK_DETECTED
+            # approval_jti was unburned -> reusing it succeeds!
+            sid2 = sid
+            res_pop_replay = await store.commit_precall_reservation(
+                snap,
+                eff_allow,
+                _dummy_signer,
+                now,
+                entry_id="e-pop-rep",
+                scope_id="turn-2",
+                tool_id="ro_static",
+                payload_sha256="2" * 64,
+                bundle_epoch=1,
+                revocation_epoch=1,
+                manifest_digest=bundle.manifest_digest,
+                enforcement_mode="enforce",
+                egress_or_mutation=False,
+                zone_to_coi={"Client_A": "clients", "Client_B": "clients"},
+                action_kind="McpCall",
+                pop_jti="pop-big-1",
+                pop_exp=now + 60,
+                approval_jti="appr-big-1",
+                approver_kid="a1",
+                allow_unseen_handoff=True,
+                state_scope_id="root",
+            )
+            assert res_pop_replay.decision == "Deny"
+            assert res_pop_replay.denial_code == DenialCode.TOKEN_ROLLBACK_DETECTED.value
+
+            # Fresh pop_jti with unburned appr-big-1 succeeds!
+            res_ok = await store.commit_precall_reservation(
+                snap,
+                eff_allow,
+                _dummy_signer,
+                now,
+                entry_id="e-ok-1",
+                scope_id="turn-3",
+                tool_id="ro_static",
+                payload_sha256="3" * 64,
+                bundle_epoch=1,
+                revocation_epoch=1,
+                manifest_digest=bundle.manifest_digest,
+                enforcement_mode="enforce",
+                egress_or_mutation=False,
+                zone_to_coi={"Client_A": "clients", "Client_B": "clients"},
+                action_kind="McpCall",
+                pop_jti="pop-ok-1",
+                pop_exp=now + 60,
+                approval_jti="appr-big-1",
+                approver_kid="a1",
+                allow_unseen_handoff=True,
+                state_scope_id="root",
+                receipt_finalizer=lambda *_a: "rcpt-ok-1",
+            )
+            assert res_ok.decision == "Allow"
+            assert res_ok.signed_receipt == "rcpt-ok-1"
+
+            # commit_post_response records extra_parent_hashes + witnessed_peer + receipt_finalizer
+            wp = {"session_id": sid2, "entry_id": "peer-e1", "tip_hash": "f" * 64}
+            res_post = await store.commit_post_response(
+                sid2,
+                "root",
+                "e-ok-1",
+                "e-ok-2",
+                "ro_static",
+                "McpCall",
+                eff_allow,
+                _dummy_signer,
+                now,
+                payload_sha256="4" * 64,
+                bundle_epoch=1,
+                manifest_digest=bundle.manifest_digest,
+                enforcement_mode="enforce",
+                zone_to_coi={"Client_A": "clients", "Client_B": "clients"},
+                extra_parent_hashes=["f" * 64],
+                witnessed_peer=wp,
+                receipt_finalizer=lambda *_a: "rcpt-ok-2",
+            )
+            assert res_post.decision == "Allow"
+            assert res_post.signed_receipt == "rcpt-ok-2"
+            entries = await store.read_session_entries(sid2)
+            assert "f" * 64 in entries[-1].parent_hashes
+    finally:
+        await sq.close()
+        await pg.close()

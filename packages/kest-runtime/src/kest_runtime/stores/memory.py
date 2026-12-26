@@ -99,6 +99,18 @@ class _MemoryTxBackend(TxBackend):
     ) -> None:
         self._s._consumed_jtis[(kind, jti)] = (session_id, expires_at_utc)
 
+    def claim_jti(
+        self, kind: str, jti: str, session_id: str, expires_at_utc: int, now_utc: int
+    ) -> bool:
+        entry = self._s._consumed_jtis.get((kind, jti))
+        if entry is not None and entry[1] >= now_utc:
+            return False
+        self._s._consumed_jtis[(kind, jti)] = (session_id, expires_at_utc)
+        return True
+
+    def delete_jti(self, kind: str, jti: str) -> None:
+        self._s._consumed_jtis.pop((kind, jti), None)
+
     def lazy_prune(self, now_utc: int) -> None:
         expired_jtis = [k for k, (_, exp) in self._s._consumed_jtis.items() if exp < now_utc]
         for k in expired_jtis:
@@ -221,7 +233,7 @@ class _MemoryTxBackend(TxBackend):
             if (
                 not isinstance(claims, dict)
                 or claims.get("event_kind") != "DENY"
-                or claims.get("action_kind") != "HandoffIn"
+                or claims.get("action_kind") not in ("HandoffIn", "McpCall")
             ):
                 return False
         return True
@@ -352,6 +364,14 @@ class InMemoryCoalescedStore:
         approval_jti: str | None = None,
         approver_kid: str | None = None,
         trace_id: str = "",
+        action_kind: str = "ToolCall",
+        pop_jti: str | None = None,
+        pop_exp: int | None = None,
+        allow_unseen_handoff: bool = False,
+        state_scope_id: str | None = None,
+        lineage_finalizer: Callable[[str, int, set[str], dict[str, str]], str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
     ) -> CommitResult:
         return await self._run_in_tx(
             lambda b: tx_commit_precall_reservation(
@@ -376,6 +396,13 @@ class InMemoryCoalescedStore:
                 approval_jti=approval_jti,
                 approver_kid=approver_kid,
                 trace_id=trace_id,
+                action_kind=action_kind,
+                pop_jti=pop_jti,
+                pop_exp=pop_exp,
+                allow_unseen_handoff=allow_unseen_handoff,
+                state_scope_id=state_scope_id,
+                lineage_finalizer=lineage_finalizer,
+                receipt_finalizer=receipt_finalizer,
             )
         )
 
@@ -396,6 +423,10 @@ class InMemoryCoalescedStore:
         manifest_digest: str,
         enforcement_mode: str,
         zone_to_coi: dict[str, str],
+        extra_parent_hashes: list[str] | None = None,
+        witnessed_peer: dict[str, str] | None = None,
+        receipt_finalizer: Callable[[str, str, str, str, str | None, bool], str | None]
+        | None = None,
         trace_id: str = "",
     ) -> CommitResult:
         return await self._run_in_tx(
@@ -416,6 +447,9 @@ class InMemoryCoalescedStore:
                 enforcement_mode=enforcement_mode,
                 zone_to_coi=zone_to_coi,
                 session_ttl_seconds=self.session_ttl_seconds,
+                extra_parent_hashes=extra_parent_hashes,
+                witnessed_peer=witnessed_peer,
+                receipt_finalizer=receipt_finalizer,
                 trace_id=trace_id,
             )
         )

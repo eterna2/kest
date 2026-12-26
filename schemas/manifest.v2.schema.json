@@ -17,12 +17,12 @@
     "$schema": {
       "type": "string",
       "format": "uri",
-      "description": "Optional JSON Schema URI for IDE autocomplete and validation (safely ignored by kest-kernel during signing and verification).",
+      "description": "Optional JSON Schema URI for IDE autocomplete and validation (mapped to Manifest.schema_uri).",
       "default": "https://kest.sh/schemas/manifest.v2.schema.json"
     },
     "schema_version": {
-      "const": "2.0",
-      "description": "Manifest schema version. Must be \"2.0\"."
+      "enum": ["2.0", "2.3"],
+      "description": "Manifest schema version. Must be \"2.0\" or \"2.3\" (\"2.3\" is required when any ToolSpec.remote_aud or AgentCharter.store_mode is set)."
     },
     "bundle_epoch": {
       "type": "integer",
@@ -104,6 +104,34 @@
       }
     }
   },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "schema_version": { "const": "2.0" }
+        },
+        "required": ["schema_version"]
+      },
+      "then": {
+        "properties": {
+          "tool_registry": {
+            "additionalProperties": {
+              "properties": {
+                "remote_aud": { "type": "null" }
+              }
+            }
+          },
+          "agents": {
+            "additionalProperties": {
+              "properties": {
+                "store_mode": { "type": "null" }
+              }
+            }
+          }
+        }
+      }
+    }
+  ],
   "$defs": {
     "JwsAlg": {
       "type": "string",
@@ -254,6 +282,12 @@
           "default": 1048576,
           "description": "Hard response size cap in bytes enforced by KestAsyncTransport and permit.inspect_response() (defaults to 1,048,576 bytes)."
         },
+        "remote_aud": {
+          "type": ["string", "null"],
+          "minLength": 1,
+          "pattern": "^[^*]+$",
+          "description": "Authoritative host MCP server agent_id for this tool (requires schema_version \"2.3\"; must match a key in agents; URI-scheme IDs containing '://' are rejected by kest-kernel)."
+        },
         "zone_mode": {
           "oneOf": [
             { "$ref": "#/$defs/ZoneModeNone" },
@@ -294,6 +328,10 @@
           "type": ["integer", "null"],
           "default": null,
           "description": "Unix epoch timestamp (seconds) when shadow mode expires and fails closed with SHADOW_WINDOW_EXPIRED. Required (non-null integer) when enforcement_mode is 'shadow'."
+        },
+        "store_mode": {
+          "enum": ["durable", "stateless_verifier", null],
+          "description": "Deployment profile for this agent charter (requires schema_version \"2.3\" when present). Omitted/null defaults to \"durable\". \"stateless_verifier\" enforces Option A read-only constraints."
         },
         "allowed_tools": {
           "type": "array",
@@ -366,22 +404,48 @@
           "description": "Cumulative byte budget for quarantined result_return() payloads per session (defaults to 4096)."
         }
       },
-      "if": {
-        "properties": {
-          "enforcement_mode": {
-            "const": "shadow"
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "enforcement_mode": {
+                "const": "shadow"
+              }
+            },
+            "required": ["enforcement_mode"]
+          },
+          "then": {
+            "required": ["shadow_expires_at"],
+            "properties": {
+              "shadow_expires_at": {
+                "type": "integer"
+              }
+            }
           }
         },
-        "required": ["enforcement_mode"]
-      },
-      "then": {
-        "required": ["shadow_expires_at"],
-        "properties": {
-          "shadow_expires_at": {
-            "type": "integer"
+        {
+          "if": {
+            "properties": {
+              "store_mode": {
+                "const": "stateless_verifier"
+              }
+            },
+            "required": ["store_mode"]
+          },
+          "then": {
+            "properties": {
+              "allowed_egress_classes": {
+                "items": { "const": "none" }
+              },
+              "allowed_mutation_classes": {
+                "items": { "const": "none" }
+              },
+              "max_depth": { "const": 0 },
+              "allow_ephemeral_children": { "const": false }
+            }
           }
         }
-      }
+      ]
     },
     "QuarantineSchemaNode": {
       "type": "object",

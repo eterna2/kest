@@ -10,10 +10,14 @@ pub const JWS_TYP_LINEAGE: &str = "application/kest-lineage+jws";
 pub const JWS_TYP_ENTRY: &str = "application/kest-entry+jws";
 pub const JWS_TYP_APPROVAL: &str = "application/kest-approval+jws";
 pub const JWS_TYP_SEGMENT_META: &str = "application/kest-segment-meta+jws";
+pub const JWS_TYP_RECEIPT: &str = "application/kest-receipt+jws";
 
 pub const DEFAULT_MAX_RESPONSE_BYTES: usize = 1_048_576;
 pub const MAX_LINEAGE_JWS_BYTES: usize = 2_048;
+pub const MAX_RECEIPT_JWS_BYTES: usize = 4_096;
+pub const MAX_STATELESS_POP_TTL_SECONDS: i64 = 30;
 pub const CLOCK_SKEW_SECONDS: i64 = 60;
+pub const STATELESS_CLOCK_SKEW_SECONDS: i64 = 15;
 pub const P1363_B64_SIG_LEN: usize = 86;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -50,10 +54,13 @@ pub enum DenialCode {
     ApprovalCannotOverrideInvariant,
     McpHeaderBodyMismatch,
     CedarDefaultDeny,
+    ReceiptMissing,
+    ReceiptVerificationFailed,
+    StatelessStoreRequired,
 }
 
 impl DenialCode {
-    pub const ALL: [DenialCode; 30] = [
+    pub const ALL: [DenialCode; 33] = [
         Self::NonCanonicalPayload,
         Self::ManifestSignatureInvalid,
         Self::PolicySignatureInvalid,
@@ -84,6 +91,9 @@ impl DenialCode {
         Self::ApprovalCannotOverrideInvariant,
         Self::McpHeaderBodyMismatch,
         Self::CedarDefaultDeny,
+        Self::ReceiptMissing,
+        Self::ReceiptVerificationFailed,
+        Self::StatelessStoreRequired,
     ];
 
     pub const fn as_str(&self) -> &'static str {
@@ -118,6 +128,9 @@ impl DenialCode {
             Self::ApprovalCannotOverrideInvariant => "APPROVAL_CANNOT_OVERRIDE_INVARIANT",
             Self::McpHeaderBodyMismatch => "MCP_HEADER_BODY_MISMATCH",
             Self::CedarDefaultDeny => "CEDAR_DEFAULT_DENY",
+            Self::ReceiptMissing => "RECEIPT_MISSING",
+            Self::ReceiptVerificationFailed => "RECEIPT_VERIFICATION_FAILED",
+            Self::StatelessStoreRequired => "STATELESS_STORE_REQUIRED",
         }
     }
 }
@@ -182,6 +195,28 @@ impl EnforcementMode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StoreMode {
+    Durable,
+    StatelessVerifier,
+}
+
+impl StoreMode {
+    pub const fn as_str(&self) -> &'static str {
+        match self {
+            Self::Durable => "durable",
+            Self::StatelessVerifier => "stateless_verifier",
+        }
+    }
+}
+
+impl core::fmt::Display for StoreMode {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub enum KernelDecision {
     Allow,
@@ -232,6 +267,7 @@ pub enum ZoneMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ToolSpec {
     pub sensitivity: String,
     #[serde(default)]
@@ -242,15 +278,20 @@ pub struct ToolSpec {
     pub allow_private_egress: bool,
     #[serde(default)]
     pub max_response_bytes: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_aud: Option<String>,
     pub zone_mode: ZoneMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct AgentCharter {
     pub identities: Vec<SignerKey>,
     pub enforcement_mode: EnforcementMode,
     #[serde(default)]
     pub shadow_expires_at: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub store_mode: Option<StoreMode>,
     pub allowed_tools: Vec<String>,
     pub allowed_zones: Vec<String>,
     pub allowed_egress_classes: Vec<String>,
@@ -277,7 +318,10 @@ const fn default_max_quarantined_return_bytes() -> usize {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Manifest {
+    #[serde(rename = "$schema", default, skip_serializing_if = "Option::is_none")]
+    pub schema_uri: Option<String>,
     pub schema_version: String,
     pub bundle_epoch: u64,
     pub revocation_epoch: u64,
@@ -368,16 +412,48 @@ pub struct LineageClaims {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ApprovalClaims {
     pub schema_version: String,
     pub kid: String,
     pub session_id: String,
     pub agent_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_aud: Option<String>,
     pub tool_id: String,
     pub args_sha256: String,
     pub iat: i64,
     pub exp: i64,
     pub jti: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReceiptClaims {
+    pub schema_version: String,
+    pub kid: String,
+    pub issuer_agent_id: String,
+    pub caller_agent_id: String,
+    pub session_id: String,
+    pub scope_id: String,
+    pub tool_id: String,
+    pub pop_jti: String,
+    pub request_sha256: String,
+    pub response_sha256: String,
+    pub manifest_digest: String,
+    pub bundle_epoch: u64,
+    pub revocation_epoch: u64,
+    pub enforcement_mode: EnforcementMode,
+    pub verifier_mode: StoreMode,
+    pub decision: KernelDecision,
+    pub denial_code: Option<DenialCode>,
+    pub added_taints: Vec<String>,
+    pub observed_zones: Vec<String>,
+    pub session_locked: bool,
+    pub zones_truncated: bool,
+    pub witnessed_peer: Option<WitnessedPeer>,
+    pub iat: i64,
+    pub exp: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -489,6 +565,28 @@ pub enum KernelEvent {
         #[serde(default)]
         pre_scoped_zone: Option<String>,
         response_bytes: Vec<u8>,
+        #[serde(default)]
+        kest_receipt_jws: Option<String>,
+        #[serde(default)]
+        expected_remote_aud: Option<String>,
+        #[serde(default)]
+        expected_pop_jti: Option<String>,
+        #[serde(default)]
+        expected_request_sha256: Option<String>,
+    },
+    McpCall {
+        entry_id: String,
+        scope_id: String,
+        server_session_id: String,
+        target_aud: String,
+        expected_pop_sha256: String,
+        lineage_jws: String,
+        tool_id: String,
+        args_json: serde_json::Value,
+        #[serde(default)]
+        normalized_request_sha256: Option<String>,
+        local_charter_limits: EffectiveLimits,
+        verifier_mode: StoreMode,
     },
     HandoffOut {
         entry_id: String,
@@ -558,6 +656,8 @@ pub struct ExecutionPermitSpec {
     pub allow_private_egress: bool,
     pub max_response_bytes: usize,
     pub expires_at_utc: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub remote_aud: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -588,6 +688,10 @@ pub struct KernelEffect {
     pub intent_draft: Option<IntentDraft>,
     pub permit_spec: Option<ExecutionPermitSpec>,
     pub lineage_claims_out_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt_claims_out_json: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub witnessed_peer: Option<WitnessedPeer>,
     pub state_mutations: StateMutations,
     pub consumed_pop_jti: Option<(String, i64)>,
     pub consumed_approval_jti: Option<(String, i64)>,
@@ -597,6 +701,7 @@ pub struct KernelEffect {
 pub struct AgentManifestSummary {
     pub enforcement_mode: EnforcementMode,
     pub shadow_expires_at: Option<i64>,
+    pub store_mode: StoreMode,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

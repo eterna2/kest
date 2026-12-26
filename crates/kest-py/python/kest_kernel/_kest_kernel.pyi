@@ -8,7 +8,10 @@ __all__ = [
     "canonicalize_jcs",
     "compute_http_request_sha256",
     "compute_mcp_request_sha256",
+    "compute_mcp_response_sha256",
+    "evaluate_mcp_server_response",
     "generate_keypair",
+    "inspect_mcp_two_phase_response",
     "sign_jws_jcs",
     "verify_ledger_chain",
     "verify_manifest_only",
@@ -47,6 +50,9 @@ class DenialCode:
     APPROVAL_CANNOT_OVERRIDE_INVARIANT: ClassVar[DenialCode]
     MCP_HEADER_BODY_MISMATCH: ClassVar[DenialCode]
     CEDAR_DEFAULT_DENY: ClassVar[DenialCode]
+    RECEIPT_MISSING: ClassVar[DenialCode]
+    RECEIPT_VERIFICATION_FAILED: ClassVar[DenialCode]
+    STATELESS_STORE_REQUIRED: ClassVar[DenialCode]
 
     @property
     def value(self) -> str: ...
@@ -74,6 +80,8 @@ class ExecutionPermitSpec:
     def max_response_bytes(self) -> int: ...
     @property
     def expires_at_utc(self) -> int: ...
+    @property
+    def remote_aud(self) -> str | None: ...
     def __hash__(self) -> int: ...
     def __eq__(self, value: object, /) -> bool: ...
 
@@ -91,6 +99,10 @@ class KernelEffect:
     def permit_spec(self) -> ExecutionPermitSpec | None: ...
     @property
     def lineage_claims_out_json(self) -> str | None: ...
+    @property
+    def receipt_claims_out_json(self) -> str | None: ...
+    @property
+    def witnessed_peer_json(self) -> str | None: ...
     @property
     def state_mutations_json(self) -> str: ...
     @property
@@ -125,6 +137,33 @@ class CompiledBundle:
     @property
     def policy_digest(self) -> str: ...
     def charter_effective_limits_json(self, agent_id: str) -> str: ...
+    def agent_store_mode(self, agent_id: str) -> str: ...
+    def tool_remote_aud(self, tool_id: str) -> str | None: ...
+    def finalize_mcp_receipt(
+        self,
+        receipt_claims_json: str,
+        signer_alg: str,
+        witnessed_peer_json: str | None,
+        coi_locks: dict[str, str],
+        observed_zones_history: list[str],
+        override_decision: str | None = None,
+        override_denial_code: str | None = None,
+        override_session_locked: bool | None = None,
+        override_response_sha256: str | None = None,
+    ) -> str | None: ...
+    def inspect_mcp_response_bytes(
+        self,
+        snapshot_json: str,
+        scope_id: str,
+        tool_id: str,
+        pre_scoped_zone: str | None,
+        kest_receipt_jws: str | None,
+        expected_remote_aud: str | None,
+        expected_pop_jti: str | None,
+        expected_request_sha256: str | None,
+        response_bytes: bytes,
+        now_utc: int,
+    ) -> KernelEffect: ...
 
 def generate_keypair(alg: str = "EdDSA") -> tuple[str, str]: ...
 def sign_jws_jcs(
@@ -146,6 +185,26 @@ def compute_mcp_request_sha256(
     target: str,
     params_json: str,
 ) -> str: ...
+def compute_mcp_response_sha256(result_json: str) -> tuple[str, int]: ...
+def inspect_mcp_two_phase_response(
+    result_json: str,
+    pointer: str,
+    zone_map: dict[str, str],
+    coi_locks: dict[str, str],
+    observed_zones_history: list[str],
+    zone_to_coi: dict[str, str],
+    pre_scoped_zone: str | None,
+    max_response_bytes: int,
+) -> str: ...
+def evaluate_mcp_server_response(
+    bundle: CompiledBundle,
+    now_utc: int,
+    session_snapshot_json: str,
+    scope_id: str,
+    tool_id: str,
+    pre_scoped_zone: str | None,
+    envelope_json: str,
+) -> KernelEffect: ...
 def verify_manifest_only(
     trust_bundle_json: str,
     manifest_jws: str,

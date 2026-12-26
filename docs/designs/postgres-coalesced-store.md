@@ -10,7 +10,7 @@ This specification defines **Kest v2.2 Spec 1**: adding an asynchronous `Postgre
 
 Multi-replica Python AI agents and MCP servers can then run as stateless containers (Kubernetes `Deployment`, Cloud Run, ECS) without a `StatefulSet` or persistent volume claim, backed by AWS RDS and Aurora, Databricks Lakebase, Supabase (Supavisor), Neon, or self-hosted PostgreSQL `14+` behind transaction-mode connection poolers.
 
-`crates/kest-kernel`, `crates/kest-py`, `DenialCode` (30 variants), and JWS `schema_version: "2.0"` remain unchanged. `SqliteCoalescedStore` remains the primary backend for local development, demos, CLI or desktop agents, and single-host deployments. Cross-service MCP wire changes (`Kest-Approval` forwarding, signed `Kest-Receipt` return metadata, and stateless `WitnessSink`) belong to **v2.2 Spec 2**; until Spec 2 ships, MCP servers using `PostgresCoalescedStore` serialize concurrent calls on the same `(agent_id, session_id)` behind a per-session PostgreSQL row lock.
+`crates/kest-kernel`, `crates/kest-py`, `DenialCode` (30 variants at `v2.2.0`; 33 in `v2.3` Spec 2), and JWS `schema_version: "2.0"` remain unchanged in Spec 1. `SqliteCoalescedStore` remains the primary backend for local development, demos, CLI or desktop agents, and single-host deployments. Cross-service MCP wire changes (`Kest-Approval` forwarding, signed `Kest-Receipt` return metadata, and zero-DB Option A `StatelessMcpVerifier`) are implemented in [`v2.3-stateless-mcp-wire-protocol.md`](./v2.3-stateless-mcp-wire-protocol.md).
 
 ## The Problem
 
@@ -37,7 +37,7 @@ Production teams deploying Python AI agents and MCP servers on stateless cloud p
 ## Non-Goals
 
 * Adding a Redis/Valkey backend or a separate 3-operation `KestVerifier` state store.
-* Changing cross-service MCP wire protocols (`Kest-Approval` forwarding, signed `Kest-Receipt` return metadata, or stateless `WitnessSink`); deferred to **v2.2 Spec 2**.
+* Changing cross-service MCP wire protocols (`Kest-Approval` forwarding, signed `Kest-Receipt` return metadata, or zero-DB Option A `StatelessMcpVerifier`); covered by **v2.3 Spec 2** ([`v2.3-stateless-mcp-wire-protocol.md`](./v2.3-stateless-mcp-wire-protocol.md)).
 * Embedding cloud-provider IAM/OAuth token-refresh frameworks or cloud SDK dependencies inside Kest.
 * Running DDL at runtime, requiring extensions (`pg_partman`, `pg_cron`), logical replication slots, `LISTEN`/`NOTIFY`, session-level `pg_advisory_lock`, `SET search_path`, or Kest-managed archival/deletion of `ledger_entries`.
 * Running in-process background SIEM polling or creating a `kest_siem_outbox` table (`KestTelemetry` continues to emit spans and metrics; SIEM shipping is delegated to the database/platform layer).
@@ -327,7 +327,7 @@ Inline `lazy_prune()` is excluded from hot PostgreSQL commit transactions, and t
 * [`docs/designs/v2.2-stateless-deployments-and-mcp-verifier.md`](./v2.2-stateless-deployments-and-mcp-verifier.md) — Umbrella HLD linking Spec 1 and future Spec 2.
 * [`docs/designs/v2.2-postgres-store-concepts-brief.md`](./v2.2-postgres-store-concepts-brief.md) — Concepts brief for Spec 1.
 * [`docs/designs/sqlite-ledger-lifecycle.md`](./sqlite-ledger-lifecycle.md) — `v2.1` SQLite single-host ledger lifecycle specification.
-* [`crates/kest-kernel/src/types.rs`](../../crates/kest-kernel/src/types.rs) — Frozen `DenialCode` (30 variants) and `LedgerEntryClaims`.
+* [`crates/kest-kernel/src/types.rs`](../../crates/kest-kernel/src/types.rs) — Closed `DenialCode` (30 variants at `v2.2.0`; 33 in `v2.3` Spec 2) and `LedgerEntryClaims`.
 * [`crates/kest-kernel/src/ledger.rs`](../../crates/kest-kernel/src/ledger.rs) — `verify_ledger_chain_with_options`.
 * [`packages/kest-runtime/src/kest_runtime/stores/postgres_store.py`](../../packages/kest-runtime/src/kest_runtime/stores/postgres_store.py) — Async `PostgresCoalescedStore` implementation.
 * [`packages/kest-runtime/src/kest_runtime/stores/_postgres_schema.py`](../../packages/kest-runtime/src/kest_runtime/stores/_postgres_schema.py) — `POSTGRES_SCHEMA_VERSION`, `validate_pg_schema_name`, and `render_postgres_schema_sql`.
@@ -338,7 +338,7 @@ Inline `lazy_prune()` is excluded from hot PostgreSQL commit transactions, and t
 
 ### Future Improvements
 
-* **v2.2 Spec 2 (Cross-Service MCP Wire Protocol):** Add `Kest-Approval` forwarding, signed `Kest-Receipt` return metadata, and stateless `WitnessSink` semantics so MCP servers avoid holding cross-call per-session locks for forwarded approvals.
+* **v2.3 Spec 2 (Stateless MCP & Cross-Service MCP Wire Protocol):** Implemented in [`v2.3-stateless-mcp-wire-protocol.md`](./v2.3-stateless-mcp-wire-protocol.md) — adds `Kest-Approval` forwarding (`target_aud`), compact signed `Kest-Receipt` return metadata, length-prefixed `mcp:` session isolation, and zero-DB Option A `StatelessMcpVerifier` for read-only, non-egressing MCP servers.
 
 ## Detailed Implementation Plan
 

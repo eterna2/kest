@@ -9,7 +9,7 @@ import '../styles/app.css';
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>kest v2.2 — Golden E2E Workbench</title>
+    <title>kest v2.3 — Golden E2E Workbench</title>
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -200,6 +200,7 @@ import '../styles/app.css';
           <div class="tabs" role="tablist" aria-label="PostgreSQL inspector sections">
             <button class="tab-btn active" data-tab="taints" type="button" role="tab" aria-selected="true" title="Session state, taints, COI locks, safety checks &amp; JTIs">State</button>
             <button class="tab-btn" data-tab="ledgers" type="button" role="tab" aria-selected="false" title="Signed append-only ledger diffs &amp; all partitions">Ledger</button>
+            <button class="tab-btn" data-tab="mcp-logs" type="button" role="tab" aria-selected="false" title="Sanitized MCP wire calls, verifier mode, Kest-Receipt &amp; witness metadata">MCP Logs</button>
             <button class="tab-btn" data-tab="audit" type="button" role="tab" aria-selected="false" title="kest verify &amp; kest explain cryptographic proofs">Audit</button>
             <span class="tab-divider" aria-hidden="true"></span>
             <button class="tab-btn" data-tab="manifest" type="button" role="tab" aria-selected="false" title="manifest.json tool, agent, COI &amp; schema cards">Manifest</button>
@@ -224,11 +225,13 @@ import '../styles/app.css';
                   <option value="all">all agents</option>
                   <option value="orchestrator">orchestrator</option>
                   <option value="compliance-writer">compliance-writer</option>
+                  <option value="mcp-durable">mcp-durable</option>
                 </select>
                 <button class="btn xs ghost" id="refresh-pg-btn" type="button">Refresh</button>
               </div>
               <div id="ledger-container"></div>
             </div>
+            <div class="tab-panel" id="tab-mcp-logs"></div>
             <div class="tab-panel" id="tab-manifest"></div>
             <div class="tab-panel" id="tab-policies"></div>
             <div class="tab-panel" id="tab-audit"></div>
@@ -268,7 +271,7 @@ import '../styles/app.css';
       <div class="source-modal-head">
         <div class="source-modal-left">
           <span class="guide-modal-title">Manifest Reference Guide</span>
-          <span class="pill ok">manifest.json v2.0</span>
+          <span class="pill ok">manifest.json v2.3</span>
         </div>
         <div class="source-modal-actions">
           <button class="btn xs primary" id="guide-modal-view-json-btn" type="button">View JSON ↗</button>

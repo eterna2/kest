@@ -87,6 +87,32 @@
         "params": { "uri": "file:///reports/q4.pdf" }
       },
       "equal": true
+    },
+    {
+      "id": "mcp_strip_kest_approval_and_receipt",
+      "a": {
+        "method": "tools/call",
+        "target": "restart_service",
+        "params": {
+          "name": "restart_service",
+          "arguments": { "service": "api" },
+          "_meta": {
+            "Kest-Lineage": "lin.payload.sig",
+            "Kest-PoP": "pop.payload.sig",
+            "Kest-Approval": "appr.payload.sig",
+            "Kest-Receipt": "rcpt.payload.sig"
+          }
+        }
+      },
+      "b": {
+        "method": "tools/call",
+        "target": "restart_service",
+        "params": {
+          "name": "restart_service",
+          "arguments": { "service": "api" }
+        }
+      },
+      "equal": true
     }
   ],
   "pop_skew_cases": [

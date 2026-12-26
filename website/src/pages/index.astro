@@ -162,7 +162,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <div><span class="pill pill-warn">CONFUSED_DEPUTY_BLOCK</span></div>
           <h3>Confused Deputy &amp; Spoofing</h3>
           <p>
-            Verifies every hop via <code>EdDSA</code> / <code>ES256</code> signed manifests, PoP headers (<code>Kest-PoP</code>), and monotonic child limits (<code>max_depth</code>, <code>MANIFEST_CEILING_EXCEEDED</code>).
+            Verifies every hop via <code>EdDSA</code> / <code>ES256</code> signed manifests, PoP &amp; approval headers (<code>Kest-PoP</code>, <code>Kest-Approval</code>), and monotonic child limits (<code>max_depth</code>, <code>MANIFEST_CEILING_EXCEEDED</code>).
           </p>
           <a class="card-link" href="/guides/manifests-and-trust-bundles/">Inspect Manifest crypto →</a>
         </article>
@@ -189,6 +189,35 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
       </p>
 
       <KestHowItWorks />
+
+      <div class="grid-3" style="margin-top: 1.5rem;">
+        <article class="card">
+          <div><span class="pill pill-zone">SQLite WAL</span></div>
+          <h3>Single-Host Ledger</h3>
+          <p>
+            <code>SqliteCoalescedStore</code> handles local dev and single-node appliances with generation rotation, archival, online backups, and async OTLP tailing.
+          </p>
+          <a class="card-link" href="/guides/sqlite-ledger-operations/">SQLite operations guide →</a>
+        </article>
+
+        <article class="card">
+          <div><span class="pill pill-pass">PostgreSQL 14+</span></div>
+          <h3>Stateless Multi-Replica</h3>
+          <p>
+            <code>PostgresCoalescedStore</code> runs zero-PVC agents and durable MCP partitions behind transaction-mode poolers with single-use <code>pop_jti</code> / <code>approval_jti</code> and <code>WitnessedPeer</code> links.
+          </p>
+          <a class="card-link" href="/guides/postgres-deployments/">PostgreSQL deployment guide →</a>
+        </article>
+
+        <article class="card">
+          <div><span class="pill pill-warn">v2.3 · Zero-DB MCP</span></div>
+          <h3>Stateless MCP Verifier</h3>
+          <p>
+            <code>StatelessMcpVerifier</code> wraps read-only MCP tools (<code>egress: "none"</code>, <code>mutation: "none"</code>, <code>PoP TTL &le; 30s</code>) with zero database and returns signed <code>Kest-Receipt</code> proofs.
+          </p>
+          <a class="card-link" href="/guides/mcp-v2/">Stateless &amp; durable MCP guide →</a>
+        </article>
+      </div>
 
       <div class="btn-row" style="margin-top: 1.5rem; margin-bottom: 0;">
         <a class="btn btn-secondary" href="/architecture/overview/">Explore Architecture Deep Dive</a>
@@ -223,8 +252,8 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <a class="card-link" href="/reference/adapters/#langgraph-kesttoolnode--lineagemerge">LangGraph API →</a>
         </article>
         <article class="card">
-          <h3>MCP v2</h3>
-          <p><code>wrap_fastmcp_server</code> &amp; <code>KestMcpClient</code> enforce header-body parity and cryptographic proofs.</p>
+          <h3>MCP v2 / v2.3</h3>
+          <p><code>wrap_fastmcp_server</code>, <code>KestMcpClient</code> &amp; <code>StatelessMcpVerifier</code> enforce <code>McpCall</code> parity, <code>Kest-Approval</code> forwarding, and signed <code>Kest-Receipt</code> proofs.</p>
           <a class="card-link" href="/reference/adapters/#mcp-v2-wrap_fastmcp_server--kestmcpclient">MCP v2 API →</a>
         </article>
       </div>
@@ -295,11 +324,11 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <p class="stat-label">Zero network/filesystem I/O in <code>crates/kest-kernel</code></p>
         </div>
         <div class="stat-card">
-          <p class="stat-value">30 codes</p>
+          <p class="stat-value">33 codes</p>
           <p class="stat-label">Closed deterministic <code>DenialCode</code> taxonomy</p>
         </div>
         <div class="stat-card">
-          <p class="stat-value">32 specs</p>
+          <p class="stat-value">48 specs</p>
           <p class="stat-label">Outside-In BDD scenarios verified end-to-end</p>
         </div>
         <div class="stat-card">
@@ -314,7 +343,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
         <p style="margin-top: 0; margin-bottom: 0.9rem; color: var(--ink-muted);">
           Published at <strong><a href="https://kest.sh">https://kest.sh</a></strong> and distributed as four version-pinned PyPI packages
           (<code>kest</code>, <code>kest-kernel</code>, <code>kest-runtime</code>, <code>kest-devtools</code>) for Python <code>3.11&ndash;3.15</code>.
-          Every release tag triggers pre-release CI and security scans: <strong>32 Outside-In BDD scenarios</strong>,
+          Every release tag triggers pre-release CI and security scans: <strong>48 Outside-In BDD scenarios</strong>,
           <strong>&ge; 90% Rust kernel line coverage</strong>, <strong>&ge; 85% Python runtime line coverage</strong>,
           <strong>OpenSSF Scorecard</strong> &amp; <strong>OpenSSF Best Practices (#12453)</strong>, <strong>Semgrep SAST</strong>,
           <strong>CodeQL</strong> (Rust, Python, JS/TS, GitHub Actions), <strong>cargo-audit</strong>, <strong>cargo-deny</strong>,
@@ -330,7 +359,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <a href="https://pypi.org/project/kest-devtools/"><img loading="lazy" src="https://img.shields.io/pypi/v/kest-devtools?label=kest-devtools" alt="PyPI - kest-devtools" /></a>
           <a href="https://github.com/eterna2/kest/actions/workflows/ci.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI workflow status" /></a>
           <a href="https://github.com/eterna2/kest/actions/workflows/security.yml"><img loading="lazy" src="https://github.com/eterna2/kest/actions/workflows/security.yml/badge.svg?branch=main" alt="Security workflow status" /></a>
-          <a href="https://github.com/eterna2/kest/tree/main/tests/bdd"><img loading="lazy" src="https://img.shields.io/badge/BDD%20Tests-32%20scenarios-16A34A" alt="BDD Tests - 32 scenarios" /></a>
+          <a href="https://github.com/eterna2/kest/tree/main/tests/bdd"><img loading="lazy" src="https://img.shields.io/badge/BDD%20Tests-48%20scenarios-16A34A" alt="BDD Tests - 48 scenarios" /></a>
           <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--kernel%20cov-%E2%89%A590%25%20CI%20gate-16A34A" alt="kest-kernel coverage >= 90% CI gate" /></a>
           <a href="https://github.com/eterna2/kest/blob/main/.github/workflows/ci.yml"><img loading="lazy" src="https://img.shields.io/badge/kest--runtime%20cov-%E2%89%A585%25%20CI%20gate-16A34A" alt="kest-runtime coverage >= 85% CI gate" /></a>
           <a href="https://scorecard.dev/viewer/?uri=github.com/eterna2/kest"><img loading="lazy" src="https://api.scorecard.dev/projects/github.com/eterna2/kest/badge" alt="OpenSSF Scorecard" /></a>
@@ -355,7 +384,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
           <div>
             <strong>Tests &amp; Coverage Gates</strong>
             <ul style="margin: 0.35rem 0 0; padding-left: 1.15rem; font-size: 0.9rem; color: var(--ink-muted);">
-              <li>32 Outside-In BDD specs (<code>M1</code> + <code>M2</code>)</li>
+              <li>48 Outside-In BDD specs (<code>M1</code> + <code>M2</code> + <code>PG</code> + <code>v2.3 MCP</code>)</li>
               <li>&ge; 90% Rust kernel line coverage (<code>cargo-llvm-cov</code>)</li>
               <li>&ge; 85% Python runtime coverage + &lt; 1 ms p99 SLO</li>
             </ul>
@@ -378,7 +407,7 @@ $ kest explain --ledger kest.db --session-id sess-ma-diligence --trust-bundle tr
         </div>
         <div class="btn-row" style="margin-bottom: 0;">
           <a class="btn btn-primary" href="/guides/getting-started/">Start Integration Guide</a>
-          <a class="btn btn-secondary" href="/examples/overview/">Browse 9 Runnable Examples</a>
+          <a class="btn btn-secondary" href="/examples/overview/">Browse 14 Runnable Examples</a>
         </div>
       </div>
     </div>

@@ -20,7 +20,7 @@ use serde_json::{Value, json};
 
 #[test]
 fn all_denial_codes_display_and_serde_roundtrip() {
-    assert_eq!(DenialCode::ALL.len(), 30);
+    assert_eq!(DenialCode::ALL.len(), 33);
     for code in DenialCode::ALL {
         let s = code.as_str();
         assert_eq!(code.to_string(), s);
@@ -394,6 +394,7 @@ fn bundle_engine_and_ledger_edge_paths() {
             mutation_class: "none".into(),
             allow_private_egress: false,
             max_response_bytes: Some(128),
+            remote_aud: None,
             zone_mode: ZoneMode::TwoPhase {
                 request_arg_pointer: "/acct".into(),
                 require_precall_scope: true,
@@ -412,6 +413,7 @@ fn bundle_engine_and_ledger_edge_paths() {
             mutation_class: "none".into(),
             allow_private_egress: false,
             max_response_bytes: Some(16),
+            remote_aud: None,
             zone_mode: ZoneMode::None,
         },
     );
@@ -435,6 +437,7 @@ fn bundle_engine_and_ledger_edge_paths() {
             }],
             enforcement_mode: EnforcementMode::Enforce,
             shadow_expires_at: None,
+            store_mode: None,
             allowed_tools: vec!["scoped_crm".into(), "ping".into()],
             allowed_zones: vec!["Client_A".into()],
             allowed_egress_classes: vec!["none".into()],
@@ -449,6 +452,7 @@ fn bundle_engine_and_ledger_edge_paths() {
     );
 
     let m = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 2,
         revocation_epoch: 1,
@@ -577,6 +581,11 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
             tool_id: "ping".into(),
             pre_scoped_zone: None,
             response_bytes: b"ok".to_vec(),
+
+            kest_receipt_jws: None,
+            expected_remote_aud: None,
+            expected_pop_jti: None,
+            expected_request_sha256: None,
         },
         &RawProofs::default(),
     );
@@ -590,6 +599,11 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
             tool_id: "ping".into(),
             pre_scoped_zone: None,
             response_bytes: vec![b'a'; 32],
+
+            kest_receipt_jws: None,
+            expected_remote_aud: None,
+            expected_pop_jti: None,
+            expected_request_sha256: None,
         },
         &RawProofs::default(),
     );
@@ -1032,6 +1046,7 @@ fn remaining_crypto_manifest_quarantine_zone_engine_ledger_branches() {
     let tb2_json = serde_json::to_string(&tb2).unwrap();
 
     let mut base_m = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 5,
         revocation_epoch: 2,
@@ -1050,6 +1065,7 @@ fn remaining_crypto_manifest_quarantine_zone_engine_ledger_branches() {
                 mutation_class: "none".into(),
                 allow_private_egress: false,
                 max_response_bytes: None,
+                remote_aud: None,
                 zone_mode: ZoneMode::Static {
                     zone: "Client_A".into(),
                 },
@@ -1067,6 +1083,7 @@ fn remaining_crypto_manifest_quarantine_zone_engine_ledger_branches() {
                 }],
                 enforcement_mode: EnforcementMode::Enforce,
                 shadow_expires_at: None,
+                store_mode: None,
                 allowed_tools: vec!["t_static".into()],
                 allowed_zones: vec!["Client_A".into(), "Client_B".into()],
                 allowed_egress_classes: vec!["none".into()],
@@ -1276,6 +1293,11 @@ fn remaining_crypto_manifest_quarantine_zone_engine_ledger_branches() {
                     tool_id: "t_static".into(),
                     pre_scoped_zone: None,
                     response_bytes: vec![],
+
+                    kest_receipt_jws: None,
+                    expected_remote_aud: None,
+                    expected_pop_jti: None,
+                    expected_request_sha256: None,
                 },
                 &RawProofs::default()
             )
@@ -1469,6 +1491,7 @@ fn extra_manifest_crypto_engine_paths() {
 
     // Manifest compiler edge rejections
     let base_m = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 1,
         revocation_epoch: 1,
@@ -1487,6 +1510,7 @@ fn extra_manifest_crypto_engine_paths() {
                 mutation_class: "none".into(),
                 allow_private_egress: false,
                 max_response_bytes: None,
+                remote_aud: None,
                 zone_mode: ZoneMode::Static {
                     zone: "Client_A".into(),
                 },
@@ -1498,6 +1522,7 @@ fn extra_manifest_crypto_engine_paths() {
                 identities: vec![w_key.clone()],
                 enforcement_mode: EnforcementMode::Shadow,
                 shadow_expires_at: Some(now + 10),
+                store_mode: None,
                 allowed_tools: vec!["ping".into()],
                 allowed_zones: vec!["Client_A".into(), "Client_B".into()],
                 allowed_egress_classes: vec!["none".into()],
@@ -1651,6 +1676,11 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
                     tool_id: "ping".into(),
                     pre_scoped_zone: None,
                     response_bytes: vec![],
+
+                    kest_receipt_jws: None,
+                    expected_remote_aud: None,
+                    expected_pop_jti: None,
+                    expected_request_sha256: None,
                 },
                 &RawProofs::default(),
             )
@@ -1906,6 +1936,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
         ("b".into(), "Client_B".into()),
     ]);
     let manifest = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 10,
         revocation_epoch: 3,
@@ -1925,6 +1956,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     mutation_class: "none".into(),
                     allow_private_egress: false,
                     max_response_bytes: None,
+                    remote_aud: None,
                     zone_mode: ZoneMode::None,
                 },
             ),
@@ -1937,6 +1969,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     mutation_class: "privileged_mutation".into(),
                     allow_private_egress: false,
                     max_response_bytes: None,
+                    remote_aud: None,
                     zone_mode: ZoneMode::None,
                 },
             ),
@@ -1949,6 +1982,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     mutation_class: "none".into(),
                     allow_private_egress: false,
                     max_response_bytes: None,
+                    remote_aud: None,
                     zone_mode: ZoneMode::TwoPhase {
                         request_arg_pointer: "/acct".into(),
                         require_precall_scope: false,
@@ -1967,6 +2001,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     mutation_class: "none".into(),
                     allow_private_egress: false,
                     max_response_bytes: None,
+                    remote_aud: None,
                     zone_mode: ZoneMode::TwoPhase {
                         request_arg_pointer: "/acct".into(),
                         require_precall_scope: true,
@@ -1990,6 +2025,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     }],
                     enforcement_mode: EnforcementMode::Enforce,
                     shadow_expires_at: None,
+                    store_mode: None,
                     allowed_tools: vec!["low_tool".into()],
                     allowed_zones: vec!["Client_A".into()],
                     allowed_egress_classes: vec!["none".into()],
@@ -2014,6 +2050,7 @@ fn carbon_security_regressions_blocking1_and_majors() {
                     }],
                     enforcement_mode: EnforcementMode::Shadow,
                     shadow_expires_at: Some(now + 500),
+                    store_mode: None,
                     allowed_tools: vec![
                         "low_tool".into(),
                         "high_tool".into(),
@@ -2309,6 +2346,11 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
             tool_id: "unscoped_crm".into(),
             pre_scoped_zone: None,
             response_bytes: br#"{"rows":[{"acct":"b"}]}"#.to_vec(),
+
+            kest_receipt_jws: None,
+            expected_remote_aud: None,
+            expected_pop_jti: None,
+            expected_request_sha256: None,
         },
         &RawProofs::default(),
     );
@@ -2339,6 +2381,7 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
             kid: "a1".into(),
             session_id: "sess-sec".into(),
             agent_id: "high-priv".into(),
+            target_aud: None,
             tool_id: "strict_crm".into(),
             args_sha256: sha256_hex(b"{}"),
             iat: now - 5,
@@ -2657,6 +2700,11 @@ permit(principal, action == Kest::Action::"HandoffOut", resource);
             tool_id: "unscoped_crm".into(),
             pre_scoped_zone: None,
             response_bytes: br#"{"rows":[{"acct":"b"}]}"#.to_vec(),
+
+            kest_receipt_jws: None,
+            expected_remote_aud: None,
+            expected_pop_jti: None,
+            expected_request_sha256: None,
         },
         &RawProofs::default(),
     );
@@ -2802,6 +2850,7 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
     .unwrap();
 
     let base_manifest = Manifest {
+        schema_uri: None,
         schema_version: "2.0".into(),
         bundle_epoch: 1,
         revocation_epoch: 1,
@@ -2820,6 +2869,7 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
                 mutation_class: "none".into(),
                 allow_private_egress: false,
                 max_response_bytes: None,
+                remote_aud: None,
                 zone_mode: ZoneMode::TwoPhase {
                     request_arg_pointer: "/tenant".into(),
                     require_precall_scope: false,
@@ -2844,6 +2894,7 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
                 }],
                 enforcement_mode: EnforcementMode::Enforce,
                 shadow_expires_at: None,
+                store_mode: None,
                 allowed_tools: vec!["crm_tp".into()],
                 allowed_zones: vec!["Client_A".into(), "Client_B".into()],
                 allowed_egress_classes: vec!["none".into()],
@@ -2962,6 +3013,7 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
             kid: "a1".into(),
             session_id: "s-reg".into(),
             agent_id: "lead".into(),
+            target_aud: None,
             tool_id: "crm_tp".into(),
             args_sha256: args_sha,
             iat: now,
@@ -3004,6 +3056,11 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
             tool_id: "crm_tp".into(),
             pre_scoped_zone: None,
             response_bytes: br#"{"tenant":"a"}"#.to_vec(),
+
+            kest_receipt_jws: None,
+            expected_remote_aud: None,
+            expected_pop_jti: None,
+            expected_request_sha256: None,
         },
         &RawProofs::default(),
     );
@@ -3055,4 +3112,1147 @@ fn approval_schema_version_closed_enums_and_zone_conflict_locks() {
     );
     assert_eq!(eff_rr.denial_code, Some(DenialCode::SessionLocked));
     assert!(eff_rr.state_mutations.lock_session);
+}
+
+#[test]
+fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
+    use kest_kernel::{
+        JWS_TYP_RECEIPT, ReceiptClaims, StoreMode, WitnessedPeer, compute_mcp_response_sha256,
+    };
+
+    // 1. deny_unknown_fields on Manifest, ToolSpec, AgentCharter, ApprovalClaims, ReceiptClaims
+    assert!(serde_json::from_str::<Manifest>(r#"{"schema_version":"2.0","bundle_epoch":1,"revocation_epoch":1,"exp":1,"tool_registry":{},"agents":{},"extra":1}"#).is_err());
+    assert!(serde_json::from_str::<ToolSpec>(r#"{"sensitivity":"public","egress_class":"none","mutation_class":"none","zone_mode":{"kind":"none"},"extra":1}"#).is_err());
+    assert!(serde_json::from_str::<AgentCharter>(r#"{"identities":[],"enforcement_mode":"enforce","allowed_tools":[],"allowed_zones":[],"allowed_egress_classes":[],"allowed_mutation_classes":[],"max_depth":0,"extra":1}"#).is_err());
+    assert!(serde_json::from_str::<ApprovalClaims>(r#"{"schema_version":"2.0","kid":"k","session_id":"s","agent_id":"a","tool_id":"t","args_sha256":"x","iat":1,"exp":2,"jti":"j","extra":1}"#).is_err());
+    assert!(
+        serde_json::from_str::<ReceiptClaims>(r#"{"schema_version":"2.3","extra":1}"#).is_err()
+    );
+
+    let now = 1_700_000_000;
+    let not_after = 1_800_000_000;
+    let (m_priv, m_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (p_priv, p_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (a_priv, a_jwk) = generate_keypair(JwsAlg::ES256).unwrap();
+    let (_l_priv, l_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (b_priv, b_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+
+    let tb = TrustBundle {
+        schema_version: "2.0".into(),
+        bundle_id: "tb".into(),
+        manifest_signers: vec![SignerKey {
+            kid: "m1".into(),
+            alg: JwsAlg::EdDSA,
+            jwk: serde_json::from_str(&m_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        policy_signers: vec![SignerKey {
+            kid: "p1".into(),
+            alg: JwsAlg::EdDSA,
+            jwk: serde_json::from_str(&p_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        approval_signers: vec![SignerKey {
+            kid: "a1".into(),
+            alg: JwsAlg::ES256,
+            jwk: serde_json::from_str(&a_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        ledger_verifiers: vec![],
+    };
+
+    let mut zm = BTreeMap::new();
+    zm.insert("a".into(), "ZoneA".into());
+    zm.insert("b".into(), "ZoneB".into());
+    let mut coi = BTreeMap::new();
+    coi.insert("grp".into(), vec!["ZoneA".into(), "ZoneB".into()]);
+    let mut tools = BTreeMap::new();
+    tools.insert(
+        "remote_tp".into(),
+        ToolSpec {
+            sensitivity: "sensitive".into(),
+            adds_taints: vec!["sensitive_data".into()],
+            egress_class: "none".into(),
+            mutation_class: "none".into(),
+            allow_private_egress: false,
+            max_response_bytes: None,
+            remote_aud: Some("srv-b".into()),
+            zone_mode: ZoneMode::TwoPhase {
+                request_arg_pointer: "/t".into(),
+                require_precall_scope: false,
+                pointer: "/t".into(),
+                zone_map: zm,
+                max_response_bytes: None,
+            },
+        },
+    );
+    tools.insert(
+        "local_mut".into(),
+        ToolSpec {
+            sensitivity: "internal".into(),
+            adds_taints: vec![],
+            egress_class: "none".into(),
+            mutation_class: "privileged_mutation".into(),
+            allow_private_egress: false,
+            max_response_bytes: None,
+            remote_aud: None,
+            zone_mode: ZoneMode::None,
+        },
+    );
+    let mut agents = BTreeMap::new();
+    agents.insert(
+        "lead".into(),
+        AgentCharter {
+            identities: vec![SignerKey {
+                kid: "l1".into(),
+                alg: JwsAlg::EdDSA,
+                jwk: serde_json::from_str(&l_jwk).unwrap(),
+                not_after,
+                issuer_id: None,
+            }],
+            enforcement_mode: EnforcementMode::Shadow,
+            shadow_expires_at: Some(now + 3600),
+            store_mode: Some(StoreMode::Durable),
+            allowed_tools: vec!["remote_tp".into(), "local_mut".into()],
+            allowed_zones: vec!["ZoneA".into(), "ZoneB".into()],
+            allowed_egress_classes: vec!["none".into()],
+            allowed_mutation_classes: vec!["none".into(), "privileged_mutation".into()],
+            allowed_quarantine_schemas: vec![],
+            require_quarantined_return: false,
+            allow_ephemeral_children: false,
+            max_depth: 0,
+            max_quarantined_returns_per_session: 0,
+            max_quarantined_return_bytes: 0,
+        },
+    );
+    agents.insert(
+        "srv-b".into(),
+        AgentCharter {
+            identities: vec![SignerKey {
+                kid: "b1".into(),
+                alg: JwsAlg::EdDSA,
+                jwk: serde_json::from_str(&b_jwk).unwrap(),
+                not_after,
+                issuer_id: None,
+            }],
+            enforcement_mode: EnforcementMode::Enforce,
+            shadow_expires_at: None,
+            store_mode: Some(StoreMode::Durable),
+            allowed_tools: vec!["remote_tp".into()],
+            allowed_zones: vec!["ZoneA".into(), "ZoneB".into()],
+            allowed_egress_classes: vec!["none".into()],
+            allowed_mutation_classes: vec!["none".into()],
+            allowed_quarantine_schemas: vec![],
+            require_quarantined_return: false,
+            allow_ephemeral_children: false,
+            max_depth: 0,
+            max_quarantined_returns_per_session: 0,
+            max_quarantined_return_bytes: 0,
+        },
+    );
+    let m = Manifest {
+        schema_uri: None,
+        schema_version: "2.3".into(),
+        bundle_epoch: 1,
+        revocation_epoch: 1,
+        exp: now + 3600,
+        coi_groups: coi,
+        quarantine_schemas: BTreeMap::new(),
+        tool_registry: tools,
+        agents,
+    };
+    let m_json = serde_json::to_string(&m).unwrap();
+    let m_digest = sha256_hex(&canonicalize_jcs(&m_json).unwrap());
+    let m_jws = sign_jws_jcs(JWS_TYP_MANIFEST, "m1", JwsAlg::EdDSA, &m_priv, &m_json).unwrap();
+    let p_jws = sign_jws_jcs(
+        JWS_TYP_POLICY,
+        "p1",
+        JwsAlg::EdDSA,
+        &p_priv,
+        &serde_json::to_string(&PolicyPayload {
+            schema_version: "2.0".into(),
+            bundle_epoch: 1,
+            revocation_epoch: 1,
+            exp: now + 3600,
+            cedar_schema_sha256: canonical_cedar_schema_sha256(),
+            cedar_policies: r#"permit(principal, action == Kest::Action::"ToolCall", resource);"#
+                .into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let bundle =
+        CompiledBundle::from_bundles(&serde_json::to_string(&tb).unwrap(), &m_jws, &p_jws, now)
+            .unwrap();
+
+    let mut scope_limits = BTreeMap::new();
+    scope_limits.insert(
+        "root".into(),
+        ScopeLimitRecord {
+            agent_id: "lead".into(),
+            effective_limits: kest_kernel::manifest::charter_to_effective_limits(
+                "lead",
+                &m.agents["lead"],
+                &m_digest,
+            ),
+            remaining_depth: 0,
+        },
+    );
+    let snap = SessionSnapshot {
+        local_agent_id: "lead".into(),
+        session_id: "sess-1".into(),
+        scope_id: "root".into(),
+        tip_hash: sha256_hex(b"g"),
+        state_version: 0,
+        pinned_manifest_digest: m_digest.clone(),
+        pinned_policy_digest: bundle.policy_digest.clone(),
+        pinned_bundle_epoch: 1,
+        is_locked: false,
+        scope_taints: BTreeMap::new(),
+        scope_parents: [("root".into(), None)].into(),
+        scope_limits,
+        coi_locks: BTreeMap::new(),
+        observed_zones: vec![],
+        quarantined_returns: 0,
+        quarantined_return_bytes: 0,
+    };
+
+    // 2. Approval future iat > now + 60 -> ManifestExpired
+    let args = json!({"k": "v"});
+    let args_sha = sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args).unwrap()).unwrap());
+    let fut_appr = sign_jws_jcs(
+        JWS_TYP_APPROVAL,
+        "a1",
+        JwsAlg::ES256,
+        &a_priv,
+        &serde_json::to_string(&ApprovalClaims {
+            schema_version: "2.3".into(),
+            kid: "a1".into(),
+            session_id: "sess-1".into(),
+            agent_id: "lead".into(),
+            target_aud: Some("local".into()),
+            tool_id: "local_mut".into(),
+            args_sha256: args_sha,
+            iat: now + 61,
+            exp: now + 120,
+            jti: "fut-jti".into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let eff_fut = bundle.evaluate(
+        now,
+        &snap,
+        &KernelEvent::ToolCall {
+            entry_id: "e-fut".into(),
+            scope_id: "root".into(),
+            tool_id: "local_mut".into(),
+            args_json: args,
+            target_aud: "local".into(),
+            normalized_request_sha256: None,
+        },
+        &RawProofs {
+            approval_jws: Some(fut_appr),
+            ..Default::default()
+        },
+    );
+    assert_eq!(eff_fut.decision, KernelDecision::Deny);
+    assert_eq!(eff_fut.denial_code, Some(DenialCode::ManifestExpired));
+
+    // 3. ReceiptMissing fails closed in shadow mode with worst-case folding (ZoneA + ZoneB -> lock_session: true)
+    let resp_json = r#"{"content":[{"text":"{\"t\":\"a\"}","type":"text"}],"isError":false}"#;
+    let eff_miss = bundle
+        .inspect_mcp_response_bytes(
+            &serde_json::to_string(&snap).unwrap(),
+            "root",
+            "remote_tp",
+            None,
+            None,
+            Some("srv-b"),
+            Some("pj"),
+            Some("rq"),
+            resp_json.as_bytes(),
+            now,
+        )
+        .unwrap();
+    assert_eq!(eff_miss.decision, KernelDecision::Deny);
+    assert_eq!(eff_miss.denial_code, Some(DenialCode::ReceiptMissing));
+    assert!(eff_miss.state_mutations.lock_session);
+    assert_eq!(
+        eff_miss.state_mutations.added_scope_taints.get("root"),
+        Some(&vec!["sensitive_data".to_string()])
+    );
+    assert_eq!(
+        eff_miss.state_mutations.added_observed_zones,
+        vec!["ZoneA".to_string(), "ZoneB".to_string()]
+    );
+
+    // 4. zones_truncated == true with decision != Deny -> ReceiptVerificationFailed
+    let (resp_sha, _) = compute_mcp_response_sha256(resp_json).unwrap();
+    let bad_trunc = ReceiptClaims {
+        schema_version: "2.3".into(),
+        kid: "b1".into(),
+        issuer_agent_id: "srv-b".into(),
+        caller_agent_id: "lead".into(),
+        session_id: "sess-1".into(),
+        scope_id: "root".into(),
+        tool_id: "remote_tp".into(),
+        pop_jti: "pj".into(),
+        request_sha256: "rq".into(),
+        response_sha256: resp_sha,
+        manifest_digest: m_digest,
+        bundle_epoch: 1,
+        revocation_epoch: 1,
+        enforcement_mode: EnforcementMode::Enforce,
+        verifier_mode: StoreMode::Durable,
+        decision: KernelDecision::Allow,
+        denial_code: None,
+        added_taints: vec![],
+        observed_zones: vec!["ZoneA".into()],
+        session_locked: false,
+        zones_truncated: true,
+        witnessed_peer: Some(WitnessedPeer {
+            session_id: "mcp:4:lead:sess-1".into(),
+            entry_id: "b-1".into(),
+            tip_hash: sha256_hex(b"t"),
+        }),
+        iat: now,
+        exp: now + 300,
+    };
+    let bad_trunc_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "b1",
+        JwsAlg::EdDSA,
+        &b_priv,
+        &serde_json::to_string(&bad_trunc).unwrap(),
+    )
+    .unwrap();
+    let eff_trunc = bundle
+        .inspect_mcp_response_bytes(
+            &serde_json::to_string(&snap).unwrap(),
+            "root",
+            "remote_tp",
+            None,
+            Some(&bad_trunc_jws),
+            Some("srv-b"),
+            Some("pj"),
+            Some("rq"),
+            resp_json.as_bytes(),
+            now,
+        )
+        .unwrap();
+    assert_eq!(eff_trunc.decision, KernelDecision::Deny);
+    assert_eq!(
+        eff_trunc.denial_code,
+        Some(DenialCode::ReceiptVerificationFailed)
+    );
+    assert!(eff_trunc.state_mutations.lock_session);
+}
+
+#[test]
+fn v23_mcp_jcs_zone_and_receipt_coverage_edges() {
+    use kest_kernel::{
+        JWS_TYP_RECEIPT, ReceiptClaims, StoreMode, WitnessedPeer, compute_mcp_request_sha256,
+        compute_mcp_response_sha256, inspect_mcp_two_phase_response,
+        zone_extract::ResponseInspectResult,
+    };
+
+    // 1. jcs::compute_mcp_response_sha256 error branches
+    for bad in [
+        "{not-json",
+        "[]",
+        r#"{"isError":false}"#,
+        r#"{"content":{},"isError":false}"#,
+        r#"{"content":[]}"#,
+        r#"{"content":[],"isError":"nope"}"#,
+        r#"{"content":[],"isError":false,"_meta":123}"#,
+    ] {
+        assert_eq!(
+            compute_mcp_response_sha256(bad).unwrap_err().code,
+            DenialCode::NonCanonicalPayload,
+            "expected NonCanonicalPayload for {bad}"
+        );
+    }
+
+    // 2. zone_extract::inspect_mcp_two_phase_response error branches
+    let zmap = BTreeMap::from([("a".into(), "ZoneA".into())]);
+    let zcoi = BTreeMap::from([("ZoneA".into(), "g".into())]);
+    let empty_map = BTreeMap::new();
+    for (payload, max_bytes, expected) in [
+        ("{bad", 1024, DenialCode::UntaggedMultitenantResponse),
+        (
+            r#"{"content":[{"type":"text","text":"{\"t\":\"a\"}"}],"isError":false}"#,
+            10,
+            DenialCode::ResponseSizeExceeded,
+        ),
+        (
+            r#"{"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+        (
+            r#"{"content":[123],"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+        (
+            r#"{"content":[{"type":"image","data":"xx"}],"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+        (
+            r#"{"content":[{"type":"text","text":42}],"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+        (
+            r#"{"content":[],"structuredContent":null,"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+        (
+            r#"{"content":[],"structuredContent":{"t":"missing"},"isError":false}"#,
+            1024,
+            DenialCode::UntaggedMultitenantResponse,
+        ),
+    ] {
+        match inspect_mcp_two_phase_response(
+            payload,
+            "/t",
+            &zmap,
+            &empty_map,
+            &[],
+            &zcoi,
+            None,
+            max_bytes,
+        ) {
+            ResponseInspectResult::Conflict { denial_code, .. } => {
+                assert_eq!(denial_code, expected, "payload={payload}");
+            }
+            other => panic!("expected Conflict({expected:?}) for {payload}, got {other:?}"),
+        }
+    }
+
+    // 3. McpCall, finalize_mcp_receipt, and inspect_mcp_response_bytes branches
+    let now = 1_700_000_000i64;
+    let not_after = now + 100_000;
+    let (m_priv, m_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (p_priv, p_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (a_priv, a_jwk) = generate_keypair(JwsAlg::ES256).unwrap();
+    let (l_priv, l_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (b_priv, b_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+    let (c_priv, c_jwk) = generate_keypair(JwsAlg::EdDSA).unwrap();
+
+    let tb = TrustBundle {
+        schema_version: "2.0".into(),
+        bundle_id: "cov-b".into(),
+        manifest_signers: vec![SignerKey {
+            kid: "m1".into(),
+            alg: JwsAlg::EdDSA,
+            jwk: serde_json::from_str(&m_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        policy_signers: vec![SignerKey {
+            kid: "p1".into(),
+            alg: JwsAlg::EdDSA,
+            jwk: serde_json::from_str(&p_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        approval_signers: vec![SignerKey {
+            kid: "a1".into(),
+            alg: JwsAlg::ES256,
+            jwk: serde_json::from_str(&a_jwk).unwrap(),
+            not_after,
+            issuer_id: None,
+        }],
+        ledger_verifiers: vec![],
+    };
+
+    let coi = BTreeMap::from([("g".into(), vec!["ZoneA".into(), "ZoneB".into()])]);
+    let zm = BTreeMap::from([("a".into(), "ZoneA".into()), ("b".into(), "ZoneB".into())]);
+    let mut tools = BTreeMap::new();
+    tools.insert(
+        "ro_tp".into(),
+        ToolSpec {
+            sensitivity: "internal".into(),
+            adds_taints: vec!["sensitive_data".into()],
+            egress_class: "none".into(),
+            mutation_class: "none".into(),
+            allow_private_egress: false,
+            max_response_bytes: Some(256),
+            remote_aud: Some("srv-b".into()),
+            zone_mode: ZoneMode::TwoPhase {
+                request_arg_pointer: "/t".into(),
+                require_precall_scope: false,
+                pointer: "/t".into(),
+                zone_map: zm.clone(),
+                max_response_bytes: Some(256),
+            },
+        },
+    );
+    tools.insert(
+        "ro_sl".into(),
+        ToolSpec {
+            sensitivity: "public".into(),
+            adds_taints: vec![],
+            egress_class: "none".into(),
+            mutation_class: "none".into(),
+            allow_private_egress: false,
+            max_response_bytes: None,
+            remote_aud: Some("srv-c".into()),
+            zone_mode: ZoneMode::None,
+        },
+    );
+    tools.insert(
+        "mut_srv".into(),
+        ToolSpec {
+            sensitivity: "internal".into(),
+            adds_taints: vec![],
+            egress_class: "none".into(),
+            mutation_class: "privileged_mutation".into(),
+            allow_private_egress: false,
+            max_response_bytes: None,
+            remote_aud: Some("srv-b".into()),
+            zone_mode: ZoneMode::None,
+        },
+    );
+    let mut agents = BTreeMap::new();
+    agents.insert(
+        "lead".into(),
+        AgentCharter {
+            identities: vec![SignerKey {
+                kid: "l1".into(),
+                alg: JwsAlg::EdDSA,
+                jwk: serde_json::from_str(&l_jwk).unwrap(),
+                not_after,
+                issuer_id: None,
+            }],
+            enforcement_mode: EnforcementMode::Shadow,
+            shadow_expires_at: Some(now + 3600),
+            store_mode: Some(StoreMode::Durable),
+            allowed_tools: vec!["ro_tp".into(), "ro_sl".into(), "mut_srv".into()],
+            allowed_zones: vec!["ZoneA".into(), "ZoneB".into()],
+            allowed_egress_classes: vec!["none".into()],
+            allowed_mutation_classes: vec!["none".into(), "privileged_mutation".into()],
+            allowed_quarantine_schemas: vec![],
+            require_quarantined_return: false,
+            allow_ephemeral_children: false,
+            max_depth: 0,
+            max_quarantined_returns_per_session: 0,
+            max_quarantined_return_bytes: 0,
+        },
+    );
+    agents.insert(
+        "srv-b".into(),
+        AgentCharter {
+            identities: vec![SignerKey {
+                kid: "b1".into(),
+                alg: JwsAlg::EdDSA,
+                jwk: serde_json::from_str(&b_jwk).unwrap(),
+                not_after,
+                issuer_id: None,
+            }],
+            enforcement_mode: EnforcementMode::Shadow,
+            shadow_expires_at: Some(now + 3600),
+            store_mode: Some(StoreMode::Durable),
+            allowed_tools: vec!["ro_tp".into(), "mut_srv".into()],
+            allowed_zones: vec!["ZoneA".into(), "ZoneB".into()],
+            allowed_egress_classes: vec!["none".into()],
+            allowed_mutation_classes: vec!["none".into(), "privileged_mutation".into()],
+            allowed_quarantine_schemas: vec![],
+            require_quarantined_return: false,
+            allow_ephemeral_children: false,
+            max_depth: 0,
+            max_quarantined_returns_per_session: 0,
+            max_quarantined_return_bytes: 0,
+        },
+    );
+    agents.insert(
+        "srv-c".into(),
+        AgentCharter {
+            identities: vec![SignerKey {
+                kid: "c1".into(),
+                alg: JwsAlg::EdDSA,
+                jwk: serde_json::from_str(&c_jwk).unwrap(),
+                not_after,
+                issuer_id: None,
+            }],
+            enforcement_mode: EnforcementMode::Enforce,
+            shadow_expires_at: None,
+            store_mode: Some(StoreMode::StatelessVerifier),
+            allowed_tools: vec!["ro_sl".into()],
+            allowed_zones: vec![],
+            allowed_egress_classes: vec!["none".into()],
+            allowed_mutation_classes: vec!["none".into()],
+            allowed_quarantine_schemas: vec![],
+            require_quarantined_return: false,
+            allow_ephemeral_children: false,
+            max_depth: 0,
+            max_quarantined_returns_per_session: 0,
+            max_quarantined_return_bytes: 0,
+        },
+    );
+    let m = Manifest {
+        schema_uri: None,
+        schema_version: "2.3".into(),
+        bundle_epoch: 1,
+        revocation_epoch: 1,
+        exp: now + 3600,
+        coi_groups: coi,
+        quarantine_schemas: BTreeMap::new(),
+        tool_registry: tools,
+        agents,
+    };
+    let m_json = serde_json::to_string(&m).unwrap();
+    let m_digest = sha256_hex(&canonicalize_jcs(&m_json).unwrap());
+    let m_jws = sign_jws_jcs(JWS_TYP_MANIFEST, "m1", JwsAlg::EdDSA, &m_priv, &m_json).unwrap();
+    // Policy denies mut_srv so ShadowAllow branch executes on srv-b.
+    let p_jws = sign_jws_jcs(
+        JWS_TYP_POLICY,
+        "p1",
+        JwsAlg::EdDSA,
+        &p_priv,
+        &serde_json::to_string(&PolicyPayload {
+            schema_version: "2.0".into(),
+            bundle_epoch: 1,
+            revocation_epoch: 1,
+            exp: now + 3600,
+            cedar_schema_sha256: canonical_cedar_schema_sha256(),
+            cedar_policies: r#"permit(principal, action == Kest::Action::"ToolCall", resource) when { resource.tool_id == "ro_tp" || resource.tool_id == "ro_sl" };"#
+                .into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+    let bundle =
+        CompiledBundle::from_bundles(&serde_json::to_string(&tb).unwrap(), &m_jws, &p_jws, now)
+            .unwrap();
+
+    assert_eq!(
+        bundle.agent_store_mode("unknown-agent").unwrap_err().code,
+        DenialCode::SubagentUncharted
+    );
+    let _ = (&c_priv, &b_priv);
+
+    let lead_lim =
+        kest_kernel::manifest::charter_to_effective_limits("lead", &m.agents["lead"], &m_digest);
+    let srv_b_lim =
+        kest_kernel::manifest::charter_to_effective_limits("srv-b", &m.agents["srv-b"], &m_digest);
+    let srv_c_lim =
+        kest_kernel::manifest::charter_to_effective_limits("srv-c", &m.agents["srv-c"], &m_digest);
+
+    let make_lineage = |aud: &str, coi_locks: BTreeMap<String, String>| {
+        sign_jws_jcs(
+            JWS_TYP_LINEAGE,
+            "l1",
+            JwsAlg::EdDSA,
+            &l_priv,
+            &serde_json::to_string(&LineageClaims {
+                schema_version: "2.0".into(),
+                kid: "l1".into(),
+                issuer_agent_id: "lead".into(),
+                subject_agent_id: aud.into(),
+                scope_id: "root".into(),
+                parent_scope_id: None,
+                session_id: "sess-1".into(),
+                parent_entry_id: "e-parent".into(),
+                tip_hash: sha256_hex(b"tip"),
+                state_version: 1,
+                bundle_epoch: 1,
+                revocation_epoch: 1,
+                effective_limits: lead_lim.clone(),
+                taints: vec![],
+                coi_locks,
+                depth: 1,
+                iat: now,
+                exp: now + 300,
+            })
+            .unwrap(),
+        )
+        .unwrap()
+    };
+    let make_pop = |aud: &str, req_sha: &str, jti: &str| {
+        sign_jws_jcs(
+            JWS_TYP_POP,
+            "l1",
+            JwsAlg::EdDSA,
+            &l_priv,
+            &serde_json::to_string(&PopClaims {
+                schema_version: "2.0".into(),
+                kid: "l1".into(),
+                agent_id: "lead".into(),
+                aud: aud.into(),
+                manifest_digest: m_digest.clone(),
+                request_sha256: req_sha.into(),
+                iat: now,
+                exp: now + 20,
+                jti: jti.into(),
+            })
+            .unwrap(),
+        )
+        .unwrap()
+    };
+
+    let srv_b_snap = SessionSnapshot {
+        local_agent_id: "srv-b".into(),
+        session_id: "mcp:4:lead:sess-1".into(),
+        scope_id: "root".into(),
+        tip_hash: sha256_hex(b"g"),
+        state_version: 0,
+        pinned_manifest_digest: m_digest.clone(),
+        pinned_policy_digest: bundle.policy_digest.clone(),
+        pinned_bundle_epoch: 1,
+        is_locked: false,
+        scope_taints: BTreeMap::new(),
+        scope_parents: BTreeMap::new(),
+        scope_limits: BTreeMap::new(),
+        coi_locks: BTreeMap::new(),
+        observed_zones: vec![],
+        quarantined_returns: 0,
+        quarantined_return_bytes: 0,
+    };
+    let args_mut = json!({"k": "v"});
+    let req_mut = compute_mcp_request_sha256(
+        "tools/call",
+        "mut_srv",
+        &serde_json::to_string(&args_mut).unwrap(),
+    )
+    .unwrap();
+    let args_ro = json!({"t": "a"});
+    let req_ro = compute_mcp_request_sha256(
+        "tools/call",
+        "ro_sl",
+        &serde_json::to_string(&args_ro).unwrap(),
+    )
+    .unwrap();
+    let args_mut_sha =
+        sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args_mut).unwrap()).unwrap());
+    let valid_appr = sign_jws_jcs(
+        JWS_TYP_APPROVAL,
+        "a1",
+        JwsAlg::ES256,
+        &a_priv,
+        &serde_json::to_string(&ApprovalClaims {
+            schema_version: "2.3".into(),
+            kid: "a1".into(),
+            session_id: "sess-1".into(),
+            agent_id: "lead".into(),
+            target_aud: Some("srv-b".into()),
+            tool_id: "mut_srv".into(),
+            args_sha256: args_mut_sha,
+            iat: now,
+            exp: now + 120,
+            jti: "ok-appr".into(),
+        })
+        .unwrap(),
+    )
+    .unwrap();
+
+    // pop_jti_consumed on durable -> TokenRollbackDetected
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &srv_b_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e1".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage("srv-b", BTreeMap::new()),
+                    tool_id: "mut_srv".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj1")),
+                    pop_jti_consumed: true,
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::TokenRollbackDetected)
+    );
+
+    // approval_jws on stateless_verifier -> StatelessStoreRequired
+    let srv_c_snap = SessionSnapshot {
+        local_agent_id: "srv-c".into(),
+        ..srv_b_snap.clone()
+    };
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &srv_c_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e2".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-c".into(),
+                    expected_pop_sha256: req_ro.clone(),
+                    lineage_jws: make_lineage("srv-c", BTreeMap::new()),
+                    tool_id: "ro_sl".into(),
+                    args_json: args_ro.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_c_lim,
+                    verifier_mode: StoreMode::StatelessVerifier,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-c", &req_ro, "pj2")),
+                    approval_jws: Some(valid_appr.clone()),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::StatelessStoreRequired)
+    );
+
+    // Unknown tool on McpCall -> ToolUnclassified
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &srv_b_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e3".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage("srv-b", BTreeMap::new()),
+                    tool_id: "no_such_tool".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj3")),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::ToolUnclassified)
+    );
+
+    // Locked session with and without approval
+    let locked_snap = SessionSnapshot {
+        is_locked: true,
+        ..srv_b_snap.clone()
+    };
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &locked_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e4".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage("srv-b", BTreeMap::new()),
+                    tool_id: "mut_srv".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj4")),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::SessionLocked)
+    );
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &locked_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e5".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage("srv-b", BTreeMap::new()),
+                    tool_id: "mut_srv".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj5")),
+                    approval_jws: Some(valid_appr.clone()),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::ApprovalCannotOverrideInvariant)
+    );
+
+    // Caller coi_locks unknown zone -> ManifestCeilingExceeded; conflicting observed_zones -> ChineseWallConflict
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &srv_b_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e6".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage(
+                        "srv-b",
+                        BTreeMap::from([("g".into(), "ZoneUnknown".into())])
+                    ),
+                    tool_id: "mut_srv".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj6")),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::ManifestCeilingExceeded)
+    );
+    let obs_b_snap = SessionSnapshot {
+        observed_zones: vec!["ZoneB".into()],
+        ..srv_b_snap.clone()
+    };
+    assert_eq!(
+        bundle
+            .evaluate(
+                now,
+                &obs_b_snap,
+                &KernelEvent::McpCall {
+                    entry_id: "e7".into(),
+                    scope_id: "root".into(),
+                    server_session_id: "mcp:4:lead:sess-1".into(),
+                    target_aud: "srv-b".into(),
+                    expected_pop_sha256: req_mut.clone(),
+                    lineage_jws: make_lineage(
+                        "srv-b",
+                        BTreeMap::from([("g".into(), "ZoneA".into())])
+                    ),
+                    tool_id: "mut_srv".into(),
+                    args_json: args_mut.clone(),
+                    normalized_request_sha256: None,
+                    local_charter_limits: srv_b_lim.clone(),
+                    verifier_mode: StoreMode::Durable,
+                },
+                &RawProofs {
+                    pop_jws: Some(make_pop("srv-b", &req_mut, "pj7")),
+                    ..Default::default()
+                },
+            )
+            .denial_code,
+        Some(DenialCode::ChineseWallConflict)
+    );
+
+    // Shadow mode policy deny on McpCall -> ShadowAllow with receipt_claims_out_json + finalize_mcp_receipt with witnessed_peer
+    let shd_eff = bundle.evaluate(
+        now,
+        &srv_b_snap,
+        &KernelEvent::McpCall {
+            entry_id: "e8".into(),
+            scope_id: "root".into(),
+            server_session_id: "mcp:4:lead:sess-1".into(),
+            target_aud: "srv-b".into(),
+            expected_pop_sha256: req_mut.clone(),
+            lineage_jws: make_lineage("srv-b", BTreeMap::new()),
+            tool_id: "mut_srv".into(),
+            args_json: args_mut,
+            normalized_request_sha256: None,
+            local_charter_limits: srv_b_lim,
+            verifier_mode: StoreMode::Durable,
+        },
+        &RawProofs {
+            pop_jws: Some(make_pop("srv-b", &req_mut, "pj8")),
+            ..Default::default()
+        },
+    );
+    assert_eq!(shd_eff.decision, KernelDecision::ShadowAllow);
+    let draft_json = shd_eff.receipt_claims_out_json.unwrap();
+    let wp = WitnessedPeer {
+        session_id: "mcp:4:lead:sess-1".into(),
+        entry_id: "b-8".into(),
+        tip_hash: sha256_hex(b"tip"),
+    };
+    let resp_sha_hex = sha256_hex(b"resp");
+    let finalized = bundle
+        .finalize_mcp_receipt(
+            &draft_json,
+            JwsAlg::EdDSA,
+            Some(&serde_json::to_string(&wp).unwrap()),
+            &BTreeMap::new(),
+            &[],
+            None,
+            None,
+            None,
+            Some(&resp_sha_hex),
+        )
+        .unwrap()
+        .expect("finalized receipt");
+    assert!(finalized.contains("witnessed_peer"));
+
+    // inspect_mcp_response_bytes: ResponseSizeExceeded & heterogeneous zones in shadow and enforce mode
+    let lead_shadow_snap = SessionSnapshot {
+        local_agent_id: "lead".into(),
+        session_id: "sess-1".into(),
+        scope_id: "root".into(),
+        tip_hash: sha256_hex(b"g"),
+        state_version: 0,
+        pinned_manifest_digest: m_digest.clone(),
+        pinned_policy_digest: bundle.policy_digest.clone(),
+        pinned_bundle_epoch: 1,
+        is_locked: false,
+        scope_taints: BTreeMap::new(),
+        scope_parents: [("root".into(), None)].into(),
+        scope_limits: [(
+            "root".into(),
+            ScopeLimitRecord {
+                agent_id: "lead".into(),
+                effective_limits: lead_lim.clone(),
+                remaining_depth: 0,
+            },
+        )]
+        .into(),
+        coi_locks: BTreeMap::new(),
+        observed_zones: vec![],
+        quarantined_returns: 0,
+        quarantined_return_bytes: 0,
+    };
+    let make_valid_rcpt = |resp_json: &str, zones: Vec<String>| {
+        let (resp_sha, _) = compute_mcp_response_sha256(resp_json).unwrap();
+        let rcpt = ReceiptClaims {
+            schema_version: "2.3".into(),
+            kid: "b1".into(),
+            issuer_agent_id: "srv-b".into(),
+            caller_agent_id: "lead".into(),
+            session_id: "sess-1".into(),
+            scope_id: "root".into(),
+            tool_id: "ro_tp".into(),
+            pop_jti: "pj-r".into(),
+            request_sha256: "rq-r".into(),
+            response_sha256: resp_sha,
+            manifest_digest: m_digest.clone(),
+            bundle_epoch: 1,
+            revocation_epoch: 1,
+            enforcement_mode: EnforcementMode::Enforce,
+            verifier_mode: StoreMode::Durable,
+            decision: KernelDecision::Allow,
+            denial_code: None,
+            added_taints: vec![],
+            observed_zones: zones,
+            session_locked: false,
+            zones_truncated: false,
+            witnessed_peer: Some(wp.clone()),
+            iat: now,
+            exp: now + 300,
+        };
+        sign_jws_jcs(
+            JWS_TYP_RECEIPT,
+            "b1",
+            JwsAlg::EdDSA,
+            &b_priv,
+            &serde_json::to_string(&rcpt).unwrap(),
+        )
+        .unwrap()
+    };
+
+    let big_resp = format!(
+        r#"{{"content":[{{"text":"{}","type":"text"}}],"isError":false}}"#,
+        "x".repeat(300)
+    );
+    let big_rcpt = make_valid_rcpt(&big_resp, vec!["ZoneA".into()]);
+    let eff_big = bundle
+        .inspect_mcp_response_bytes(
+            &serde_json::to_string(&lead_shadow_snap).unwrap(),
+            "root",
+            "ro_tp",
+            None,
+            Some(&big_rcpt),
+            Some("srv-b"),
+            Some("pj-r"),
+            Some("rq-r"),
+            big_resp.as_bytes(),
+            now,
+        )
+        .unwrap();
+    assert_eq!(eff_big.denial_code, Some(DenialCode::ResponseSizeExceeded));
+
+    let ok_resp = r#"{"content":[{"text":"{\"t\":\"a\"}","type":"text"}],"isError":false}"#;
+    let het_rcpt = make_valid_rcpt(ok_resp, vec!["ZoneA".into(), "ZoneB".into()]);
+    let eff_shd_z = bundle
+        .inspect_mcp_response_bytes(
+            &serde_json::to_string(&lead_shadow_snap).unwrap(),
+            "root",
+            "ro_tp",
+            None,
+            Some(&het_rcpt),
+            Some("srv-b"),
+            Some("pj-r"),
+            Some("rq-r"),
+            ok_resp.as_bytes(),
+            now,
+        )
+        .unwrap();
+    assert_eq!(eff_shd_z.decision, KernelDecision::ShadowAllow);
+    assert_eq!(
+        eff_shd_z.denial_code,
+        Some(DenialCode::PostResponseZoneViolation)
+    );
+    assert!(!eff_shd_z.state_mutations.lock_session);
+
+    let mut enf_lim = lead_lim;
+    enf_lim.enforcement_mode = EnforcementMode::Enforce;
+    let lead_enf_snap = SessionSnapshot {
+        scope_limits: [(
+            "root".into(),
+            ScopeLimitRecord {
+                agent_id: "lead".into(),
+                effective_limits: enf_lim,
+                remaining_depth: 0,
+            },
+        )]
+        .into(),
+        ..lead_shadow_snap
+    };
+    let eff_enf_z = bundle
+        .inspect_mcp_response_bytes(
+            &serde_json::to_string(&lead_enf_snap).unwrap(),
+            "root",
+            "ro_tp",
+            None,
+            Some(&het_rcpt),
+            Some("srv-b"),
+            Some("pj-r"),
+            Some("rq-r"),
+            ok_resp.as_bytes(),
+            now,
+        )
+        .unwrap();
+    assert_eq!(eff_enf_z.decision, KernelDecision::Deny);
+    assert_eq!(
+        eff_enf_z.denial_code,
+        Some(DenialCode::PostResponseZoneViolation)
+    );
+    assert!(eff_enf_z.state_mutations.lock_session);
 }

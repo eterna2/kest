@@ -1,0 +1,340 @@
+---
+title: "Kest v2.3: Stateless & Durable MCP Over One Wire Protocol (18-Turn Walkthrough)"
+description: "Introducing Kest v2.3's cross-service MCP wire protocol: run zero-DB read-only MCP servers with StatelessMcpVerifier (Option A), run durable PostgreSQL-backed MCP servers with witnessed_peer cross-ledger proofs, verify signed Kest-Receipts on every call, and inspect sanitized MCP Logs across an 18-turn PostgreSQL 17 demo."
+pubDate: 2026-12-26T15:00:00Z
+author: "Kest Core Engineering"
+tags: ["kest-v2.3", "mcp", "stateless-verifier", "postgresql", "merkle-dag", "zero-trust", "video-series"]
+readingTime: "12 min read"
+cliDemoTab: "verify"
+---
+import VideoEmbed from '../../components/VideoEmbed.astro';
+import StepFlowDiagram from '../../components/devsecops/StepFlowDiagram.astro';
+
+<div class="takeaways">
+  <p class="takeaways-title">Key Engineering Takeaways (TL;DR)</p>
+  <ul>
+    <li><strong>Not every MCP server should own a database:</strong> Kest <code>v2.3</code> adds two explicit server profiles under one wire protocol — <code>store_mode: "stateless_verifier"</code> (Option A, zero DB) for read-only, non-egressing MCP tools, and <code>store_mode: "durable"</code> (isolated PostgreSQL partition) for stateful or replay-critical tools.</li>
+    <li><strong>Signed receipts close the return loop:</strong> Remote MCP tools declare <code>remote_aud</code> in <code>manifest.json v2.3</code>. Callers send paired <code>Kest-Lineage</code> + <code>Kest-PoP</code> proofs (capped at <code>ttl &lt;= 30s</code> for stateless servers) and refuse to accept any response without a valid signed <code>_meta["Kest-Receipt"]</code>.</li>
+    <li><strong>Auditability without secret leaks:</strong> The updated 18-turn PostgreSQL 17 workbench adds a sanitized <strong>MCP Logs</strong> tab comparing <code>stateless_verifier</code> (<code>1,210 B</code> receipt, <code>peer: null</code>), <code>durable</code> (<code>1,420 B</code> receipt, cross-ledger <code>witnessed_peer</code>), and unwrapped external MCP calls — never logging raw payloads, raw JWS tokens, or <code>pop_jti</code>.</li>
+  </ul>
+</div>
+
+In **[Hardening MCP and Multi-Agent Handoffs](/blog/hardening-mcp-and-multi-agent-handoffs/)** we covered how Kest verifies `Kest-Lineage`, `Kest-PoP`, and `Mcp-Method`/`Mcp-Name` headers at the MCP boundary. And in **[Part 1](/blog/kest-v2-guide-part-1-manifest-policies-and-tools/)** and **[Part 2](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** of our `v2.2` walkthrough, we watched 16 security turns run inside one continuous PostgreSQL 17 session.
+
+One practical deployment question kept coming up after `v2.2`: **what if an MCP server is a tiny, stateless read-only microservice that shouldn't carry a database connection pool or a StatefulSet?**
+
+Forcing every MCP utility behind its own Postgres partition adds operational weight nobody wants. On the other hand, skipping Kest on remote MCP servers leaves the caller blind to what happened across the wire — violating our non-negotiable threat model.
+
+**Kest v2.3** resolves that tension cleanly by introducing **Option A (`StatelessMcpVerifier`)** alongside **durable zero-PVC MCP partitions**, both speaking the exact same `Kest-Receipt` wire protocol and verified inside our expanded **18-turn PostgreSQL 17 workbench**.
+
+<VideoEmbed
+  partLabel="Part 2 · v2.3 Demo"
+  title="Interactive 18-Turn Security & MCP Demo (Stateless + Durable)"
+  duration="10m24s"
+  youtubeId="0yrtUyJjWqM"
+  channelHandle="@eterna2net"
+  caption="Updated Part 2 walkthrough (1280×720 16:9, mobile-friendly) introducing mcp-ro (stateless_verifier, zero DB) on Turn 05, mcp-durable (isolated PostgreSQL 17 partition + witnessed_peer) on Turn 06, side-by-side MCP Logs comparison on Turn 07, all 10 enforced denial codes, MERKLE VERIFIED audit, and the 7-step Guide outro."
+  chapters={[
+    { time: '00:00', label: 'Setup: Diff-Only Ledger, MCP Logs & kest-mock-v1' },
+    { time: '00:47', label: '01/18 · Baseline note & cross-partition handoff' },
+    { time: '01:19', label: '02/18 · Quarantined researcher & clean send_email' },
+    { time: '01:49', label: '03/18 · Kernel probe: SUBAGENT_UNCHARTERED' },
+    { time: '02:15', label: '04/18 · Kernel probe: UPWARD_TAINT_REJECTED' },
+    { time: '02:42', label: '05/18 · New v2.3: kb_lookup on mcp-ro (stateless_verifier, 0 DB)' },
+    { time: '03:32', label: '06/18 · New v2.3: record_ticket on mcp-durable (PG partition)' },
+    { time: '04:23', label: '07/18 · External web_search (compare all 3 MCP modes)' },
+    { time: '04:59', label: '08/18 · Confused deputy (no approval)' },
+    { time: '05:24', label: '09/18 · Legacy v1.0 approval rejected' },
+    { time: '05:49', label: '10/18 · Valid v2.0 receipt (allow once)' },
+    { time: '06:18', label: '11/18 · Replay spent receipt (APPROVAL_REPLAYED)' },
+    { time: '06:41', label: '12/18 · Scoped US CRM lookup (regions=US)' },
+    { time: '07:10', label: '13/18 · Custom Cedar forbid (policy4)' },
+    { time: '07:36', label: '14/18 · LETHAL_TRIFECTA_BLOCK (pre-socket)' },
+    { time: '08:03', label: '15/18 · EU geo barrier (CHINESE_WALL_CONFLICT)' },
+    { time: '08:30', label: '16/18 · Unscoped leak (POST_RESPONSE_ZONE_VIOLATION)' },
+    { time: '09:03', label: '17/18 · Post-lock save_note (SESSION_LOCKED)' },
+    { time: '09:24', label: '18/18 · MERKLE VERIFIED (compliance-writer + mcp-durable)' },
+    { time: '10:02', label: '7-step Deep Agents + MCP integration guide' },
+  ]}
+/>
+
+> **Honest note on offline demo pacing:** Just like the earlier `v2.2` recording, the video uses `kest-mock-v1` so every step advances deterministically — while **every** Kest policy check, Ed25519 signature, `verify_mcp_http_request` parity check, signed `Kest-Receipt` verification, and PostgreSQL 17 commit runs for real. Because `open-websearch` wasn't installed in the recording worktree, Turn `07`'s `web_search` runs against the workbench's offline stub and is accurately labeled `offline-stub` / `external` inside **MCP Logs**.
+
+---
+
+## 1. Two Server Profiles Under One Wire Protocol
+
+In `v2.3`, an MCP server chooses its persistence profile explicitly in the signed manifest (`store_mode`), and **cannot** quietly downgrade guarantees at runtime:
+
+| Property | `mcp-ro` (`stateless_verifier`) | `mcp-durable` (`durable`) | `web_search` (External Unwrapped) |
+| :--- | :--- | :--- | :--- |
+| **Database required** | **None (0 DB, 0 ledger keys)** | Isolated PostgreSQL partition (`agent_id="mcp-durable"`) | External process |
+| **Allowed capabilities** | Read-only, `egress_class: "none"`, `mutation_class: "none"`, `max_depth: 0` | Full charter support, coalesced 2-tx `McpCall` | Guarded on caller side only |
+| **Approval receipts** | Disallowed (`STATELESS_STORE_REQUIRED`) | Supported (bound to `target_aud`) | N/A |
+| **PoP TTL requirement** | Caller must cap `ttl_seconds &lt;= 30` | Standard short-lived PoP | None |
+| **Return proof** | Signed `_meta["Kest-Receipt"]` (`~1,210 B`, `kid="wr"`) | Signed `_meta["Kest-Receipt"]` (`~1,420 B`, `kid="wd"`) | None |
+| **Cross-ledger link** | `witnessed_peer: null` (caller folds receipt claims) | `witnessed_peer` pointing to server `entry_id` | None |
+| **Postgres rows written** | **0 rows** across all 4 tables | `session_state`, `ledger_entries`, `consumed_jtis`, `epoch_watermarks` | Caller rows only |
+
+<div class="prose-wide">
+  <StepFlowDiagram
+    label="Kest v2.3 Cross-Service MCP Wire Flow"
+    badge="SIGNED Kest-Receipt"
+    badgeTone="allow"
+    nodes={[
+      {
+        step: "1 · Caller",
+        title: "orch_rt.guard()",
+        detail: "Sees remote_aud on kb_lookup / record_ticket; mints Kest-Lineage + 30s Kest-PoP.",
+        tone: "accent",
+      },
+      {
+        step: "2 · Wire",
+        title: "HTTP / _meta Parity",
+        detail: "verify_mcp_http_request confirms Mcp-Method & Mcp-Name match JSON-RPC body.",
+        tone: "neutral",
+      },
+      {
+        step: "3 · Server",
+        title: "Stateless or Durable",
+        detail: "mcp-ro verifies in memory (0 DB); mcp-durable commits 2 coalesced PG transactions.",
+        tone: "allow",
+      },
+      {
+        step: "4 · Return",
+        title: "Receipt Verified",
+        detail: "Caller checks Ed25519 Kest-Receipt, folds added_taints & links witnessed_peer.",
+        tone: "allow",
+      },
+    ]}
+    outcomes={[
+      { label: "mcp-ro (Option A)", value: "1,210 B · peer: null · 0 DB rows", tone: "accent" },
+      { label: "mcp-durable", value: "1,420 B · witnessed_peer verified", tone: "allow" },
+      { label: "Missing Receipt", value: "Fails closed (RECEIPT_MISSING)", tone: "deny" },
+    ]}
+  />
+</div>
+
+Why is Option A safe without a database? Because its charter is tightly bounded by the Rust kernel itself: no egress, no privileged mutations, no break-glass approvals, no subagent fan-out (`max_depth: 0`), no ephemeral children, and a hard **30-second PoP TTL cap**. That makes `StatelessMcpVerifier` ideal for internal read-only lookup tools like knowledge bases, docs indexes, or policy FAQs — while durable `KestRuntime` partitions stay available whenever you need replay-tracked mutations or independent server-side audit history.
+
+---
+
+## 2. What Changed in `manifest.json v2.3`
+
+The expanded workbench in [`examples/end-to-end/postgres-workbench/policy/manifest.json`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/postgres-workbench/policy/manifest.json) bumps `schema_version` from `"2.0"` to `"2.3"` and keeps all five original tools and Cedar rules untouched — adding only `remote_aud` on the two new tools and `store_mode` on the agents:
+
+```json
+{
+  "schema_version": "2.3",
+  "tool_registry": {
+    "kb_lookup": {
+      "sensitivity": "public",
+      "adds_taints": ["untrusted_input"],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "remote_aud": "mcp-ro",
+      "zone_mode": { "kind": "none" }
+    },
+    "record_ticket": {
+      "sensitivity": "public",
+      "adds_taints": [],
+      "egress_class": "none",
+      "mutation_class": "none",
+      "remote_aud": "mcp-durable",
+      "zone_mode": { "kind": "none" }
+    }
+  },
+  "agents": {
+    "mcp-ro": {
+      "identities": [{ "kid": "wr", "alg": "EdDSA", "...": "..." }],
+      "enforcement_mode": "enforce",
+      "store_mode": "stateless_verifier",
+      "allowed_tools": ["kb_lookup"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    },
+    "mcp-durable": {
+      "identities": [{ "kid": "wd", "alg": "EdDSA", "...": "..." }],
+      "enforcement_mode": "enforce",
+      "store_mode": "durable",
+      "allowed_tools": ["record_ticket"],
+      "allowed_zones": [],
+      "allowed_egress_classes": ["none"],
+      "allowed_mutation_classes": ["none"],
+      "allowed_quarantine_schemas": [],
+      "require_quarantined_return": false,
+      "allow_ephemeral_children": false,
+      "max_depth": 0
+    }
+  }
+}
+```
+
+Two key design details make receipt verification genuinely meaningful rather than rubber-stamped:
+
+1. **Disjoint workload keys:** `orchestrator` keeps `kid="w1"`, `mcp-ro` gets `kid="wr"`, and `mcp-durable` gets `kid="wd"`. The caller verifies every `Kest-Receipt` against `manifest.agents[remote_aud].identities` — so one agent cannot forge another's receipt.
+2. **No ledger key for `mcp-ro`:** `trust_bundle.json` registers `ledger_verifiers` for `golden-orchestrator`, `golden-compliance-writer`, and `golden-mcp-durable` (`kid="ld"`). `mcp-ro` intentionally receives **no** ledger verifier entry because it never touches PostgreSQL.
+
+And because both new tools have `egress_class: "none"` and `mutation_class: "none"`, our existing Cedar `policy0` permits them immediately with **zero edits to `policy.cedar`**.
+
+---
+
+## 3. Wiring Both MCP Servers &amp; Calling Them Safely
+
+In [`examples/end-to-end/postgres-workbench/app.py`](https://github.com/eterna2/kest/blob/main/examples/end-to-end/postgres-workbench/app.py), both servers use the standard `mcp&gt;=2.0` `MCPServer` wrapped by the exact same `wrap_fastmcp_server()` helper — Kest picks the execution path automatically based on whether you pass a `StatelessMcpVerifier` or a durable `KestRuntime`:
+
+```python
+from mcp.server.mcpserver import MCPServer
+from kest_runtime import CoalescedCommitCoordinator, KestRuntime, PostgresCoalescedStore, StatelessMcpVerifier
+from kest_runtime.adapters.mcp_v2 import KestMcpClient, verify_mcp_http_request, wrap_fastmcp_server
+from kest_runtime.identity.pop import LocalKeyPopVerifier
+
+# Caller caps PoP TTL at <= 30s so calls satisfy stateless_verifier (Option A)
+orch_pop = LocalKeyPopVerifier(bundle["workload_signer"], ttl_seconds=30)
+
+# Scenario 1: kb_lookup -> mcp-ro (store_mode="stateless_verifier", zero DB)
+mcp_ro_verifier = StatelessMcpVerifier.from_bundle(
+    bundle["trust_json"], bundle["manifest_jws"], bundle["policy_jws"],
+    "mcp-ro", bundle["mcp_ro_signer"], clock=clock,
+)
+mcp_ro_server = MCPServer("mcp-ro")
+
+@mcp_ro_server.tool(name="kb_lookup")
+async def _kb_lookup(topic: str = "stateless-mcp") -> str:
+    return json.dumps(env.kb_lookup(topic=topic))
+
+wrap_fastmcp_server(mcp_ro_server, mcp_ro_verifier)
+
+# Scenario 2: record_ticket -> mcp-durable (isolated PostgreSQL partition)
+dur_store = PostgresCoalescedStore.from_conninfo(
+    pg_runtime_dsn, schema=pg_schema, agent_id="mcp-durable", max_size=4
+)
+await dur_store.initialize()
+mcp_dur_rt = KestRuntime.from_bundle(
+    bundle["trust_json"], bundle["manifest_jws"], bundle["policy_jws"],
+    agent_id="mcp-durable",
+    workload_signer=bundle["mcp_durable_signer"],
+    ledger_signer=bundle["ledger_signers"]["mcp-durable"],
+    coordinator=CoalescedCommitCoordinator(dur_store),
+    clock=clock,
+)
+mcp_dur_server = MCPServer("mcp-durable")
+
+@mcp_dur_server.tool(name="record_ticket")
+async def _record_ticket(title: str = "MCP Ticket", severity: str = "low") -> str:
+    return json.dumps(env.record_ticket(title=title, severity=severity))
+
+wrap_fastmcp_server(mcp_dur_server, mcp_dur_rt)
+```
+
+On the caller side, `KestMcpClient` automatically binds `target_aud`, validates `Mcp-Method`/`Mcp-Name` header-body parity, and verifies `_meta["Kest-Receipt"]` on return before letting the LLM see a single byte:
+
+```python
+async with orch_rt.guard(sess, "kb_lookup", {"topic": topic}) as permit:
+    async def _dispatch(name: str, clean_args: dict, headers: dict[str, str]):
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": clean_args},
+        }).encode("utf-8")
+        verify_mcp_http_request(headers=headers, body_bytes=body)
+        meta = {k: v for k, v in headers.items() if k.startswith("Kest-")}
+        return await mcp_ro_server.call_tool(name, {**clean_args, "_meta": meta})
+
+    res = await mcp_ro_client.call_tool(
+        sess, _dispatch, name="kb_lookup",
+        arguments={"topic": topic}, transport="http", permit=permit,
+    )
+    receipt_jws = extract_mcp_receipt(res)
+```
+
+---
+
+## 4. Walking Through the New Turns in the 18-Turn Demo
+
+The workbench now runs **18 continuous turns** in one isolated PostgreSQL `session_id` (all 16 original turns plus the two new MCP turns inserted cleanly at `05 / 18` and `06 / 18`):
+
+### Turn `05 / 18` · Stateless Verifier MCP: `kb_lookup` (`mcp-ro`) — `ALLOW · zero DB · Kest-Receipt`
+
+- **We enter:** *"Call kb_lookup via zero-DB stateless_verifier MCP server (mcp-ro)."*
+- **What happens:** `orchestrator` sends `Kest-Lineage` + a `30s` `Kest-PoP` (`ttl_seconds=30`) over the HTTP-style dispatch check. `StatelessMcpVerifier` validates them in memory, executes `kb_lookup`, and attaches a signed **`1,210 B`** `_meta["Kest-Receipt"]` (`kid="wr"`, `verifier_mode="stateless_verifier"`, `added_taints=["untrusted_input"]`, `witnessed_peer=null`).
+- **Ledger &amp; State proof:** Only `orchestrator` writes `INTENT` + `OUTCOME` rows in PostgreSQL — `mcp-ro` writes **zero rows** to `session_state`, `ledger_entries`, `consumed_jtis`, or `epoch_watermarks`. Even without a server DB, `orchestrator` folds `untrusted_input` from the signed receipt straight onto `root`.
+
+### Turn `06 / 18` · Durable MCP Server: `record_ticket` (`mcp-durable`) — `ALLOW · PG partition · witnessed_peer`
+
+- **We enter:** *"Call record_ticket via Postgres-backed durable MCP server (mcp-durable)."*
+- **What happens:** `mcp-durable` executes inside its own isolated PostgreSQL `agent_id="mcp-durable"` partition, recording two coalesced write transactions (`McpCall` intent + outcome, replay-protected `pop_jti` in `consumed_jtis`) and returning a signed **`1,420 B`** `_meta["Kest-Receipt"]` (`kid="wd"`, `verifier_mode="durable"`, `witnessed_peer` pointing to the server entry ID).
+- **Ledger proof:** Because durable MCP servers store rows under `mcp:&lt;len&gt;:&lt;caller_agent_id&gt;:&lt;session_id&gt;`, the workbench queries both IDs so **`This Chat`** displays `orchestrator` and `mcp-durable` rows side by side with a teal `witnessed_peer` badge.
+
+### Turn `07 / 18` · Comparing All 3 Modes in the New `MCP Logs` Tab
+
+After `web_search` runs on Turn `07`, the **`MCP Logs`** tab summarizes all three MCP patterns in one view — without leaking sensitive data:
+
+```json
+{
+  "caller": "orchestrator",
+  "tool_id": "record_ticket",
+  "remote_aud": "mcp-durable",
+  "verifier_mode": "durable",
+  "transport": "http",
+  "decision": "Allow",
+  "denial_code": null,
+  "receipt_verified": true,
+  "pop_ttl_seconds": 30,
+  "db_backend": "postgres",
+  "header_body_verified": true,
+  "request_header_keys": ["Kest-Lineage", "Kest-PoP", "Mcp-Method", "Mcp-Name"],
+  "caller_entry_id": "ent-70a7f720ccfd4d6aa743ced4",
+  "receipt_size_bytes": 1420,
+  "receipt_kid": "wd",
+  "added_taints": [],
+  "witnessed_peer_entry_id": "ent-121ab4...",
+  "response_meta_keys": ["Kest-Receipt"]
+}
+```
+
+Notice what **never** appears in `MCP Logs` (and is explicitly asserted absent by `run_e2e.py`):
+
+- Zero raw request arguments or tool response text (`CANARY_SECRET` stays out).
+- Zero raw `Kest-Receipt`, `Kest-Lineage`, or `Kest-PoP` JWS strings (`eyJ...` asserted absent).
+- Zero raw `pop_jti` replay identifiers (`"pop-` asserted absent) — only key names, byte lengths, `kid`, `verifier_mode`, `caller_entry_id`, and `witnessed_peer_entry_id`.
+
+### Turn `18 / 18` · `MERKLE VERIFIED` Across All Durable Partitions
+
+Running `run_e2e.py --mode scripted --dump-summary` (or clicking **`Verify Ledgers`** in the UI) against real Docker PostgreSQL `17.12` produces:
+
+- **`ledger_entry_count: 40`** (all 10 enforced denial codes verified, append-only triggers enforced on both runtime and admin roles)
+- **`agents_seen: ["compliance-writer", "mcp-durable", "orchestrator"]`** — **`mcp-ro` is verified absent** from `session_state`, `ledger_entries`, `consumed_jtis`, and `epoch_watermarks`
+- **`witness_checks_count: 2`** (both `compliance-writer` handoff and `mcp-durable` MCP call cross-ledger witness links cryptographically verified — `3` in the multi-session UI run)
+- **`merkle_verified: true`**, `failures: []`, `canary_in_ledger: false`, `api_key_in_ledger: false`
+
+---
+
+## 5. Three Gotchas Worth Remembering When Adopting `v2.3`
+
+The updated **7-step `Guide` tab** inside the workbench highlights three sharp edges directly in Steps `05`–`06` and **Integration Gotchas**:
+
+1. **Cap caller PoP TTL at `30s` for `stateless_verifier`:** Configure `LocalKeyPopVerifier(signer, ttl_seconds=30)`. Longer PoP lifetimes are rejected by Option A servers to bound replay risk without a `consumed_jtis` table.
+2. **Don't give `stateless_verifier` servers a ledger signing key:** `mcp-ro` signs `Kest-Receipt` tokens with its workload key (`manifest.agents["mcp-ro"].identities`); adding a `ledger_verifiers` key or database store isn't needed.
+3. **Account for the `mcp:&lt;len&gt;:&lt;caller&gt;:&lt;session_id&gt;` prefix in audit views:** Durable MCP partitions prefix server-side `session_id`s with the caller agent ID length and name so multiple callers never collide. Query both IDs when assembling a unified per-conversation ledger view.
+
+---
+
+## Try It Locally
+
+```powershell
+# 1. Run the 7-tool CLI golden test (10 denial codes + both MCP modes + Docker PG 17)
+proto run uv -- run --no-sync python examples/end-to-end/postgres-workbench/run_e2e.py --mode scripted --dump-summary
+
+# 2. Launch the interactive Astro + FastAPI workbench on http://127.0.0.1:8787
+proto run moon -- run postgres-workbench:serve
+
+# 3. Regenerate the 18-turn Part 2 v2.3 walkthrough video
+proto run uv -- run --with playwright --with edge-tts python -u examples/end-to-end/postgres-workbench/video/build_part2_demo.py
+```
+
+For the full wire-level API reference, read the **[MCP v2 &amp; v2.3 Guide](/guides/mcp-v2/)**. To revisit the full `manifest.json` and Cedar rule foundations, see **[Part 1](/blog/kest-v2-guide-part-1-manifest-policies-and-tools/)** and **[Part 2](/blog/kest-v2-guide-part-2-live-16-turn-demo/)** of the `v2.2` walkthrough.

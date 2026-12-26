@@ -1,0 +1,399 @@
+---
+interface Props {
+  defaultMode?: 'all' | 'stateless' | 'durable';
+}
+
+const { defaultMode = 'all' } = Astro.props;
+---
+<div
+  class="kmt-wrap not-content"
+  data-kmt-diagram
+  data-default-mode={defaultMode}
+>
+  <div class="kmt-bar">
+    <div class="kmt-modes" role="tablist" aria-label="Cross-service MCP and PostgreSQL topology">
+      <button type="button" class="kmt-mode-btn" role="tab" data-kmt-mode="all" aria-selected="true" tabindex="0">1. Full Topology</button>
+      <button type="button" class="kmt-mode-btn" role="tab" data-kmt-mode="stateless" aria-selected="false" tabindex="-1">2. Zero-DB Read (Option A)</button>
+      <button type="button" class="kmt-mode-btn" role="tab" data-kmt-mode="durable" aria-selected="false" tabindex="-1">3. Durable PG MCP</button>
+    </div>
+    <span class="kmt-pill" data-kmt-pill>V2.3 · CROSS-SERVICE MCP</span>
+  </div>
+
+  <div class="kmt-scroll-hint" aria-hidden="true">Swipe diagram horizontally →</div>
+
+  <div class="kmt-canvas">
+    <svg viewBox="0 0 890 366" role="img" aria-label="Deployment topology diagram showing a Calling Agent service connected to PostgreSQL 14+ (or SQLite WAL), calling both a Zero-DB StatelessMcpVerifier (store_mode stateless_verifier, PoP TTL up to 30s, no database, returns Kest-Receipt with witnessed_peer null) and a Durable MCP Server (store_mode durable, PostgreSQL 14+ isolated mcp partition, Kest-Approval and WitnessedPeer support)">
+      <defs>
+        <marker id="kmt-mk-pri" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary, #cc785c)" />
+        </marker>
+        <marker id="kmt-mk-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--kmt-pass-ink)" />
+        </marker>
+        <marker id="kmt-mk-warn" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--kmt-warn-ink)" />
+        </marker>
+        <marker id="kmt-mk-db" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--kmt-db-ink)" />
+        </marker>
+      </defs>
+
+      <!-- Left: Calling Agent Service -->
+      <g data-kmt-zone="caller" class="kmt-lit">
+        <rect x="18" y="34" width="236" height="194" rx="13" fill="var(--kmt-surface)" stroke="var(--primary, #cc785c)" stroke-width="2" />
+        <rect x="30" y="48" width="128" height="19" rx="9.5" fill="var(--kmt-subtle)" stroke="var(--kmt-border)" stroke-width="1" />
+        <text x="41" y="61" fill="var(--primary, #cc785c)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="700">CALLING AGENT</text>
+        <text x="30" y="88" fill="var(--kmt-ink)" font-family="DM Sans, sans-serif" font-size="14" font-weight="700">Orchestrator / App</text>
+        <text x="30" y="106" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="10">KestRuntime (durable)</text>
+
+        <rect x="30" y="120" width="212" height="44" rx="7" fill="var(--kmt-subtle)" stroke="var(--kmt-border)" stroke-width="1.2" />
+        <text x="40" y="138" fill="var(--kmt-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="10.2" font-weight="700">KestMcpClient.call_tool</text>
+        <text x="40" y="154" fill="var(--kmt-muted)" font-family="DM Sans, sans-serif" font-size="10.5">LocalKeyPopVerifier · ttl=30s</text>
+
+        <rect x="30" y="172" width="212" height="44" rx="7" fill="var(--kmt-subtle)" stroke="var(--kmt-border)" stroke-width="1.2" />
+        <text x="40" y="190" fill="var(--kmt-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="10.2" font-weight="700">Receipt Folding + Taints</text>
+        <text x="40" y="206" fill="var(--kmt-muted)" font-family="DM Sans, sans-serif" font-size="10.5">Verifies Kest-Receipt &amp; locks COI</text>
+      </g>
+
+      <!-- Wire Arrows: Caller <-> Zero-DB Stateless MCP -->
+      <g data-kmt-zone="wire-stateless" class="kmt-lit">
+        <path d="M 254 84 C 330 84, 385 68, 466 68" fill="none" stroke="var(--kmt-warn-ink)" stroke-width="2" marker-end="url(#kmt-mk-warn)" />
+        <rect x="278" y="45" width="174" height="28" rx="5" fill="var(--kmt-surface)" stroke="var(--kmt-border)" stroke-width="1" />
+        <text x="287" y="57" fill="var(--kmt-warn-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.2" font-weight="700">Kest-Lineage + Kest-PoP</text>
+        <text x="287" y="68" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="8.8">McpCall · TTL &lt;= 30s</text>
+
+        <path d="M 466 104 C 385 104, 330 116, 254 116" fill="none" stroke="var(--kmt-warn-ink)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#kmt-mk-warn)" />
+        <text x="270" y="121" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="8.6">_meta["Kest-Receipt"] · peer: null</text>
+      </g>
+
+      <!-- Wire Arrows: Caller <-> Durable MCP -->
+      <g data-kmt-zone="wire-durable" class="kmt-lit">
+        <path d="M 254 166 C 330 166, 385 182, 466 182" fill="none" stroke="var(--kmt-pass-ink)" stroke-width="2" marker-end="url(#kmt-mk-ok)" />
+        <rect x="274" y="143" width="182" height="28" rx="5" fill="var(--kmt-surface)" stroke="var(--kmt-border)" stroke-width="1" />
+        <text x="282" y="155" fill="var(--kmt-pass-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.2" font-weight="700">Lineage + PoP + Approval?</text>
+        <text x="282" y="166" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="8.8">McpCall · mutations / egress</text>
+
+        <path d="M 466 218 C 385 218, 330 206, 254 206" fill="none" stroke="var(--kmt-pass-ink)" stroke-width="2" stroke-dasharray="5 4" marker-end="url(#kmt-mk-ok)" />
+        <text x="282" y="232" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9">_meta["Kest-Receipt"] + witnessed_peer</text>
+      </g>
+
+      <!-- Right Top: Zero-DB MCP Verifier (Option A) -->
+      <g data-kmt-zone="stateless" class="kmt-lit">
+        <rect x="470" y="20" width="402" height="112" rx="13" fill="var(--kmt-surface)" stroke="var(--kmt-warn-ink)" stroke-width="1.9" />
+        <rect x="484" y="32" width="196" height="19" rx="9.5" fill="var(--kmt-subtle)" stroke="var(--kmt-warn-ink)" stroke-width="1" />
+        <text x="494" y="45" fill="var(--kmt-warn-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.2" font-weight="700">store_mode: "stateless_verifier"</text>
+
+        <text x="484" y="70" fill="var(--kmt-ink)" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700">StatelessMcpVerifier (Option A · Zero-DB)</text>
+        <text x="484" y="88" fill="var(--kmt-muted)" font-family="DM Sans, sans-serif" font-size="11">Read-only internal MCP tools: egress_class: "none", mutation_class: "none"</text>
+        <text x="484" y="106" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.7">max_depth: 0 · no approvals · no remote_aud · pure-Rust check</text>
+        <text x="484" y="121" fill="var(--kmt-warn-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5">Workload key signs Kest-Receipt (witnessed_peer: null)</text>
+      </g>
+
+      <!-- Right Bottom: Durable MCP Server -->
+      <g data-kmt-zone="durable" class="kmt-lit">
+        <rect x="470" y="148" width="402" height="106" rx="13" fill="var(--kmt-surface)" stroke="var(--kmt-pass-ink)" stroke-width="1.9" />
+        <rect x="484" y="160" width="174" height="19" rx="9.5" fill="var(--kmt-subtle)" stroke="var(--kmt-pass-ink)" stroke-width="1" />
+        <text x="494" y="173" fill="var(--kmt-pass-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.2" font-weight="700">store_mode: "durable" (default)</text>
+        <text x="670" y="173" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.5" font-weight="700">ZERO-PVC MULTI-REPLICA</text>
+
+        <text x="484" y="198" fill="var(--kmt-ink)" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700">Durable MCP Server (guard_mcp_call)</text>
+        <text x="484" y="216" fill="var(--kmt-muted)" font-family="DM Sans, sans-serif" font-size="11">Mutations, egress, Kest-Approval, single-use pop_jti / approval_jti</text>
+        <text x="484" y="234" fill="var(--kmt-muted)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9.6">Partition: mcp:&lt;len&gt;:&lt;issuer_id&gt;:&lt;session_id&gt; · WitnessedPeer</text>
+      </g>
+
+      <!-- Bottom: PostgreSQL 14+ -->
+      <g data-kmt-zone="postgres" class="kmt-lit">
+        <rect x="18" y="274" width="854" height="76" rx="12" fill="var(--kmt-subtle)" stroke="var(--kmt-db-ink)" stroke-width="1.9" />
+        <!-- Simple DB cylinder glyph -->
+        <ellipse cx="52" cy="297" rx="17" ry="6" fill="var(--kmt-surface)" stroke="var(--kmt-db-ink)" stroke-width="1.7" />
+        <path d="M 35 297 v 28 c 0 3.3 7.6 6 17 6 s 17 -2.7 17 -6 v -28" fill="var(--kmt-surface)" stroke="var(--kmt-db-ink)" stroke-width="1.7" />
+        <path d="M 35 311 c 0 3.3 7.6 6 17 6 s 17 -2.7 17 -6" fill="none" stroke="var(--kmt-db-ink)" stroke-width="1.3" />
+
+        <text x="84" y="301" fill="var(--kmt-db-ink)" font-family="DM Sans, sans-serif" font-size="13.5" font-weight="700">PostgreSQL 14+ · PostgresCoalescedStore (RDS / Aurora / Lakebase / Supabase / Neon / OSS)</text>
+        <text x="84" y="320" fill="var(--kmt-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="10">Transaction-mode pooler (PgBouncer / Supavisor) · append-only ledger_entries · RLS agent_id = current_user</text>
+        <text x="84" y="337" fill="var(--kmt-muted)" font-family="DM Sans, sans-serif" font-size="10.5">Single-host callers may swap Postgres for SqliteCoalescedStore (WAL). Offline verification: kest verify --pg-dsn-env / --jsonl</text>
+      </g>
+
+      <!-- DB Connector: Calling Agent <-> PostgreSQL -->
+      <g data-kmt-zone="db-caller" class="kmt-lit">
+        <line x1="136" y1="228" x2="136" y2="270" stroke="var(--kmt-db-ink)" stroke-width="2.1" marker-start="url(#kmt-mk-db)" marker-end="url(#kmt-mk-db)" />
+        <text x="145" y="253" fill="var(--kmt-db-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="9">agent_id ledger + receipts</text>
+      </g>
+
+      <!-- DB Connector: Durable MCP <-> PostgreSQL -->
+      <g data-kmt-zone="db-durable" class="kmt-lit">
+        <line x1="671" y1="254" x2="671" y2="270" stroke="var(--kmt-db-ink)" stroke-width="2.1" marker-start="url(#kmt-mk-db)" marker-end="url(#kmt-mk-db)" />
+        <text x="680" y="266" fill="var(--kmt-db-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="8.9">isolated mcp: rows &amp; JTIs</text>
+      </g>
+
+      <!-- No DB callout pill for Stateless Verifier -->
+      <g data-kmt-zone="no-db-note" class="kmt-lit">
+        <rect x="692" y="32" width="166" height="19" rx="9.5" fill="var(--kmt-surface)" stroke="var(--kmt-warn-ink)" stroke-width="1" stroke-dasharray="3 2" />
+        <text x="703" y="45" fill="var(--kmt-warn-ink)" font-family="JetBrains Mono, ui-monospace, monospace" font-size="8.9" font-weight="700">0 DB · NO LEDGER KEY</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="kmt-caption">
+    <span class="kmt-cap-tag" data-kmt-tag>FULL TOPOLOGY</span>
+    <span class="kmt-cap-text" data-kmt-caption>Both MCP profiles share the same McpCall wire protocol (Kest-Lineage, Kest-PoP, optional Kest-Approval, and signed _meta["Kest-Receipt"]). Durable servers share PostgreSQL 14+ under isolated mcp: session keys; stateless_verifier servers hit zero database tables and delegate audit durability to the calling agent.</span>
+  </div>
+</div>
+
+<style>
+  .kmt-wrap {
+    --kmt-surface: var(--bg-elevated, var(--sl-color-bg, #ffffff));
+    --kmt-subtle: var(--bg-subtle, var(--sl-color-bg-sidebar, #f5f0e8));
+    --kmt-ink: var(--ink, var(--sl-color-white, #141413));
+    --kmt-muted: var(--ink-muted, var(--sl-color-gray-2, #57554f));
+    --kmt-border: var(--border-strong, var(--sl-color-hairline-shade, #d5cdc2));
+    --kmt-pass-ink: light-dark(#1b5e2d, #7cd192);
+    --kmt-warn-ink: light-dark(#8a5112, #e8a55a);
+    --kmt-db-ink: light-dark(#1d4e78, #7fb8f0);
+
+    background: var(--kmt-surface);
+    border: 1px solid var(--kmt-border);
+    border-radius: 14px;
+    overflow: hidden;
+    box-shadow: 0 1px 3px rgba(20, 20, 19, 0.06);
+    margin-block: 1.5rem;
+    max-width: 100%;
+    min-width: 0;
+  }
+
+  .kmt-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.65rem;
+    padding: 0.65rem 1rem;
+    background: var(--kmt-subtle);
+    border-bottom: 1px solid var(--kmt-border);
+  }
+
+  .kmt-modes {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .kmt-mode-btn {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.74rem;
+    font-weight: 600;
+    padding: 0.28rem 0.62rem;
+    border-radius: 6px;
+    border: 1px solid var(--kmt-border);
+    background: var(--kmt-surface);
+    color: var(--kmt-muted);
+    cursor: pointer;
+    line-height: 1.3;
+  }
+
+  .kmt-mode-btn:hover {
+    border-color: var(--primary, var(--sl-color-accent, #cc785c));
+    color: var(--kmt-ink);
+  }
+
+  .kmt-mode-btn[aria-selected='true'] {
+    background: var(--primary-active, var(--sl-color-accent, #a9583e));
+    color: var(--on-primary, #ffffff);
+    border-color: var(--primary-active, var(--sl-color-accent, #a9583e));
+  }
+
+  .kmt-pill {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.7rem;
+    font-weight: 600;
+    color: var(--kmt-muted);
+    background: var(--kmt-surface);
+    border: 1px solid var(--kmt-border);
+    border-radius: 999px;
+    padding: 0.16rem 0.55rem;
+  }
+
+  .kmt-scroll-hint {
+    display: none;
+    padding: 0.35rem 1rem;
+    background: var(--kmt-subtle);
+    border-bottom: 1px solid var(--kmt-border);
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.68rem;
+    color: var(--kmt-muted);
+  }
+
+  .kmt-canvas {
+    padding: 0.85rem 1rem;
+    background-color: var(--kmt-surface);
+    background-image: radial-gradient(var(--kmt-border) 0.85px, transparent 0.85px);
+    background-size: 18px 18px;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .kmt-canvas svg {
+    display: block;
+    width: 100%;
+    height: auto;
+  }
+
+  @media (max-width: 680px) {
+    .kmt-scroll-hint {
+      display: block;
+    }
+    .kmt-canvas svg {
+      min-width: 680px;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .kmt-mode-btn {
+      min-block-size: 34px;
+      padding: 0.35rem 0.65rem;
+    }
+  }
+
+  .kmt-caption {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.55rem;
+    padding: 0.72rem 1rem;
+    background: var(--kmt-subtle);
+    border-top: 1px solid var(--kmt-border);
+    font-size: 0.87rem;
+    color: var(--kmt-ink);
+  }
+
+  .kmt-cap-tag {
+    font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 0.72rem;
+    font-weight: 700;
+    color: var(--primary-active, var(--sl-color-accent, #a9583e));
+    background: var(--kmt-surface);
+    border: 1px solid var(--kmt-border);
+    border-radius: 4px;
+    padding: 0.12rem 0.45rem;
+    flex-shrink: 0;
+  }
+
+  .kmt-lit {
+    opacity: 1;
+    transition: opacity 0.25s ease;
+  }
+
+  .kmt-dim {
+    opacity: 0.28;
+    transition: opacity 0.25s ease;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .kmt-dim {
+      opacity: 0.55;
+    }
+  }
+</style>
+
+<script>
+  type TopologyMode = 'all' | 'stateless' | 'durable';
+
+  const MODE_META: Record<TopologyMode, { pill: string; tag: string; caption: string }> = {
+    all: {
+      pill: 'V2.3 · CROSS-SERVICE MCP',
+      tag: 'FULL TOPOLOGY',
+      caption:
+        'Both MCP profiles share the same McpCall wire protocol (Kest-Lineage, Kest-PoP, optional Kest-Approval, and signed _meta["Kest-Receipt"]). Durable servers share PostgreSQL 14+ under isolated mcp: session keys; stateless_verifier servers hit zero database tables and delegate audit durability to the calling agent.',
+    },
+    stateless: {
+      pill: 'OPTION A · ZERO DB',
+      tag: 'STATELESS VERIFIER',
+      caption:
+        'Read-only internal MCP wrapper (egress_class: "none", mutation_class: "none", max_depth: 0, no approvals, no remote_aud chaining). Verifies PoP TTL <= 30s and two-phase responses in pure Rust with zero DB queries, then signs Kest-Receipt (witnessed_peer: null) for the calling agent to commit.',
+    },
+    durable: {
+      pill: 'ZERO-PVC · POSTGRES 14+',
+      tag: 'DURABLE MCP SERVER',
+      caption:
+        'Handles mutations, external egress, and Kest-Approval forwarding with single-use pop_jti / approval_jti replay protection. Writes isolated mcp:<len>:<issuer_id>:<session_id> ledger entries to PostgreSQL 14+ and returns a signed Kest-Receipt carrying witnessed_peer for cross-ledger verification.',
+    },
+  };
+
+  document.querySelectorAll<HTMLElement>('[data-kmt-diagram]').forEach((root) => {
+    const btns = Array.from(root.querySelectorAll<HTMLButtonElement>('[data-kmt-mode]'));
+    const pillEl = root.querySelector<HTMLElement>('[data-kmt-pill]');
+    const tagEl = root.querySelector<HTMLElement>('[data-kmt-tag]');
+    const capEl = root.querySelector<HTMLElement>('[data-kmt-caption]');
+
+    const zones = {
+      caller: root.querySelector<SVGGElement>('[data-kmt-zone="caller"]'),
+      wireStateless: root.querySelector<SVGGElement>('[data-kmt-zone="wire-stateless"]'),
+      wireDurable: root.querySelector<SVGGElement>('[data-kmt-zone="wire-durable"]'),
+      stateless: root.querySelector<SVGGElement>('[data-kmt-zone="stateless"]'),
+      durable: root.querySelector<SVGGElement>('[data-kmt-zone="durable"]'),
+      postgres: root.querySelector<SVGGElement>('[data-kmt-zone="postgres"]'),
+      dbCaller: root.querySelector<SVGGElement>('[data-kmt-zone="db-caller"]'),
+      dbDurable: root.querySelector<SVGGElement>('[data-kmt-zone="db-durable"]'),
+      noDbNote: root.querySelector<SVGGElement>('[data-kmt-zone="no-db-note"]'),
+    };
+
+    function setZone(el: SVGGElement | null, lit: boolean) {
+      if (!el) return;
+      el.classList.toggle('kmt-lit', lit);
+      el.classList.toggle('kmt-dim', !lit);
+    }
+
+    function applyMode(mode: TopologyMode) {
+      const meta = MODE_META[mode];
+      btns.forEach((b) => {
+        const active = b.dataset.kmtMode === mode;
+        b.setAttribute('aria-selected', String(active));
+        b.tabIndex = active ? 0 : -1;
+      });
+      if (pillEl) pillEl.textContent = meta.pill;
+      if (tagEl) tagEl.textContent = meta.tag;
+      if (capEl) capEl.textContent = meta.caption;
+
+      if (mode === 'all') {
+        Object.values(zones).forEach((z) => setZone(z, true));
+      } else if (mode === 'stateless') {
+        setZone(zones.caller, true);
+        setZone(zones.wireStateless, true);
+        setZone(zones.stateless, true);
+        setZone(zones.noDbNote, true);
+        setZone(zones.postgres, true);
+        setZone(zones.dbCaller, true);
+        setZone(zones.wireDurable, false);
+        setZone(zones.durable, false);
+        setZone(zones.dbDurable, false);
+      } else {
+        setZone(zones.caller, true);
+        setZone(zones.wireDurable, true);
+        setZone(zones.durable, true);
+        setZone(zones.postgres, true);
+        setZone(zones.dbCaller, true);
+        setZone(zones.dbDurable, true);
+        setZone(zones.wireStateless, false);
+        setZone(zones.stateless, false);
+        setZone(zones.noDbNote, false);
+      }
+    }
+
+    btns.forEach((btn, idx) => {
+      btn.addEventListener('click', () => applyMode((btn.dataset.kmtMode || 'all') as TopologyMode));
+      btn.addEventListener('keydown', (e) => {
+        let next: number | null = null;
+        if (e.key === 'ArrowRight') next = (idx + 1) % btns.length;
+        else if (e.key === 'ArrowLeft') next = (idx - 1 + btns.length) % btns.length;
+        if (next !== null) {
+          e.preventDefault();
+          applyMode((btns[next].dataset.kmtMode || 'all') as TopologyMode);
+          btns[next].focus();
+        }
+      });
+    });
+
+    const initial = (root.dataset.defaultMode || 'all') as TopologyMode;
+    applyMode(initial in MODE_META ? initial : 'all');
+  });
+</script>
