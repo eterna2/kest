@@ -26,7 +26,7 @@ const { defaultMode = 'overview' } = Astro.props;
   <div class="khw-scroll-hint" aria-hidden="true">Swipe diagram horizontally →</div>
 
   <div class="khw-canvas">
-    <svg viewBox="0 0 890 330" role="img" aria-label="Architecture diagram showing Kest embedded inside your Python agent process between your LLM/framework adapters and external tools or data, running identity, safety invariants, Cedar policy, SQLite WAL audit logging, and response scanning">
+    <svg viewBox="0 0 890 330" role="img" aria-label="Architecture diagram showing Kest embedded inside your Python agent process between your LLM/framework adapters and external tools or data, running identity, safety invariants, Cedar policy, SQLite WAL or PostgreSQL 14+ audit logging (or stateless MCP Kest-Receipt verification), and response scanning">
       <defs>
         <marker id="khw-mk-pri" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
           <path d="M 0 1 L 10 5 L 0 9 z" fill="var(--primary, #cc785c)" />
@@ -102,8 +102,8 @@ const { defaultMode = 'overview' } = Astro.props;
       <!-- Gate 4 Audit -->
       <g data-khw-zone="audit" class="khw-lit">
         <rect x="238" y="182" width="390" height="46" rx="8" fill="var(--khw-subtle)" stroke="var(--khw-border)" stroke-width="1.4" />
-        <text x="249" y="201" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="700">4. Audit Log (Python I/O · SQLite WAL Merkle DAG)</text>
-        <text data-khw-sub="audit" x="249" y="218" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Signed allow/deny entry saved BEFORE execution · kest verify</text>
+        <text x="249" y="201" fill="var(--khw-ink)" font-family="DM Sans, sans-serif" font-size="11.5" font-weight="700">4. Audit Log (Python I/O · SQLite WAL / PostgreSQL 14+)</text>
+        <text data-khw-sub="audit" x="249" y="218" fill="var(--khw-muted)" font-family="JetBrains Mono, monospace" font-size="10">Signed allow/deny pre-execution · Stateless MCP returns Kest-Receipt</text>
       </g>
 
       <!-- Response Scan inside Python Process -->
@@ -150,7 +150,7 @@ const { defaultMode = 'overview' } = Astro.props;
 
   <div class="khw-caption">
     <span class="khw-cap-tag" data-khw-tag>WHERE KEST SITS</span>
-    <span class="khw-cap-text" data-khw-caption>Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and writing a signed SQLite audit entry before real I/O executes.</span>
+    <span class="khw-cap-text" data-khw-caption>Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and recording signed decisions in SQLite WAL or PostgreSQL 14+—or returning signed Kest-Receipt attestations via zero-DB StatelessMcpVerifier.</span>
   </div>
 </div>
 
@@ -361,13 +361,13 @@ const { defaultMode = 'overview' } = Astro.props;
       pill: 'IN-PROCESS · NO SIDECAR',
       tag: 'WHERE KEST SITS',
       caption:
-        'Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and writing a signed SQLite audit entry before real I/O executes.',
+        'Kest is not a network proxy: it runs embedded inside your Python app, checking every tool call in pure Rust and recording signed decisions in SQLite WAL or PostgreSQL 14+—or returning signed Kest-Receipt attestations via zero-DB StatelessMcpVerifier.',
     },
     allow: {
-      pill: 'PERMITTED · WAL COMMITTED',
+      pill: 'PERMITTED · LEDGER COMMITTED',
       tag: 'SAFE TOOL CALL',
       caption:
-        'Example (read_client_a_memo): Identity verified -> Stage 1B clear -> Cedar allows -> SQLite WAL commits permit + sensitive_data taint pre-execution -> Private Data responds -> Two-phase Response Scan guards multi-tenant endpoints before LLM sees data.',
+        'Example (read_client_a_memo): Identity verified -> Stage 1B clear -> Cedar allows -> SQLite WAL / Postgres commits permit + sensitive_data taint pre-execution -> Private Data responds -> Two-phase Response Scan guards multi-tenant endpoints before LLM sees data.',
     },
     block: {
       pill: 'DENIED · LETHAL_TRIFECTA_BLOCK',
@@ -445,7 +445,7 @@ const { defaultMode = 'overview' } = Astro.props;
       rectGate2?.setAttribute('stroke', 'var(--khw-border)');
       lblGate2?.setAttribute('fill', 'var(--khw-warn-ink)');
       if (subGate2) subGate2.textContent = 'Trifecta · COI';
-      if (subAudit) subAudit.textContent = 'Signed allow/deny entry saved BEFORE execution · kest verify';
+      if (subAudit) subAudit.textContent = 'Signed allow/deny pre-execution · Stateless MCP returns Kest-Receipt';
       rectR3?.setAttribute('stroke', 'var(--khw-border)');
       lblR3?.setAttribute('fill', 'var(--khw-ink)');
       if (subR3) subR3.textContent = 'APIs & Subagents';
@@ -458,7 +458,7 @@ const { defaultMode = 'overview' } = Astro.props;
         rectGate2?.setAttribute('stroke', 'var(--khw-pass-ink)');
         lblGate2?.setAttribute('fill', 'var(--khw-pass-ink)');
         if (subGate2) subGate2.textContent = 'Checks passed';
-        if (subAudit) subAudit.textContent = 'Permit written to SQLite WAL before handler opens';
+        if (subAudit) subAudit.textContent = 'Permit committed (SQLite / PG) before handler opens';
       } else if (mode === 'block') {
         setZone(zGate3, false);
         setZone(zOutPriv, false);
@@ -473,7 +473,7 @@ const { defaultMode = 'overview' } = Astro.props;
         rectGate2?.setAttribute('stroke', 'var(--khw-err-ink)');
         lblGate2?.setAttribute('fill', 'var(--khw-err-ink)');
         if (subGate2) subGate2.textContent = 'TRIFECTA HALT!';
-        if (subAudit) subAudit.textContent = 'DENY (LETHAL_TRIFECTA_BLOCK) logged offline in SQLite WAL';
+        if (subAudit) subAudit.textContent = 'DENY (LETHAL_TRIFECTA_BLOCK) logged offline in ledger';
         rectR3?.setAttribute('stroke', 'var(--khw-err-ink)');
         lblR3?.setAttribute('fill', 'var(--khw-err-ink)');
         if (subR3) subR3.textContent = 'Socket never opens';
