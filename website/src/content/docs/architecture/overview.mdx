@@ -3,10 +3,17 @@ title: Kernel Architecture Overview
 description: Three-stage kernel evaluation (Stage 1A crypto, Stage 1B invariants, Stage 2 Cedar 4.15), pure-Rust zero-I/O isolation, PyO3 abi3 bindings, SQLite WAL Merkle DAGs, PostgreSQL 14+ stateless stores, and v2.3 cross-service MCP (StatelessMcpVerifier & Kest-Receipt).
 ---
 import KestHowItWorks from '../../../components/KestHowItWorks.astro';
+import KestMcpTopology from '../../../components/KestMcpTopology.astro';
 
 Kest embeds directly inside your Python application and splits trust enforcement across three runtime layers and **four PyPI packages** (`kest` -> `kest-runtime` -> `kest-kernel`, plus `kest-devtools` for CLI/CI auditing and skills). It supports single-host SQLite WAL ledgers, stateless multi-replica PostgreSQL `14+` stores (`v2.2`), and zero-DB cross-service MCP verifiers (`v2.3` `schema_version: "2.3"`):
 
 <KestHowItWorks defaultMode="overview" />
+
+## Cross-Service MCP & PostgreSQL Topology (`v2.3`)
+
+For multi-service deployments, Kest separates single-process enforcement (above) from cross-service MCP `McpCall` verification. Choose `store_mode: "stateless_verifier"` (Option A, zero DB) for internal read-only tool wrappers or `store_mode: "durable"` (default) on PostgreSQL `14+` for mutations, egress, approvals, and `WitnessedPeer` anchoring:
+
+<KestMcpTopology defaultMode="all" />
 
 ## 1. Pure-Data Rust Kernel (`crates/kest-kernel`)
 

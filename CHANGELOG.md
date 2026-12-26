@@ -6,6 +6,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-26
+
 ### Added
 
 - **Cross-Service MCP `McpCall` Wire Protocol & Receipts (`v2.3` Spec 2)**: Added `McpCall` evaluation and signed outbound `_meta["Kest-Receipt"]` attestations (`finalize_mcp_receipt`, `compute_mcp_response_sha256`, `evaluate_mcp_server_response`, `inspect_mcp_two_phase_response`) across `crates/kest-kernel` and `crates/kest-py`, plus `schemas/manifest.v2.schema.json` support for `schema_version: "2.3"`, charter `store_mode` (`"durable"` | `"stateless_verifier"`), and tool `remote_aud`. Added golden vector `11_cross_service_mcp_receipts.json` and 3 new `DenialCode` variants (`RECEIPT_MISSING`, `RECEIPT_VERIFICATION_FAILED`, `STATELESS_STORE_REQUIRED`; `33` total).
