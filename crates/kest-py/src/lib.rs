@@ -400,9 +400,17 @@ fn evaluate_mcp_server_response(
         let is_enforce =
             scope_rec.effective_limits.enforcement_mode == kest_kernel::EnforcementMode::Enforce;
         if snapshot.is_locked {
-            return PyKernelEffect::from_kernel_effect(deny(DenialCode::SessionLocked, true, vec![]));
+            return PyKernelEffect::from_kernel_effect(deny(
+                DenialCode::SessionLocked,
+                true,
+                vec![],
+            ));
         }
-        let Some(tool_spec) = inner.validated_manifest.manifest.tool_registry.get(&tool_owned)
+        let Some(tool_spec) = inner
+            .validated_manifest
+            .manifest
+            .tool_registry
+            .get(&tool_owned)
         else {
             return PyKernelEffect::from_kernel_effect(deny(
                 DenialCode::ToolUnclassified,

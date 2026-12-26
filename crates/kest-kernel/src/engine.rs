@@ -498,15 +498,13 @@ impl CompiledBundle {
 
         let header_b64 = canonical_jws_header_b64(JWS_TYP_RECEIPT, &claims.kid, signer_alg)?;
         let project_len = |c: &ReceiptClaims| -> Result<(String, usize), KernelError> {
-            let val = serde_json::to_value(c).map_err(|e| {
-                KernelError::new(DenialCode::NonCanonicalPayload, e.to_string())
-            })?;
+            let val = serde_json::to_value(c)
+                .map_err(|e| KernelError::new(DenialCode::NonCanonicalPayload, e.to_string()))?;
             let jcs = canonicalize_value(&val)?;
             let payload_b64 = URL_SAFE_NO_PAD.encode(&jcs);
             let projected = header_b64.len() + 1 + payload_b64.len() + 1 + P1363_B64_SIG_LEN;
-            let json = String::from_utf8(jcs).map_err(|e| {
-                KernelError::new(DenialCode::NonCanonicalPayload, e.to_string())
-            })?;
+            let json = String::from_utf8(jcs)
+                .map_err(|e| KernelError::new(DenialCode::NonCanonicalPayload, e.to_string()))?;
             Ok((json, projected))
         };
 
@@ -928,7 +926,8 @@ impl CompiledBundle {
         if now_utc > claims.exp || claims.iat > now_utc.saturating_add(CLOCK_SKEW_SECONDS) {
             return Err(DenialCode::ManifestExpired);
         }
-        let args_bytes = canonicalize_value(args_json).map_err(|_| DenialCode::NonCanonicalPayload)?;
+        let args_bytes =
+            canonicalize_value(args_json).map_err(|_| DenialCode::NonCanonicalPayload)?;
         let args_sha = sha256_hex(&args_bytes);
         if claims.session_id != expected_session_id
             || claims.agent_id != expected_agent_id
@@ -1434,7 +1433,9 @@ impl CompiledBundle {
         let server_kid = self.default_agent_kid(&snapshot.local_agent_id);
         let canonical_denial_sha = sha256_hex(CANONICAL_MCP_DENIAL_RESULT_JSON.as_bytes());
         let consumed_pop = match verifier_mode {
-            StoreMode::Durable => Some((pop.jti.clone(), pop.exp.saturating_add(CLOCK_SKEW_SECONDS))),
+            StoreMode::Durable => {
+                Some((pop.jti.clone(), pop.exp.saturating_add(CLOCK_SKEW_SECONDS)))
+            }
             StoreMode::StatelessVerifier => None,
         };
         let default_mode = snapshot
@@ -2137,10 +2138,8 @@ impl CompiledBundle {
             });
             let mut combined_obs = snapshot.observed_zones.clone();
             combined_obs.extend(claims.observed_zones.iter().cloned());
-            let observed_conflict = has_conflicting_observed_zones(
-                &combined_obs,
-                &self.validated_manifest.zone_to_coi,
-            );
+            let observed_conflict =
+                has_conflicting_observed_zones(&combined_obs, &self.validated_manifest.zone_to_coi);
             let has_zone_violation =
                 heterogeneous || mismatches_prescope || coi_conflict || observed_conflict;
 

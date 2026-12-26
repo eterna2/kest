@@ -3125,7 +3125,9 @@ fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
     assert!(serde_json::from_str::<ToolSpec>(r#"{"sensitivity":"public","egress_class":"none","mutation_class":"none","zone_mode":{"kind":"none"},"extra":1}"#).is_err());
     assert!(serde_json::from_str::<AgentCharter>(r#"{"identities":[],"enforcement_mode":"enforce","allowed_tools":[],"allowed_zones":[],"allowed_egress_classes":[],"allowed_mutation_classes":[],"max_depth":0,"extra":1}"#).is_err());
     assert!(serde_json::from_str::<ApprovalClaims>(r#"{"schema_version":"2.0","kid":"k","session_id":"s","agent_id":"a","tool_id":"t","args_sha256":"x","iat":1,"exp":2,"jti":"j","extra":1}"#).is_err());
-    assert!(serde_json::from_str::<ReceiptClaims>(r#"{"schema_version":"2.3","extra":1}"#).is_err());
+    assert!(
+        serde_json::from_str::<ReceiptClaims>(r#"{"schema_version":"2.3","extra":1}"#).is_err()
+    );
 
     let now = 1_700_000_000;
     let not_after = 1_800_000_000;
@@ -3276,19 +3278,26 @@ fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
             revocation_epoch: 1,
             exp: now + 3600,
             cedar_schema_sha256: canonical_cedar_schema_sha256(),
-            cedar_policies: r#"permit(principal, action == Kest::Action::"ToolCall", resource);"#.into(),
+            cedar_policies: r#"permit(principal, action == Kest::Action::"ToolCall", resource);"#
+                .into(),
         })
         .unwrap(),
     )
     .unwrap();
-    let bundle = CompiledBundle::from_bundles(&serde_json::to_string(&tb).unwrap(), &m_jws, &p_jws, now).unwrap();
+    let bundle =
+        CompiledBundle::from_bundles(&serde_json::to_string(&tb).unwrap(), &m_jws, &p_jws, now)
+            .unwrap();
 
     let mut scope_limits = BTreeMap::new();
     scope_limits.insert(
         "root".into(),
         ScopeLimitRecord {
             agent_id: "lead".into(),
-            effective_limits: kest_kernel::manifest::charter_to_effective_limits("lead", &m.agents["lead"], &m_digest),
+            effective_limits: kest_kernel::manifest::charter_to_effective_limits(
+                "lead",
+                &m.agents["lead"],
+                &m_digest,
+            ),
             remaining_depth: 0,
         },
     );
@@ -3372,8 +3381,14 @@ fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
     assert_eq!(eff_miss.decision, KernelDecision::Deny);
     assert_eq!(eff_miss.denial_code, Some(DenialCode::ReceiptMissing));
     assert!(eff_miss.state_mutations.lock_session);
-    assert_eq!(eff_miss.state_mutations.added_scope_taints.get("root"), Some(&vec!["sensitive_data".to_string()]));
-    assert_eq!(eff_miss.state_mutations.added_observed_zones, vec!["ZoneA".to_string(), "ZoneB".to_string()]);
+    assert_eq!(
+        eff_miss.state_mutations.added_scope_taints.get("root"),
+        Some(&vec!["sensitive_data".to_string()])
+    );
+    assert_eq!(
+        eff_miss.state_mutations.added_observed_zones,
+        vec!["ZoneA".to_string(), "ZoneB".to_string()]
+    );
 
     // 4. zones_truncated == true with decision != Deny -> ReceiptVerificationFailed
     let (resp_sha, _) = compute_mcp_response_sha256(resp_json).unwrap();
@@ -3407,7 +3422,14 @@ fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
         iat: now,
         exp: now + 300,
     };
-    let bad_trunc_jws = sign_jws_jcs(JWS_TYP_RECEIPT, "b1", JwsAlg::EdDSA, &b_priv, &serde_json::to_string(&bad_trunc).unwrap()).unwrap();
+    let bad_trunc_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "b1",
+        JwsAlg::EdDSA,
+        &b_priv,
+        &serde_json::to_string(&bad_trunc).unwrap(),
+    )
+    .unwrap();
     let eff_trunc = bundle
         .inspect_mcp_response_bytes(
             &serde_json::to_string(&snap).unwrap(),
@@ -3423,6 +3445,9 @@ fn v23_deny_unknown_fields_future_iat_and_shadow_receipt_fail_closed() {
         )
         .unwrap();
     assert_eq!(eff_trunc.decision, KernelDecision::Deny);
-    assert_eq!(eff_trunc.denial_code, Some(DenialCode::ReceiptVerificationFailed));
+    assert_eq!(
+        eff_trunc.denial_code,
+        Some(DenialCode::ReceiptVerificationFailed)
+    );
     assert!(eff_trunc.state_mutations.lock_session);
 }

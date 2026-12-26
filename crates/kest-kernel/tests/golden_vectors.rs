@@ -2492,10 +2492,10 @@ fn gv11_cross_service_mcp_receipts() {
     {
         let id = pair["id"].as_str().expect("id");
         let equal = pair["equal"].as_bool().expect("equal");
-        let (ha, _) = compute_mcp_response_sha256(&serde_json::to_string(&pair["a"]).unwrap())
-            .expect(id);
-        let (hb, _) = compute_mcp_response_sha256(&serde_json::to_string(&pair["b"]).unwrap())
-            .expect(id);
+        let (ha, _) =
+            compute_mcp_response_sha256(&serde_json::to_string(&pair["a"]).unwrap()).expect(id);
+        let (hb, _) =
+            compute_mcp_response_sha256(&serde_json::to_string(&pair["b"]).unwrap()).expect(id);
         assert_eq!(ha == hb, equal, "vector {id}");
     }
     let (denial_const_sha, _) =
@@ -2575,17 +2575,54 @@ fn gv11_cross_service_mcp_receipts() {
     // 3. Schema compatibility
     let mut m_v20 = default_manifest(&kr, 1, 1, 1_750_000_000, EnforcementMode::Enforce, None);
     m_v20.schema_uri = Some("https://kest.dev/schemas/manifest.v2.schema.json".into());
-    assert!(build_signed_bundle(&kr, &m_v20, &default_cedar_policies(), 1, 1, 1_750_000_000, now).is_ok());
+    assert!(
+        build_signed_bundle(
+            &kr,
+            &m_v20,
+            &default_cedar_policies(),
+            1,
+            1,
+            1_750_000_000,
+            now
+        )
+        .is_ok()
+    );
 
     let mut m_v20_remote = m_v20.clone();
-    m_v20_remote.tool_registry.get_mut("read_email").unwrap().remote_aud = Some("research-lead".into());
-    let err = build_signed_bundle(&kr, &m_v20_remote, &default_cedar_policies(), 1, 1, 1_750_000_000, now).unwrap_err();
+    m_v20_remote
+        .tool_registry
+        .get_mut("read_email")
+        .unwrap()
+        .remote_aud = Some("research-lead".into());
+    let err = build_signed_bundle(
+        &kr,
+        &m_v20_remote,
+        &default_cedar_policies(),
+        1,
+        1,
+        1_750_000_000,
+        now,
+    )
+    .unwrap_err();
     assert_eq!(err.code, DenialCode::ManifestSignatureInvalid);
     assert!(err.message.contains("remote_aud"));
 
     let mut m_v20_store = m_v20.clone();
-    m_v20_store.agents.get_mut("quarantine-worker").unwrap().store_mode = Some(StoreMode::Durable);
-    let err = build_signed_bundle(&kr, &m_v20_store, &default_cedar_policies(), 1, 1, 1_750_000_000, now).unwrap_err();
+    m_v20_store
+        .agents
+        .get_mut("quarantine-worker")
+        .unwrap()
+        .store_mode = Some(StoreMode::Durable);
+    let err = build_signed_bundle(
+        &kr,
+        &m_v20_store,
+        &default_cedar_policies(),
+        1,
+        1,
+        1_750_000_000,
+        now,
+    )
+    .unwrap_err();
     assert_eq!(err.code, DenialCode::ManifestSignatureInvalid);
     assert!(err.message.contains("store_mode"));
 
@@ -2600,7 +2637,11 @@ fn gv11_cross_service_mcp_receipts() {
                 enforcement_mode: EnforcementMode::Enforce,
                 shadow_expires_at: None,
                 store_mode: Some(StoreMode::Durable),
-                allowed_tools: vec!["read_email".into(), "crm_search".into(), "restart_service".into()],
+                allowed_tools: vec![
+                    "read_email".into(),
+                    "crm_search".into(),
+                    "restart_service".into(),
+                ],
                 allowed_zones: vec!["Client_A".into(), "Client_B".into()],
                 allowed_egress_classes: vec!["none".into()],
                 allowed_mutation_classes: vec!["none".into(), "privileged_mutation".into()],
@@ -2632,8 +2673,12 @@ fn gv11_cross_service_mcp_receipts() {
             },
         );
         m.tool_registry.get_mut("crm_search").unwrap().remote_aud = Some("server-b".into());
-        m.tool_registry.get_mut("restart_service").unwrap().remote_aud = Some("server-b".into());
-        m.agents.get_mut("quarantine-worker").unwrap().store_mode = Some(StoreMode::StatelessVerifier);
+        m.tool_registry
+            .get_mut("restart_service")
+            .unwrap()
+            .remote_aud = Some("server-b".into());
+        m.agents.get_mut("quarantine-worker").unwrap().store_mode =
+            Some(StoreMode::StatelessVerifier);
         // quarantine-worker has crm_search which points to server-b; remove crm_search for valid base
         m.agents.get_mut("quarantine-worker").unwrap().allowed_tools = vec!["read_email".into()];
         // server-c has crm_search which points to server-b; point a self-hosted read tool to server-c
@@ -2651,46 +2696,132 @@ fn gv11_cross_service_mcp_receipts() {
             },
         );
         m.agents.get_mut("server-c").unwrap().allowed_tools = vec!["ro_search".into()];
-        m.agents.get_mut("research-lead").unwrap().allowed_tools.push("ro_search".into());
+        m.agents
+            .get_mut("research-lead")
+            .unwrap()
+            .allowed_tools
+            .push("ro_search".into());
         m
     };
     let m23 = make_v23();
-    let (bundle, _m_jws, _p_jws, m_digest) =
-        build_signed_bundle(&kr, &m23, &default_cedar_policies(), 2, 1, 1_750_000_000, now)
-            .expect("valid v2.3 with self-hosted stateless remote_aud");
-    assert_eq!(bundle.agent_store_mode("server-b").unwrap(), StoreMode::Durable);
-    assert_eq!(bundle.agent_store_mode("server-c").unwrap(), StoreMode::StatelessVerifier);
+    let (bundle, _m_jws, _p_jws, m_digest) = build_signed_bundle(
+        &kr,
+        &m23,
+        &default_cedar_policies(),
+        2,
+        1,
+        1_750_000_000,
+        now,
+    )
+    .expect("valid v2.3 with self-hosted stateless remote_aud");
+    assert_eq!(
+        bundle.agent_store_mode("server-b").unwrap(),
+        StoreMode::Durable
+    );
+    assert_eq!(
+        bundle.agent_store_mode("server-c").unwrap(),
+        StoreMode::StatelessVerifier
+    );
     assert_eq!(bundle.tool_remote_aud("crm_search"), Some("server-b"));
 
     // stateless_verifier violations
     let mut bad_egress = make_v23();
-    bad_egress.agents.get_mut("server-c").unwrap().allowed_egress_classes.push("implicit_egress".into());
+    bad_egress
+        .agents
+        .get_mut("server-c")
+        .unwrap()
+        .allowed_egress_classes
+        .push("implicit_egress".into());
     assert_eq!(
-        build_signed_bundle(&kr, &bad_egress, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_egress,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
     let mut bad_mut = make_v23();
-    bad_mut.agents.get_mut("server-c").unwrap().allowed_mutation_classes.push("privileged_mutation".into());
+    bad_mut
+        .agents
+        .get_mut("server-c")
+        .unwrap()
+        .allowed_mutation_classes
+        .push("privileged_mutation".into());
     assert_eq!(
-        build_signed_bundle(&kr, &bad_mut, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_mut,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
     let mut bad_depth = make_v23();
     bad_depth.agents.get_mut("server-c").unwrap().max_depth = 1;
     assert_eq!(
-        build_signed_bundle(&kr, &bad_depth, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_depth,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
     let mut bad_eph = make_v23();
-    bad_eph.agents.get_mut("server-c").unwrap().allow_ephemeral_children = true;
+    bad_eph
+        .agents
+        .get_mut("server-c")
+        .unwrap()
+        .allow_ephemeral_children = true;
     assert_eq!(
-        build_signed_bundle(&kr, &bad_eph, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_eph,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
     let mut bad_chain = make_v23();
-    bad_chain.agents.get_mut("server-c").unwrap().allowed_tools.push("crm_search".into());
+    bad_chain
+        .agents
+        .get_mut("server-c")
+        .unwrap()
+        .allowed_tools
+        .push("crm_search".into());
     assert_eq!(
-        build_signed_bundle(&kr, &bad_chain, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_chain,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
     let mut bad_uri = make_v23();
@@ -2708,14 +2839,25 @@ fn gv11_cross_service_mcp_receipts() {
         },
     );
     assert_eq!(
-        build_signed_bundle(&kr, &bad_uri, &default_cedar_policies(), 2, 1, 1_750_000_000, now).unwrap_err().code,
+        build_signed_bundle(
+            &kr,
+            &bad_uri,
+            &default_cedar_policies(),
+            2,
+            1,
+            1_750_000_000,
+            now
+        )
+        .unwrap_err()
+        .code,
         DenialCode::ManifestSignatureInvalid
     );
 
     // 5. Approval pre-flight & McpCall PoP/TTL/skew/scope-isolation/taint-laundering
     let lead_snap = snapshot_for("research-lead", &m23, &m_digest, &bundle.policy_digest);
     let args_ro = json!({"q": "x"});
-    let args_ro_sha = sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args_ro).unwrap()).unwrap());
+    let args_ro_sha =
+        sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args_ro).unwrap()).unwrap());
     let appr_stateless = sign_jws_jcs(
         JWS_TYP_APPROVAL,
         "a-kid",
@@ -2753,11 +2895,17 @@ fn gv11_cross_service_mcp_receipts() {
         },
     );
     assert_eq!(eff_sl_preflight.decision, KernelDecision::Deny);
-    assert_eq!(eff_sl_preflight.denial_code, Some(DenialCode::StatelessStoreRequired));
+    assert_eq!(
+        eff_sl_preflight.denial_code,
+        Some(DenialCode::StatelessStoreRequired)
+    );
 
     // Build Lineage + PoP for server-b (durable) and server-c (stateless)
-    let lead_limits =
-        kest_kernel::manifest::charter_to_effective_limits("research-lead", &m23.agents["research-lead"], &m_digest);
+    let lead_limits = kest_kernel::manifest::charter_to_effective_limits(
+        "research-lead",
+        &m23.agents["research-lead"],
+        &m_digest,
+    );
     let make_lineage = |subject: &str, scope_id: &str, taints: Vec<String>| {
         sign_jws_jcs(
             JWS_TYP_LINEAGE,
@@ -2813,8 +2961,11 @@ fn gv11_cross_service_mcp_receipts() {
     let req_sha = sha256_hex(b"req-mcp");
     let srv_b_sid = format!("mcp:{}:research-lead:sess-1", "research-lead".len());
     let srv_c_sid = srv_b_sid.clone();
-    let srv_c_limits =
-        kest_kernel::manifest::charter_to_effective_limits("server-c", &m23.agents["server-c"], &m_digest);
+    let srv_c_limits = kest_kernel::manifest::charter_to_effective_limits(
+        "server-c",
+        &m23.agents["server-c"],
+        &m_digest,
+    );
     let srv_c_snap = SessionSnapshot {
         local_agent_id: "server-c".into(),
         session_id: srv_c_sid.clone(),
@@ -2836,9 +2987,17 @@ fn gv11_cross_service_mcp_receipts() {
 
     // Stateless PoP TTL 30s + skew 15s ok; TTL 31s rejected; skew 16s rejected; exp < iat rejected
     for (iat, exp, ok) in [
-        (now + STATELESS_CLOCK_SKEW_SECONDS, now + STATELESS_CLOCK_SKEW_SECONDS + 30, true),
+        (
+            now + STATELESS_CLOCK_SKEW_SECONDS,
+            now + STATELESS_CLOCK_SKEW_SECONDS + 30,
+            true,
+        ),
         (now, now + 31, false),
-        (now + STATELESS_CLOCK_SKEW_SECONDS + 1, now + STATELESS_CLOCK_SKEW_SECONDS + 20, false),
+        (
+            now + STATELESS_CLOCK_SKEW_SECONDS + 1,
+            now + STATELESS_CLOCK_SKEW_SECONDS + 20,
+            false,
+        ),
         (now, now - 1, false),
     ] {
         let eff = bundle.evaluate(
@@ -2874,8 +3033,11 @@ fn gv11_cross_service_mcp_receipts() {
     }
 
     // Durable server-b: scope_id="root" allowed, consumed_pop_jti = exp + 60, approval target_aud binding
-    let srv_b_limits =
-        kest_kernel::manifest::charter_to_effective_limits("server-b", &m23.agents["server-b"], &m_digest);
+    let srv_b_limits = kest_kernel::manifest::charter_to_effective_limits(
+        "server-b",
+        &m23.agents["server-b"],
+        &m_digest,
+    );
     let mut srv_b_snap = SessionSnapshot {
         local_agent_id: "server-b".into(),
         session_id: srv_b_sid.clone(),
@@ -2895,7 +3057,8 @@ fn gv11_cross_service_mcp_receipts() {
         quarantined_return_bytes: 0,
     };
     let args_mut = json!({"svc": "api"});
-    let args_mut_sha = sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args_mut).unwrap()).unwrap());
+    let args_mut_sha =
+        sha256_hex(&canonicalize_jcs(&serde_json::to_string(&args_mut).unwrap()).unwrap());
     let make_appr = |aud: Option<&str>, sid: &str, jti: &str| {
         sign_jws_jcs(
             JWS_TYP_APPROVAL,
@@ -2920,9 +3083,18 @@ fn gv11_cross_service_mcp_receipts() {
     };
 
     for (appr, expected_code) in [
-        (make_appr(Some("server-staging"), "sess-1", "a1"), DenialCode::ApprovalArgsMismatch),
-        (make_appr(None, "sess-1", "a2"), DenialCode::ApprovalArgsMismatch),
-        (make_appr(Some("server-b"), "other-sess", "a3"), DenialCode::ApprovalArgsMismatch),
+        (
+            make_appr(Some("server-staging"), "sess-1", "a1"),
+            DenialCode::ApprovalArgsMismatch,
+        ),
+        (
+            make_appr(None, "sess-1", "a2"),
+            DenialCode::ApprovalArgsMismatch,
+        ),
+        (
+            make_appr(Some("server-b"), "other-sess", "a3"),
+            DenialCode::ApprovalArgsMismatch,
+        ),
     ] {
         let eff = bundle.evaluate(
             now,
@@ -2949,7 +3121,10 @@ fn gv11_cross_service_mcp_receipts() {
         assert_eq!(eff.decision, KernelDecision::Deny);
         assert_eq!(eff.denial_code, Some(expected_code));
         assert!(eff.receipt_claims_out_json.is_some()); // post-auth Deny carries receipt
-        assert_eq!(eff.consumed_pop_jti, Some(("pj-d1".into(), now + 120 + CLOCK_SKEW_SECONDS)));
+        assert_eq!(
+            eff.consumed_pop_jti,
+            Some(("pj-d1".into(), now + 120 + CLOCK_SKEW_SECONDS))
+        );
     }
 
     // Valid approval allows; scope_taints stored under "root" regardless of caller scope_id
@@ -2977,8 +3152,16 @@ fn gv11_cross_service_mcp_receipts() {
     );
     assert_eq!(eff_ok.decision, KernelDecision::Allow);
     assert!(eff_ok.state_mutations.new_scope_parents.is_empty());
-    assert!(eff_ok.state_mutations.added_scope_taints.contains_key("root"));
-    assert_eq!(eff_ok.consumed_pop_jti, Some(("pj-d2".into(), now + 120 + CLOCK_SKEW_SECONDS)));
+    assert!(
+        eff_ok
+            .state_mutations
+            .added_scope_taints
+            .contains_key("root")
+    );
+    assert_eq!(
+        eff_ok.consumed_pop_jti,
+        Some(("pj-d2".into(), now + 120 + CLOCK_SKEW_SECONDS))
+    );
     let rcpt_ok: ReceiptClaims =
         serde_json::from_str(eff_ok.receipt_claims_out_json.as_deref().unwrap()).unwrap();
     assert_eq!(rcpt_ok.scope_id, "child-1");
@@ -3004,16 +3187,31 @@ fn gv11_cross_service_mcp_receipts() {
         .expect("conflicting pair receipt fits");
     let fp_claims: ReceiptClaims = serde_json::from_str(&finalized_pair).unwrap();
     assert_eq!(fp_claims.decision, KernelDecision::Deny);
-    assert_eq!(fp_claims.denial_code, Some(DenialCode::PostResponseZoneViolation));
+    assert_eq!(
+        fp_claims.denial_code,
+        Some(DenialCode::PostResponseZoneViolation)
+    );
     assert!(fp_claims.zones_truncated);
     assert!(fp_claims.session_locked);
-    assert_eq!(fp_claims.observed_zones, vec!["Client_A".to_string(), "Client_B".to_string()]);
-    let fp_jws = sign_jws_jcs(JWS_TYP_RECEIPT, "srv-b-k1", JwsAlg::EdDSA, &srv_b_priv, &finalized_pair).unwrap();
+    assert_eq!(
+        fp_claims.observed_zones,
+        vec!["Client_A".to_string(), "Client_B".to_string()]
+    );
+    let fp_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "srv-b-k1",
+        JwsAlg::EdDSA,
+        &srv_b_priv,
+        &finalized_pair,
+    )
+    .unwrap();
     assert!(fp_jws.len() <= MAX_RECEIPT_JWS_BYTES);
 
     // 80 non-conflicting zones overflow -> observed_zones == []
     let mut nc_rcpt = rcpt_ok.clone();
-    nc_rcpt.observed_zones = (0..180).map(|i| format!("zone_non_conflicting_{i:04}")).collect();
+    nc_rcpt.observed_zones = (0..180)
+        .map(|i| format!("zone_non_conflicting_{i:04}"))
+        .collect();
     let finalized_nc = bundle
         .finalize_mcp_receipt(
             &serde_json::to_string(&nc_rcpt).unwrap(),
@@ -3090,7 +3288,14 @@ fn gv11_cross_service_mcp_receipts() {
     // Wrong signer (server-c key)
     let mut wrong_signer = good_rcpt.clone();
     wrong_signer.kid = "srv-c-k1".into();
-    let wrong_jws = sign_jws_jcs(JWS_TYP_RECEIPT, "srv-c-k1", JwsAlg::EdDSA, &srv_c_priv, &serde_json::to_string(&wrong_signer).unwrap()).unwrap();
+    let wrong_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "srv-c-k1",
+        JwsAlg::EdDSA,
+        &srv_c_priv,
+        &serde_json::to_string(&wrong_signer).unwrap(),
+    )
+    .unwrap();
     let eff_wrong = bundle
         .inspect_mcp_response_bytes(
             &serde_json::to_string(&lead_snap).unwrap(),
@@ -3105,13 +3310,23 @@ fn gv11_cross_service_mcp_receipts() {
             now,
         )
         .unwrap();
-    assert_eq!(eff_wrong.denial_code, Some(DenialCode::ReceiptVerificationFailed));
+    assert_eq!(
+        eff_wrong.denial_code,
+        Some(DenialCode::ReceiptVerificationFailed)
+    );
 
     // Verifier mode downgrade on durable server
     let mut downgrade = good_rcpt.clone();
     downgrade.verifier_mode = StoreMode::StatelessVerifier;
     downgrade.witnessed_peer = None;
-    let dg_jws = sign_jws_jcs(JWS_TYP_RECEIPT, "srv-b-k1", JwsAlg::EdDSA, &srv_b_priv, &serde_json::to_string(&downgrade).unwrap()).unwrap();
+    let dg_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "srv-b-k1",
+        JwsAlg::EdDSA,
+        &srv_b_priv,
+        &serde_json::to_string(&downgrade).unwrap(),
+    )
+    .unwrap();
     let eff_dg = bundle
         .inspect_mcp_response_bytes(
             &serde_json::to_string(&lead_snap).unwrap(),
@@ -3126,10 +3341,20 @@ fn gv11_cross_service_mcp_receipts() {
             now,
         )
         .unwrap();
-    assert_eq!(eff_dg.denial_code, Some(DenialCode::ReceiptVerificationFailed));
+    assert_eq!(
+        eff_dg.denial_code,
+        Some(DenialCode::ReceiptVerificationFailed)
+    );
 
     // Valid Allow derives added_coi_locks from observed_zones
-    let good_jws = sign_jws_jcs(JWS_TYP_RECEIPT, "srv-b-k1", JwsAlg::EdDSA, &srv_b_priv, &serde_json::to_string(&good_rcpt).unwrap()).unwrap();
+    let good_jws = sign_jws_jcs(
+        JWS_TYP_RECEIPT,
+        "srv-b-k1",
+        JwsAlg::EdDSA,
+        &srv_b_priv,
+        &serde_json::to_string(&good_rcpt).unwrap(),
+    )
+    .unwrap();
     let eff_good = bundle
         .inspect_mcp_response_bytes(
             &serde_json::to_string(&lead_snap).unwrap(),
@@ -3146,7 +3371,10 @@ fn gv11_cross_service_mcp_receipts() {
         .unwrap();
     assert_eq!(eff_good.decision, KernelDecision::Allow);
     assert_eq!(eff_good.witnessed_peer, Some(wp.clone()));
-    assert_eq!(eff_good.state_mutations.added_coi_locks.get("clients"), Some(&"Client_A".to_string()));
+    assert_eq!(
+        eff_good.state_mutations.added_coi_locks.get("clients"),
+        Some(&"Client_A".to_string())
+    );
 
     // Verified Deny accepted even with different manifest_digest when revocation_epoch >= pinned
     let mut deny_other_digest = good_rcpt.clone();
@@ -3179,12 +3407,17 @@ fn gv11_cross_service_mcp_receipts() {
         )
         .unwrap();
     assert_eq!(eff_deny_ok.decision, KernelDecision::Deny);
-    assert_eq!(eff_deny_ok.denial_code, Some(DenialCode::ChineseWallConflict));
+    assert_eq!(
+        eff_deny_ok.denial_code,
+        Some(DenialCode::ChineseWallConflict)
+    );
     assert!(eff_deny_ok.state_mutations.lock_session);
     assert_eq!(eff_deny_ok.witnessed_peer, Some(wp));
 
     // Confirm canonical root snapshot isn't polluted by scope switching
-    srv_b_snap.scope_taints.insert("root".into(), [("untrusted_input".into(), 1)].into());
+    srv_b_snap
+        .scope_taints
+        .insert("root".into(), [("untrusted_input".into(), 1)].into());
     srv_b_snap.scope_limits.insert(
         "root".into(),
         ScopeLimitRecord {

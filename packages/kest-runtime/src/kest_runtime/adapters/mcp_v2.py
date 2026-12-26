@@ -304,7 +304,8 @@ class KestMcpClient:
             if permit is not None and not permit.response_outcome_committed:
                 try:
                     await permit.inspect_response(b"", receipt_jws=None)
-                except KestDeniedError:
+                except KestDeniedError:  # nosemgrep: kest-no-fail-open-denied-error
+                    # RECEIPT_MISSING denial is committed; re-raise original dispatch error (fail-closed).
                     pass
             raise
 
