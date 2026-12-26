@@ -1936,7 +1936,20 @@ kbd {
   margin-top: 2px;
   font-size: 0.59rem;
   color: var(--ink-muted);
-  word-break: break-word;
+  white-space: nowrap;
+}
+
+.mcp-logs-table {
+  font-size: 0.62rem;
+}
+
+.mcp-logs-table th,
+.mcp-logs-table td {
+  padding: 6px 5px;
+}
+
+.mcp-logs-table td.col-nowrap {
+  white-space: nowrap;
 }
 
 .ledger-rule-sub.is-forbid {
@@ -2030,6 +2043,10 @@ kbd {
 .ledger-detail pre {
   margin: 0;
   max-height: 300px;
+}
+
+.ledger-detail.is-mcp-log pre {
+  max-height: 540px;
 }
 
 .readonly-json {

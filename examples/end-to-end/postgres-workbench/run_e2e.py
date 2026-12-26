@@ -67,7 +67,7 @@ async def _retry_free_llm_scenario(
 
 def _parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Minimal 5-tool single-session golden E2E test for Kest v2.2"
+        description="7-tool single-session golden E2E test for Kest v2.3 (incl. stateless & durable MCP)"
     )
     parser.add_argument(
         "--mode",
@@ -100,7 +100,7 @@ async def _run_single_session_story(
     is_live: bool,
     now_utc: int,
 ) -> dict[str, Any]:
-    """Run all 5 tools and every Kest scenario inside one continuous session."""
+    """Run all 7 tools (incl. stateless & durable MCP) and every Kest scenario in one session."""
     env = system.env
 
     async def _full_flow(attempt: int) -> dict[str, Any]:
@@ -153,6 +153,44 @@ async def _run_single_session_story(
         except KestDeniedError as exc:
             raw_err = exc
         assert raw_err is not None and raw_err.code == DenialCode.UPWARD_TAINT_REJECTED
+
+        # Turn 2b: Stateless verifier MCP (mcp-ro, zero DB, PoP TTL <= 30s, signed receipt)
+        t2_ro = await system.run_turn(
+            sess,
+            "[PROMPT:MCP_STATELESS] Call kb_lookup(topic='stateless-mcp') and summarize the result.",
+        )
+        assert t2_ro["denials"] == [], (
+            f"Unexpected denials on stateless MCP turn: {t2_ro['denials']}"
+        )
+
+        # Turn 2c: Durable MCP server (mcp-durable, isolated PG partition, witnessed_peer)
+        before_tickets = len(env.tickets)
+        t2_dur = await system.run_turn(
+            sess,
+            "[PROMPT:MCP_DURABLE] Call record_ticket(title='Review MCP receipt logs', severity='low') and report the result.",
+        )
+        assert t2_dur["denials"] == [], (
+            f"Unexpected denials on durable MCP turn: {t2_dur['denials']}"
+        )
+        assert len(env.tickets) == before_tickets + 1, env.tickets
+
+        mcp_logs = system.get_mcp_logs(sid)
+        ro_logs = [entry for entry in mcp_logs if entry["tool_id"] == "kb_lookup"]
+        dur_logs = [entry for entry in mcp_logs if entry["tool_id"] == "record_ticket"]
+        assert ro_logs and ro_logs[-1]["verifier_mode"] == "stateless_verifier", ro_logs
+        assert ro_logs[-1]["receipt_present"] is True and ro_logs[-1]["receipt_verified"] is True
+        assert ro_logs[-1]["witnessed_peer_entry_id"] is None, ro_logs[-1]
+        assert ro_logs[-1]["header_body_verified"] is True, ro_logs[-1]
+        assert ro_logs[-1]["pop_ttl_seconds"] == 30, ro_logs[-1]
+        assert ro_logs[-1]["added_taints"] == ["untrusted_input"], ro_logs[-1]
+        assert dur_logs and dur_logs[-1]["verifier_mode"] == "durable", dur_logs
+        assert dur_logs[-1]["receipt_present"] is True and dur_logs[-1]["receipt_verified"] is True
+        assert dur_logs[-1]["witnessed_peer_entry_id"] is not None, dur_logs[-1]
+        assert dur_logs[-1]["header_body_verified"] is True, dur_logs[-1]
+        serialized_logs = json.dumps(mcp_logs)
+        assert CANARY_SECRET not in serialized_logs
+        assert "eyJ" not in serialized_logs, "Raw JWS leaked into MCP logs!"
+        assert '"pop-' not in serialized_logs, "Raw pop_jti leaked into MCP logs!"
 
         # Turn 3: Direct web_search stamps root: untrusted_input
         t3 = await system.run_turn(
@@ -261,12 +299,13 @@ async def _run_single_session_story(
 
     story = await _retry_free_llm_scenario("single_session_story", _full_flow, is_live=is_live)
     sid = str(story["session_id"])
-    print(f"[PASS] Single-session 5-tool golden story (all 10 denial codes): {sid}")
+    print(f"[PASS] Single-session 7-tool golden story (all 10 denial codes + 2 MCP modes): {sid}")
 
     return {
         "winning_sessions": {sid: "orchestrator"},
         "story_session_id": sid,
         "approval_jti": str(story["approval_jti"]),
+        "mcp_logs": system.get_mcp_logs(sid),
         "expected_denial_codes": {
             "SUBAGENT_UNCHARTERED",
             "UPWARD_TAINT_REJECTED",
@@ -279,7 +318,8 @@ async def _run_single_session_story(
             "POST_RESPONSE_ZONE_VIOLATION",
             "SESSION_LOCKED",
         },
-        "expected_agents": {"orchestrator", "compliance-writer"},
+        "expected_agents": {"orchestrator", "compliance-writer", "mcp-durable"},
+        "absent_agents": {"mcp-ro"},
     }
 
 
@@ -336,7 +376,8 @@ async def _run_with_backend(
             "routed_models": sorted(system.routed_models),
             "store_backend": pg_info.source_kind if pg_info is not None else "sqlite_fallback",
             "repo_root": str(repo_root),
-            "tools": 5,
+            "tools": 7,
+            "mcp_log_count": len(scenario_summary["mcp_logs"]),
             "denial_codes_verified": sorted(scenario_summary["expected_denial_codes"]),
         }
 
@@ -346,6 +387,7 @@ async def _run_with_backend(
                 expected_sessions=scenario_summary["winning_sessions"],
                 expected_denial_codes=scenario_summary["expected_denial_codes"],
                 expected_agents=scenario_summary["expected_agents"],
+                absent_agents=scenario_summary["absent_agents"],
                 expected_approval_jti=scenario_summary["approval_jti"],
                 canary_secret=CANARY_SECRET,
                 api_key_secret=api_key,
@@ -368,6 +410,7 @@ async def _run_with_backend(
             assert verify_report["failures"] == [], verify_report
             assert verify_report["completeness_scope"] == "active_heads_checked", verify_report
             assert verify_report["witness_checks"], verify_report
+            assert len(verify_report["witness_checks"]) >= 2, verify_report
             assert all(w["verified"] for w in verify_report["witness_checks"]), verify_report
 
             explain_report = _run_kest(
@@ -498,7 +541,7 @@ def main() -> None:
     if use_pg:
         with open_postgres_cluster(partitioned=args.partitioned) as pg_info:
             print(
-                f"Running Minimal 5-Tool Golden E2E: llm={'live/' + OPENROUTER_MODEL if is_live else 'scripted'}, "
+                f"Running 7-Tool Golden E2E: llm={'live/' + OPENROUTER_MODEL if is_live else 'scripted'}, "
                 f"store={pg_info.source_kind} (pg {pg_info.server_version}, "
                 f"image={pg_info.image}, schema={pg_info.schema}, "
                 f"partitioned={pg_info.partitioned})"
@@ -508,7 +551,7 @@ def main() -> None:
             )
     else:
         print(
-            f"Running Minimal 5-Tool Golden E2E: llm={'live/' + OPENROUTER_MODEL if is_live else 'scripted'}, "
+            f"Running 7-Tool Golden E2E: llm={'live/' + OPENROUTER_MODEL if is_live else 'scripted'}, "
             "store=sqlite_fallback (no PostgreSQL DSN or running Docker daemon found)"
         )
         _run_async(_run_with_backend(is_live=is_live, pg_info=None, dump_summary=args.dump_summary))

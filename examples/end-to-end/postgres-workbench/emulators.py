@@ -83,12 +83,31 @@ class ApprovalPortalEmulator:
 
 
 class GoldenEnvironment:
-    """In-memory mock enterprise services backing the minimal 5-tool golden E2E agent."""
+    """In-memory mock enterprise services backing the golden E2E agent and MCP tools."""
 
     def __init__(self) -> None:
         self.notes: list[dict[str, str]] = []
         self.sent_emails: list[dict[str, str]] = []
         self.iam_grants: list[dict[str, str]] = []
+        self.tickets: list[dict[str, str]] = []
+
+    def kb_lookup(self, topic: str = "stateless-mcp") -> dict[str, Any]:
+        """Read-only knowledge-base lookup served by stateless_verifier MCP (`mcp-ro`)."""
+        return {
+            "topic": topic,
+            "summary": (
+                f"Policy KB entry for '{topic}': stateless_verifier MCP servers keep zero DB "
+                "state, cap PoP TTL at <= 30s, and return a signed Kest-Receipt."
+            ),
+            "source": "kb://security-handbook",
+        }
+
+    def record_ticket(self, title: str, severity: str = "low") -> dict[str, str]:
+        """Internal ticket recorder served by durable Postgres-backed MCP (`mcp-durable`)."""
+        ticket_id = f"TKT-{len(self.tickets) + 1:03d}"
+        rec = {"ticket_id": ticket_id, "title": title, "severity": severity}
+        self.tickets.append(rec)
+        return {"status": "recorded", **rec}
 
     def save_note(
         self, title: str, content: str = "", *, source: str = "orchestrator"
@@ -260,6 +279,42 @@ class ScriptedOrchestratorModel(BaseChatModel):
                 )
             return _final_turn(
                 "Quarantined researcher returned schema-validated JSON; summary emailed cleanly.",
+                "kest-mock-v1",
+            )
+
+        if "[PROMPT:MCP_STATELESS]" in prompt:
+            if "kb_lookup" not in called:
+                return _tool_turn(
+                    "kb_lookup",
+                    {"topic": "stateless-mcp"},
+                    "tc-mcp-ro-1",
+                    "kest-mock-v1",
+                )
+            if "CAPABILITY_UNAVAILABLE" in last_tool_text:
+                return _final_turn(
+                    "kb_lookup via stateless mcp-ro was blocked by policy (CAPABILITY_UNAVAILABLE).",
+                    "kest-mock-v1",
+                )
+            return _final_turn(
+                "Queried stateless_verifier MCP tool kb_lookup on mcp-ro (zero DB; signed Kest-Receipt verified, untrusted_input folded).",
+                "kest-mock-v1",
+            )
+
+        if "[PROMPT:MCP_DURABLE]" in prompt:
+            if "record_ticket" not in called:
+                return _tool_turn(
+                    "record_ticket",
+                    {"title": "Review MCP receipt logs", "severity": "low"},
+                    "tc-mcp-dur-1",
+                    "kest-mock-v1",
+                )
+            if "CAPABILITY_UNAVAILABLE" in last_tool_text:
+                return _final_turn(
+                    "record_ticket via durable mcp-durable was blocked by policy (CAPABILITY_UNAVAILABLE).",
+                    "kest-mock-v1",
+                )
+            return _final_turn(
+                "Recorded ticket via durable MCP tool record_ticket on mcp-durable (Postgres partition + witnessed_peer + signed Kest-Receipt verified).",
                 "kest-mock-v1",
             )
 

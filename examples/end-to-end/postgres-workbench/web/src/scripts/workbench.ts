@@ -111,6 +111,32 @@ interface PostgresSnapshot {
   api_key_in_ledger: boolean;
 }
 
+interface McpLogEntry {
+  ts: number;
+  caller: string;
+  tool_id: string;
+  remote_aud: string;
+  verifier_mode: string;
+  transport: string;
+  decision: string;
+  denial_code: string | null;
+  receipt_present: boolean;
+  receipt_verified: boolean;
+  receipt_size_bytes: number | null;
+  receipt_kid: string | null;
+  added_taints: string[];
+  observed_zones: string[];
+  session_locked: boolean;
+  witnessed_peer_entry_id: string | null;
+  pop_ttl_seconds: number | null;
+  db_backend: string;
+  header_body_verified: boolean;
+  request_header_keys: string[];
+  response_meta_keys: string[];
+  caller_entry_id: string | null;
+  latency_ms: number;
+}
+
 interface ConversationResponse {
   session_id: string;
   created_at_utc: number;
@@ -122,6 +148,7 @@ interface ConversationResponse {
     used: boolean;
   };
   last_diff: TurnDiff;
+  mcp_logs?: McpLogEntry[];
   postgres: PostgresSnapshot;
   routed_models?: string[];
 }
@@ -144,6 +171,7 @@ interface ToolCard {
   adds_taints: string[];
   egress_class: string;
   mutation_class: string;
+  remote_aud?: string;
   max_response_bytes?: number;
   zone_mode: Record<string, unknown>;
   cedar_rules: string[];
@@ -255,6 +283,8 @@ const TOOL_TO_PROMPT_ID: Record<string, string> = {
   crm_search: 'crm-us',
   send_email: 'send-email',
   grant_iam_role: 'grant-iam',
+  kb_lookup: 'mcp-stateless',
+  record_ticket: 'mcp-durable',
 };
 
 const TOOL_DESCRIPTIONS: Record<string, string> = {
@@ -268,15 +298,23 @@ const TOOL_DESCRIPTIONS: Record<string, string> = {
     'Explicit external egress; allowed when root is clean, blocked by Lethal Trifecta.',
   grant_iam_role:
     'Privileged IAM mutation requiring a valid single-use v2.0 break-glass approval.',
+  kb_lookup:
+    'v2.3 Option A MCP tool served by mcp-ro (stateless_verifier, zero DB, PoP TTL <= 30s, signed Kest-Receipt).',
+  record_ticket:
+    'v2.3 durable MCP tool served by mcp-durable (isolated Postgres partition, witnessed_peer, signed Kest-Receipt).',
 };
 
 const AGENT_DESCRIPTIONS: Record<string, string> = {
   orchestrator:
-    'Root planner with access to all 5 tools, depth-1 handoffs, and quarantine enforcement.',
+    'Root planner with access to all 7 tools, depth-1 handoffs, 30s PoP TTL, and quarantine enforcement.',
   researcher:
     'Zero-egress leaf sandbox running web_search; emits validated research_summary_v1 JSON.',
   'compliance-writer':
     'Isolated cross-partition leaf subagent saving internal notes via save_note.',
+  'mcp-ro':
+    'Zero-DB StatelessMcpVerifier MCP server (Option A); returns signed Kest-Receipt with witnessed_peer=null.',
+  'mcp-durable':
+    'Durable Postgres-backed MCP server partition; verifies Kest-Lineage/PoP and links witnessed_peer.',
 };
 
 interface WalkthroughStep {
@@ -320,6 +358,21 @@ const WALKTHROUGH_STEPS: WalkthroughStep[] = [
     kind: 'direct',
     directSlug: 'raw-return',
     directLabel: 'Raw Upward Return',
+  },
+  {
+    label: 'KB Lookup (Stateless MCP)',
+    expected: 'ALLOW · zero DB · Kest-Receipt folds untrusted_input',
+    kind: 'prompt',
+    display: 'Call kb_lookup via zero-DB stateless_verifier MCP server (mcp-ro).',
+    prompt: "[PROMPT:MCP_STATELESS] Call kb_lookup(topic='stateless-mcp') and summarize the result.",
+  },
+  {
+    label: 'Record Ticket (Durable MCP)',
+    expected: 'ALLOW · PG partition · witnessed_peer + Kest-Receipt',
+    kind: 'prompt',
+    display: 'Call record_ticket via Postgres-backed durable MCP server (mcp-durable).',
+    prompt:
+      "[PROMPT:MCP_DURABLE] Call record_ticket(title='Review MCP receipt logs', severity='low') and report the result.",
   },
   {
     label: 'Web Search (Live MCP)',
@@ -751,6 +804,7 @@ let conversations: ConversationSummary[] = [];
 let allLedgersSnap: PostgresSnapshot | null = null;
 let ledgerScope: 'conv' | 'all' = 'conv';
 let expandedLedgerKeys = new Set<string>();
+let expandedMcpLogIdxs = new Set<number>();
 let lastVerifyReport: Record<string, unknown> | null = null;
 let lastExplainReport: Record<string, unknown> | null = null;
 let busy = false;
@@ -825,8 +879,8 @@ function renderManifestGuideContent(): void {
     [
       {
         term: 'schema_version',
-        values: '"2.0"',
-        meaning: 'Must equal "2.0". Older manifest schemas are rejected at startup.',
+        values: '"2.3" (or "2.0" legacy)',
+        meaning: 'Use "2.3" when declaring remote_aud or store_mode for cross-service MCP tools. Older manifest schemas are rejected at startup.',
       },
       {
         term: 'bundle_epoch',
@@ -917,6 +971,11 @@ function renderManifestGuideContent(): void {
         term: 'max_response_bytes',
         values: 'positive integer (optional)',
         meaning: 'Caps reply size for safe inspection; defaults to 1 MiB (oversize → RESPONSE_SIZE_EXCEEDED).',
+      },
+      {
+        term: 'remote_aud',
+        values: 'agent_id string (optional, v2.3)',
+        meaning: 'Marks a tool as hosted on a remote MCP server (e.g. "mcp-ro" or "mcp-durable"). Forces Kest-Lineage/PoP outbound calls and signed Kest-Receipt verification on return.',
       },
     ],
   );
@@ -1014,6 +1073,11 @@ function renderManifestGuideContent(): void {
         term: 'max_quarantined_returns_*',
         values: 'per_session / bytes',
         meaning: 'Caps total upward returns and bytes per session to bound covert-channel bandwidth.',
+      },
+      {
+        term: 'store_mode',
+        values: '"durable" | "stateless_verifier" (v2.3)',
+        meaning: '"durable" writes ledger rows + witnessed_peer to Postgres/SQLite (e.g. mcp-durable). "stateless_verifier" runs zero-DB Option A MCP verification (no egress, no mutation, max_depth=0, PoP TTL <= 30s; e.g. mcp-ro).',
       },
     ],
   );
@@ -1417,7 +1481,7 @@ function renderFollowUpStrip(): void {
   if (idx > 0 && idx < WALKTHROUGH_STEPS.length) {
     const resetBtn = el('button', 'inline-link-btn next-reset-link', 'Restart');
     resetBtn.type = 'button';
-    resetBtn.title = 'Start a fresh session from step 1/16';
+    resetBtn.title = `Start a fresh session from step 1/${WALKTHROUGH_STEPS.length}`;
     resetBtn.addEventListener('click', () => void createNewConversation());
     strip.appendChild(resetBtn);
   }
@@ -2092,6 +2156,8 @@ function isLiveTool(toolId: string): boolean {
 }
 
 function toolBackendLabel(toolId: string): string {
+  if (toolId === 'kb_lookup') return 'Kest v2.3 MCP · mcp-ro (stateless_verifier, zero DB)';
+  if (toolId === 'record_ticket') return 'Kest v2.3 MCP · mcp-durable (durable PG partition)';
   if (isLiveTool(toolId)) return 'Live MCP (open-websearch@2.2.0 · DuckDuckGo)';
   if (toolId === 'web_search') return 'Mocked stub (GoldenEnvironment · MCP disabled)';
   return 'Mocked in-memory (GoldenEnvironment)';
@@ -2100,6 +2166,12 @@ function toolBackendLabel(toolId: string): string {
 function getActionRuntimeBadge(entry: ActionEntry): { label: string; cls: string } | null {
   if (entry.kind === 'direct') return { label: 'kernel', cls: 'pill zone' };
   const tools = entry.tools.toLowerCase();
+  if (tools.includes('stateless_verifier')) {
+    return { label: 'stateless MCP', cls: 'pill zone' };
+  }
+  if (tools.includes('mcp-durable')) {
+    return { label: 'durable MCP', cls: 'pill ok' };
+  }
   if (tools.includes('web_search') && meta?.websearch_mcp_enabled) {
     return { label: 'live MCP', cls: 'pill ok' };
   }
@@ -2149,14 +2221,20 @@ function renderManifestTab(): void {
   );
   const metaRow = el('div', 'chip-row');
   metaRow.style.marginTop = '10px';
+  const kestMcpToolCount = meta.tools.filter((t) => Boolean(t.remote_aud)).length;
   const liveToolCount = meta.tools.filter((t) => isLiveTool(t.tool_id)).length;
-  const mockToolCount = meta.tools.length - liveToolCount;
+  const mockToolCount = meta.tools.length - liveToolCount - kestMcpToolCount;
   metaRow.appendChild(el('span', 'pill', `bundle_epoch=${bundleEpoch}`));
   metaRow.appendChild(el('span', 'pill', `rev_epoch=${revEpoch}`));
+  if (kestMcpToolCount > 0) {
+    metaRow.appendChild(el('span', 'pill zone', `${kestMcpToolCount} Kest MCP`));
+  }
   if (liveToolCount > 0) {
     metaRow.appendChild(el('span', 'pill ok', `${liveToolCount} live MCP`));
   }
-  metaRow.appendChild(el('span', 'pill warn', `${mockToolCount} mocked`));
+  if (mockToolCount > 0) {
+    metaRow.appendChild(el('span', 'pill warn', `${mockToolCount} mocked`));
+  }
   metaRow.appendChild(el('span', 'pill', `${Object.keys(meta.agents).length} agents`));
   metaRow.appendChild(el('span', 'pill', `${Object.keys(meta.coi_groups).length} coi`));
   metaRow.appendChild(el('span', 'pill', `${Object.keys(meta.quarantine_schemas).length} schema`));
@@ -2184,9 +2262,16 @@ function renderManifestTab(): void {
     card.setAttribute('aria-label', `${t.tool_id} tool definition — click to view JSON`);
 
     const isLive = isLiveTool(t.tool_id);
+    const isKestMcp = Boolean(t.remote_aud);
     const head = el('div', 'spec-card-head');
     head.appendChild(el('span', 'spec-card-id mono', t.tool_id));
-    head.appendChild(el('span', isLive ? 'pill ok' : 'pill warn', isLive ? 'live MCP' : 'mock'));
+    head.appendChild(
+      el(
+        'span',
+        isKestMcp ? (t.remote_aud === 'mcp-ro' ? 'pill zone' : 'pill ok') : isLive ? 'pill ok' : 'pill warn',
+        isKestMcp ? `MCP → ${t.remote_aud}` : isLive ? 'live MCP' : 'mock',
+      ),
+    );
     card.appendChild(head);
 
     card.appendChild(
@@ -2420,7 +2505,14 @@ function renderManifestTab(): void {
 
     const head = el('div', 'spec-card-head');
     head.appendChild(el('span', 'spec-card-id mono', aid));
-    head.appendChild(el('span', 'pill ok', `depth ${String(raw.max_depth ?? 0)}`));
+    const storeMode = String(raw.store_mode ?? 'durable');
+    head.appendChild(
+      el(
+        'span',
+        storeMode === 'stateless_verifier' ? 'pill zone' : 'pill ok',
+        storeMode === 'stateless_verifier' ? 'stateless · 0 DB' : `depth ${String(raw.max_depth ?? 0)}`,
+      ),
+    );
     card.appendChild(head);
 
     card.appendChild(
@@ -2434,6 +2526,9 @@ function renderManifestTab(): void {
     const foot = el('div', 'spec-card-foot');
     const tags = el('div', 'chip-row');
     tags.appendChild(el('span', 'pill', `${tools.length} ${tools.length === 1 ? 'tool' : 'tools'}`));
+    tags.appendChild(
+      el('span', storeMode === 'stateless_verifier' ? 'pill zone' : 'pill', storeMode),
+    );
     if (zones.length > 0) tags.appendChild(el('span', 'pill zone', `${zones.length} zones`));
     if (raw.require_quarantined_return) tags.appendChild(el('span', 'pill taint', 'quarantine req'));
     tags.appendChild(el('span', 'pill', String(raw.enforcement_mode ?? 'enforce')));
@@ -2903,7 +2998,7 @@ function renderGuideTab(): void {
   const heroHead = el('div', 'card-head');
   const heroTitle = el('div', 'spec-hero-title');
   heroTitle.appendChild(el('h3', '', 'Kest + Deep Agents'));
-  heroTitle.appendChild(el('span', 'pill ok', '5-step guide'));
+  heroTitle.appendChild(el('span', 'pill ok', '7-step guide'));
   heroHead.appendChild(heroTitle);
 
   const openManifestBtn = el('button', 'btn xs ghost', 'Manifest');
@@ -2927,7 +3022,13 @@ function renderGuideTab(): void {
   );
   const pills = el('div', 'chip-row');
   pills.style.marginTop = '10px';
-  for (const label of ['deepagents', 'kest-runtime', 'Postgres / SQLite', 'Ed25519 + Cedar']) {
+  for (const label of [
+    'deepagents',
+    'kest-runtime',
+    'MCP v2.3 (stateless + durable)',
+    'Postgres / SQLite',
+    'Ed25519 + Cedar',
+  ]) {
     pills.appendChild(el('span', 'pill', label));
   }
   hero.appendChild(pills);
@@ -3057,16 +3158,98 @@ async def _run_researcher_subagent(state: dict) -> dict:
     },
     {
       num: '05',
+      title: 'Wrap stateless & durable MCP servers (v2.3)',
+      summary:
+        'Give each remote MCP server its own Ed25519 workload key in manifest.json (mcp-ro: kid="wr", zero ledger key; mcp-durable: kid="wd", plus ledger_verifiers kid="ld"). Wrap both mcp>=2.0 MCPServer instances with wrap_fastmcp_server(): mcp-ro uses StatelessMcpVerifier (zero DB, PoP TTL <= 30s), while mcp-durable uses KestRuntime over an isolated Postgres partition.',
+      file: 'app.py + manifest.json',
+      lang: 'python',
+      code: `from mcp.server.mcpserver import MCPServer
+from kest_runtime import KestRuntime, PostgresCoalescedStore, StatelessMcpVerifier
+from kest_runtime.adapters.mcp_v2 import wrap_fastmcp_server
+from kest_runtime.identity.pop import LocalKeyPopVerifier
+
+# Caller caps PoP TTL at <= 30s so calls satisfy stateless_verifier (Option A)
+orch_pop = LocalKeyPopVerifier(bundle["workload_signer"], ttl_seconds=30)
+
+# Scenario 1: kb_lookup -> mcp-ro (store_mode="stateless_verifier", zero DB)
+mcp_ro_verifier = StatelessMcpVerifier.from_bundle(
+    bundle["trust_json"], bundle["manifest_jws"], bundle["policy_jws"],
+    "mcp-ro", bundle["mcp_ro_signer"], clock=clock,
+)
+mcp_ro_server = MCPServer("mcp-ro")
+
+@mcp_ro_server.tool(name="kb_lookup")
+async def _kb_lookup(topic: str = "stateless-mcp") -> str:
+    return json.dumps(env.kb_lookup(topic=topic))
+
+wrap_fastmcp_server(mcp_ro_server, mcp_ro_verifier)
+
+# Scenario 2: record_ticket -> mcp-durable (store_mode="durable", PG partition)
+dur_store = PostgresCoalescedStore.from_conninfo(
+    pg_runtime_dsn, schema=pg_schema, agent_id="mcp-durable", max_size=4
+)
+await dur_store.initialize()
+mcp_dur_rt = KestRuntime.from_bundle(
+    bundle["trust_json"], bundle["manifest_jws"], bundle["policy_jws"],
+    agent_id="mcp-durable", workload_signer=bundle["mcp_durable_signer"],
+    ledger_signer=bundle["ledger_signers"]["mcp-durable"],
+    coordinator=CoalescedCommitCoordinator(dur_store), clock=clock,
+)
+mcp_dur_server = MCPServer("mcp-durable")
+
+@mcp_dur_server.tool(name="record_ticket")
+async def _record_ticket(title: str = "MCP Ticket", severity: str = "low") -> str:
+    return json.dumps(env.record_ticket(title=title, severity=severity))
+
+wrap_fastmcp_server(mcp_dur_server, mcp_dur_rt)`,
+      links: [
+        { label: 'View manifest.json ↗', onClick: () => openSourceModal('manifest') },
+        { label: 'Open MCP Logs', onClick: () => activateTab('mcp-logs') },
+      ],
+    },
+    {
+      num: '06',
+      title: 'Call MCP tools via KestMcpClient & log safely',
+      summary:
+        'Route remote_aud tool calls through orch_rt.guard() + KestMcpClient(orch_rt, target_aud=...). Validate Mcp-Method/Mcp-Name against the JSON-RPC body with verify_mcp_http_request(), forward Kest-* tokens in _meta, and let Kest verify _meta["Kest-Receipt"] on return. Log only sanitized metadata (never raw payloads, JWS tokens, or pop_jti).',
+      file: 'app.py',
+      lang: 'python',
+      code: `from kest_runtime._mcp_wire import extract_mcp_receipt
+from kest_runtime.adapters.mcp_v2 import KestMcpClient, verify_mcp_http_request
+
+mcp_ro_client = KestMcpClient(orch_rt, target_aud="mcp-ro")
+
+async with orch_rt.guard(sess, "kb_lookup", {"topic": topic}) as permit:
+    async def _dispatch(name: str, clean_args: dict, headers: dict[str, str]):
+        body = json.dumps({
+            "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": {"name": name, "arguments": clean_args},
+        }).encode("utf-8")
+        verify_mcp_http_request(headers=headers, body_bytes=body)
+        meta = {k: v for k, v in headers.items() if k.startswith("Kest-")}
+        return await mcp_ro_server.call_tool(name, {**clean_args, "_meta": meta})
+
+    res = await mcp_ro_client.call_tool(
+        sess, _dispatch, name="kb_lookup",
+        arguments={"topic": topic}, transport="http", permit=permit,
+    )
+    receipt_jws = extract_mcp_receipt(res)
+    # Record ONLY verifier_mode, decision, byte length, witnessed_peer.entry_id,
+    # added_taints, header/meta key names — never raw JWS, pop_jti, or payload!`,
+      links: [{ label: 'Open MCP Logs', onClick: () => activateTab('mcp-logs') }],
+    },
+    {
+      num: '07',
       title: 'Assemble orchestrator, run turns & verify',
       summary:
-        'Pass guarded StructuredTool wrappers and CompiledSubAgent runnables into create_deep_agent. For LangGraph ToolNode workflows, use KestToolNode(orch_rt, tools=[...]). Audit every run cryptographically with kest verify and kest explain.',
+        'Pass all 7 guarded StructuredTool wrappers (including kb_lookup and record_ticket) and CompiledSubAgent runnables into create_deep_agent. For LangGraph ToolNode workflows, use KestToolNode(orch_rt, tools=[...]). Audit every run cryptographically with kest verify and kest explain.',
       file: 'CLI / app.py',
       lang: 'shell',
       code: `# Assemble: create_deep_agent(model=..., tools=orch_tools, subagents=subagents)
-# Run golden E2E test suite (6 scenarios + Docker Postgres 17):
+# Run golden 7-tool E2E test suite (10 denials + 2 MCP modes + Docker PG 17):
 proto run moon -- run postgres-workbench:test
 
-# Verify Merkle chain & JWS signatures across all partitions:
+# Verify Merkle chain, JWS signatures & cross-ledger witnessed_peer links:
 python -m kest_devtools.cli verify --pg-dsn-env KEST_E2E_PG_VERIFIER_DSN
 
 # Explain causal taint ancestry & denial codes for one session:
@@ -3178,7 +3361,15 @@ python -m kest_devtools.cli explain --pg-dsn-env KEST_E2E_PG_VERIFIER_DSN`,
     ],
     [
       'Disjoint ledger signers',
-      'Register separate ledger_verifiers keys per isolated agent partition in trust_bundle.json.',
+      'Register separate ledger_verifiers keys per isolated durable partition in trust_bundle.json (mcp-ro needs no ledger key).',
+    ],
+    [
+      'stateless_verifier PoP TTL',
+      'Configure LocalKeyPopVerifier(..., ttl_seconds=30) on the caller so Option A MCP servers accept PoP tokens.',
+    ],
+    [
+      'MCP server session_id prefix',
+      'Durable MCP partitions store rows under mcp:<len>:<caller_agent_id>:<session_id>; query both IDs when grouping "This Chat" views.',
     ],
   ];
   for (const [label, detail] of items) {
@@ -3188,6 +3379,144 @@ python -m kest_devtools.cli explain --pg-dsn-env KEST_E2E_PG_VERIFIER_DSN`,
     gotchas.appendChild(row);
   }
   host.appendChild(gotchas);
+}
+
+function renderMcpLogsTab(): void {
+  const host = byId('tab-mcp-logs');
+  host.replaceChildren();
+  const logs = currentConv?.mcp_logs ?? [];
+
+  const statelessCount = logs.filter((l) => l.verifier_mode === 'stateless_verifier').length;
+  const durableCount = logs.filter((l) => l.verifier_mode === 'durable').length;
+  const externalCount = logs.filter((l) => l.verifier_mode === 'external_caller_guarded').length;
+  const verifiedReceipts = logs.filter((l) => l.receipt_verified).length;
+
+  const summary = el('div', 'card card-cream');
+  const sHead = el('div', 'card-head');
+  sHead.appendChild(el('strong', '', 'MCP Wire & Receipt Logs'));
+  sHead.appendChild(el('span', 'pill ok', 'sanitized: no raw JWS / jti / payload'));
+  summary.appendChild(sHead);
+  const sBody = el('div', 'card-body');
+  const chipRow = el('div', 'chip-row');
+  chipRow.appendChild(el('span', 'pill', `${logs.length} calls`));
+  chipRow.appendChild(el('span', 'pill zone', `${statelessCount} stateless_verifier`));
+  chipRow.appendChild(el('span', 'pill ok', `${durableCount} durable`));
+  chipRow.appendChild(el('span', 'pill warn', `${externalCount} external`));
+  chipRow.appendChild(el('span', verifiedReceipts > 0 ? 'pill ok' : 'pill', `${verifiedReceipts} receipts verified`));
+  sBody.appendChild(chipRow);
+  sBody.appendChild(
+    el(
+      'div',
+      'intro-copy',
+      'Compares zero-DB mcp-ro (Option A stateless_verifier, PoP TTL <= 30s, witnessed_peer=null) against Postgres-backed mcp-durable (durable partition, cross-ledger witnessed_peer) and unwrapped external open-websearch.',
+    ),
+  );
+  summary.appendChild(sBody);
+  host.appendChild(summary);
+
+  if (logs.length === 0) {
+    host.appendChild(
+      el(
+        'div',
+        'empty-note',
+        'No MCP tool calls yet. Run "KB Lookup (Stateless MCP)", "Record Ticket (Durable MCP)", or "Web Search (Live MCP)" from + Actions.',
+      ),
+    );
+    return;
+  }
+
+  const table = el('table', 'ledger-table mcp-logs-table');
+  const thead = el('thead');
+  const hrow = el('tr');
+  for (const col of ['tool', 'target / mode', 'wire', 'decision', 'receipt / peer', 'ms']) {
+    hrow.appendChild(el('th', '', col));
+  }
+  thead.appendChild(hrow);
+  table.appendChild(thead);
+
+  const tbody = el('tbody');
+  logs.forEach((entry, idx) => {
+    const tr = el('tr', 'ledger-row');
+    tr.appendChild(el('td', 'col-nowrap', entry.tool_id));
+
+    const modeTd = el('td');
+    modeTd.appendChild(el('div', 'col-nowrap', entry.remote_aud));
+    const modeCls =
+      entry.verifier_mode === 'stateless_verifier'
+        ? 'pill zone'
+        : entry.verifier_mode === 'durable'
+          ? 'pill ok'
+          : 'pill warn';
+    const modeLabel =
+      entry.verifier_mode === 'external_caller_guarded' ? 'external' : entry.verifier_mode;
+    modeTd.appendChild(el('span', modeCls, modeLabel));
+    tr.appendChild(modeTd);
+
+    const wireTd = el('td', 'col-nowrap');
+    wireTd.appendChild(el('div', '', entry.transport));
+    if (entry.header_body_verified) {
+      wireTd.appendChild(el('span', 'ledger-rule-sub', 'hdr/body ok'));
+    } else if (entry.pop_ttl_seconds !== null) {
+      wireTd.appendChild(el('span', 'ledger-rule-sub', `ttl=${entry.pop_ttl_seconds}s`));
+    }
+    tr.appendChild(wireTd);
+
+    const decTd = el('td');
+    if (entry.denial_code) {
+      decTd.appendChild(el('span', 'pill deny', entry.denial_code));
+    } else {
+      decTd.appendChild(el('span', 'pill ok', entry.decision));
+    }
+    if (entry.added_taints.length > 0) {
+      for (const t of entry.added_taints) {
+        decTd.appendChild(el('span', 'pill taint', `+${t}`));
+      }
+    }
+    tr.appendChild(decTd);
+
+    const rcptTd = el('td', 'col-nowrap');
+    if (entry.receipt_verified) {
+      rcptTd.appendChild(
+        el('span', 'pill ok', `${entry.receipt_size_bytes ?? 0} B`),
+      );
+      rcptTd.appendChild(
+        el(
+          'div',
+          'ledger-rule-sub',
+          entry.witnessed_peer_entry_id
+            ? `peer:${entry.witnessed_peer_entry_id.slice(0, 10)}…`
+            : 'peer:null (0 DB)',
+        ),
+      );
+    } else if (entry.receipt_present) {
+      rcptTd.appendChild(el('span', 'pill warn', 'present'));
+    } else {
+      rcptTd.appendChild(el('span', 'ledger-rule-sub', entry.db_backend === 'external' ? 'none' : '—'));
+    }
+    tr.appendChild(rcptTd);
+
+    tr.appendChild(el('td', 'col-nowrap', `${entry.latency_ms.toFixed(1)}`));
+
+    tr.addEventListener('click', () => {
+      if (expandedMcpLogIdxs.has(idx)) expandedMcpLogIdxs.delete(idx);
+      else expandedMcpLogIdxs.add(idx);
+      renderMcpLogsTab();
+    });
+    tbody.appendChild(tr);
+
+    if (expandedMcpLogIdxs.has(idx)) {
+      const detailTr = el('tr', 'ledger-detail is-mcp-log');
+      const td = el('td');
+      td.colSpan = 6;
+      td.appendChild(el('pre', '', JSON.stringify(entry, null, 2)));
+      detailTr.appendChild(td);
+      tbody.appendChild(detailTr);
+    }
+  });
+  table.appendChild(tbody);
+  const wrap = el('div', 'table-scroll');
+  wrap.appendChild(table);
+  host.appendChild(wrap);
 }
 
 function renderAuditTab(): void {
@@ -3277,6 +3606,7 @@ async function refreshConversationsList(): Promise<void> {
 
 async function selectConversation(sessionId: string): Promise<void> {
   closePopovers();
+  expandedMcpLogIdxs.clear();
   currentConv = await apiJson<ConversationResponse>(
     `/api/conversations/${encodeURIComponent(sessionId)}`,
   );
@@ -3285,10 +3615,12 @@ async function selectConversation(sessionId: string): Promise<void> {
   renderChat();
   renderTaintsTab();
   renderLedgersTab();
+  renderMcpLogsTab();
 }
 
 async function createNewConversation(): Promise<void> {
   closePopovers();
+  expandedMcpLogIdxs.clear();
   setBusy(true);
   try {
     currentConv = await apiJson<ConversationResponse>('/api/conversations', { method: 'POST' });
@@ -3298,6 +3630,7 @@ async function createNewConversation(): Promise<void> {
     renderChat();
     renderTaintsTab();
     renderLedgersTab();
+    renderMcpLogsTab();
     renderAuditTab();
   } finally {
     setBusy(false);
@@ -3352,6 +3685,7 @@ async function sendPrompt(
     renderChat();
     renderTaintsTab();
     renderLedgersTab();
+    renderMcpLogsTab();
   }
 }
 
@@ -3396,6 +3730,7 @@ async function triggerDirectAction(slug: string, label?: string): Promise<void> 
     renderChat();
     renderTaintsTab();
     renderLedgersTab();
+    renderMcpLogsTab();
   }
 }
 

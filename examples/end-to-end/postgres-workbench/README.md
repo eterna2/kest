@@ -1,9 +1,10 @@
 # OpenRouter + PostgreSQL/RDS Golden E2E Example
 
-End-to-end **minimal 5-tool, single-session** golden test and interactive workbench exercising **Kest v2.2** (`manifest.json` schema `2.0`) over real PostgreSQL 17 with:
+End-to-end **7-tool, single-session** golden test and interactive workbench exercising **Kest v2.3** (`manifest.json` schema `2.3`) over real PostgreSQL 17 with:
 
-- **`deepagents.create_deep_agent` + `CompiledSubAgent`** (`orchestrator`, quarantined zero-egress `researcher`, and cross-partition `compliance-writer`)
-- **Minimal 5-tool design** (`save_note`, live MCP `web_search`, two-phase `crm_search`, `send_email`, `grant_iam_role`) covering all **10 enforced denial codes** in one continuous PostgreSQL session
+- **`deepagents.create_deep_agent` + `CompiledSubAgent`** (`orchestrator`, quarantined zero-egress `researcher`, cross-partition `compliance-writer`, plus `v2.3` MCP servers `mcp-ro` and `mcp-durable`)
+- **7-tool design** (`save_note`, live MCP `web_search`, `stateless_verifier` MCP `kb_lookup`, `durable` MCP `record_ticket`, two-phase `crm_search`, `send_email`, `grant_iam_role`) covering all **10 enforced denial codes** plus **both v2.3 MCP server modes** in one continuous PostgreSQL session
+- **Both Kest v2.3 MCP server modes** (`mcp-ro` Option A zero-DB `StatelessMcpVerifier` with PoP TTL `<= 30s` and signed `Kest-Receipt`; `mcp-durable` isolated PostgreSQL partition with cross-ledger `witnessed_peer`) and a **sanitized `MCP Logs` tab** in the workbench (never logging raw payloads, `Kest-Receipt` JWS, or `pop_jti`)
 - **Geo data-residency COI barriers** (`regions: ["US", "EU", "CN", "ROW"]`) with two-phase pre-call + post-response inspection (`acct_us_001` locks `regions=US`, `acct_eu_001` hits `CHINESE_WALL_CONFLICT`, unscoped query leaking `EU` triggers `POST_RESPONSE_ZONE_VIOLATION` + permanent `SESSION_LOCKED`)
 - **Strict upward quarantine schema** (`research_summary_v1` with `additionalProperties: false`, closed enums, and bounded integers)
 - **Signed `schema_version: "2.0"` break-glass human approvals** (`CONFUSED_DEPUTY_BLOCK`, `APPROVAL_SIGNER_UNTRUSTED` on `v1.0`, single-use allow via `policy2`, `APPROVAL_REPLAYED` via atomic `consumed_jtis`)
@@ -50,6 +51,8 @@ Every callable tool is declared once in [`policy/manifest.json`](policy/manifest
 | `crm_search` | Mock (`max_response_bytes: 8192`) | `sensitive` | `["sensitive_data"]` | `none` | `none` | `two_phase` | Geo-barrier lookup checking `/account_id` pre-call and `/records/*/account_id` post-response via `zone_map`. |
 | `send_email` | Mock | `public` | `[]` | `explicit_egress` | `none` | `none` | Allowed when root is clean (`policy1`); blocked pre-socket by `LETHAL_TRIFECTA_BLOCK` once untrusted + sensitive data coexist. |
 | `grant_iam_role` | Mock | `sensitive` | `[]` | `none` | `privileged_mutation` | `none` | Blocked by `CONFUSED_DEPUTY_BLOCK` when untrusted unless paired with a signed single-use `v2.0` approval receipt (`policy2`). |
+| `kb_lookup` | **Kest v2.3 MCP** (`mcp-ro`, `stateless_verifier`) | `public` | `["untrusted_input"]` | `none` | `none` | `none` | Zero-DB Option A MCP server verifying `Kest-Lineage`/`Kest-PoP` (`ttl <= 30s`) and returning signed `Kest-Receipt` (`witnessed_peer: null`). |
+| `record_ticket` | **Kest v2.3 MCP** (`mcp-durable`, `durable`) | `public` | `[]` | `none` | `none` | `none` | Durable MCP server in its own PostgreSQL partition recording `McpCall` rows, `witnessed_peer`, and signed `Kest-Receipt`. |
 
 ### 2. Agent Charters (`policy/manifest.json`)
 
@@ -57,9 +60,11 @@ Charters define hard upper bounds enforced by `kest:invariant:MANIFEST_CEILING_E
 
 | Agent | Runtime Type | `allowed_tools` | `allowed_zones` | `allowed_egress_classes` | `allowed_mutation_classes` | `max_depth` | Quarantine |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| `orchestrator` | Root `create_deep_agent` (`postgres` partition) | All 5 tools | `US`, `EU`, `CN`, `ROW` | `none`, `explicit_egress` | `none`, `privileged_mutation` | `1` | `require_quarantined_return: true`, accepts `research_summary_v1` (max `8` returns / `4096 B`) |
+| `orchestrator` | Root `create_deep_agent` (`postgres` partition) | All 7 tools | `US`, `EU`, `CN`, `ROW` | `none`, `explicit_egress` | `none`, `privileged_mutation` | `1` | `require_quarantined_return: true`, accepts `research_summary_v1` (max `8` returns / `4096 B`) |
 | `researcher` | In-process `CompiledSubAgent` | `web_search` | `[]` | `none` | `none` | `0` | Emits `research_summary_v1` |
 | `compliance-writer` | Separate `postgres` partition (`witnessed_peer`) | `save_note` | `[]` | `none` | `none` | `0` | None (`[]`) |
+| `mcp-ro` | Zero-DB `StatelessMcpVerifier` (`store_mode: "stateless_verifier"`) | `kb_lookup` | `[]` | `none` | `none` | `0` | None (`[]`) |
+| `mcp-durable` | Separate `postgres` partition (`store_mode: "durable"`) | `record_ticket` | `[]` | `none` | `none` | `0` | None (`[]`) |
 
 ### 3. COI Geo Barriers, `zone_mode`, and Quarantine Schema
 
@@ -119,9 +124,10 @@ All 16 turns execute continuously inside one isolated PostgreSQL `session_id` (v
 
 Interactive Astro + FastAPI workbench displaying chat alongside live PostgreSQL state and audit records. Each conversation opens a fresh isolated `session_id`.
 
-- **Grouped Inspector Tabs:** **`State` · `Ledger` · `Audit`  |  `Manifest` · `Policies`  |  `Guide`**
+- **Grouped Inspector Tabs:** **`State` · `Ledger` · `MCP Logs` · `Audit`  |  `Manifest` · `Policies`  |  `Guide`**
   - **`State`:** safety checks (`canary_in_ledger`, `api_key_in_ledger`), `session_state` locks/taints, `consumed_jtis`, and `epoch_watermarks`.
-  - **`Ledger`:** **`This Chat`** + **`Diff only`** (isolates exact rows added on the latest turn) or **`All Partitions`** (dims prior sessions, tags `current`, maps `policy0`–`policy4` to readable Cedar `@id` names, expands signed JWS claims on click).
+  - **`Ledger`:** **`This Chat`** + **`Diff only`** (isolates exact rows added on the latest turn) or **`All Partitions`** (dims prior sessions, tags `current`, maps `policy0`–`policy4` to readable Cedar `@id` names, expands signed JWS claims on click; includes `mcp-durable` rows linked to the conversation).
+  - **`MCP Logs`:** sanitized per-call wire and receipt telemetry comparing `stateless_verifier` (`mcp-ro`, zero DB, `witnessed_peer: null`), `durable` (`mcp-durable`, isolated PG partition, cross-ledger `witnessed_peer`), and external `open-websearch` (`stdio`) without logging raw payloads, `Kest-Receipt` JWS, or `pop_jti`.
   - **`Audit`:** live `kest verify` (`MERKLE VERIFIED`) and `kest explain` causal taint trace.
   - **`Manifest`:** card views for tools (`live MCP` vs `mock`), agent charters, `COI Groups`, and `Quarantine Schemas`, plus standalone **Full Guide ↗** (`#manifest-guide-modal`) and clean syntax-highlighted **View JSON ↗** (`#source-modal`).
   - **`Policies`:** all 5 signed Cedar rules + all 12 inbuilt kernel invariants with seam-docked hover details.
