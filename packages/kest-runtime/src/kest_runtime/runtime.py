@@ -314,6 +314,7 @@ class KestRuntime:
             ):
                 # Post-dispatch exception on remote tool commits RECEIPT_MISSING immediately
                 # before re-raising the original error (fail-closed).
+                # nosemgrep: kest-no-fail-open-denied-error
                 try:
                     await self.coordinator.commit_tool_response(
                         bundle,
@@ -329,7 +330,7 @@ class KestRuntime:
                         pre_scoped_zone=pre_scoped_zone,
                         receipt_jws=None,
                     )
-                except KestDeniedError:  # nosemgrep: kest-no-fail-open-denied-error
+                except KestDeniedError:
                     pass
             raise
         finally:

@@ -184,12 +184,13 @@ def test_manifest_schema_v23_option_a_and_version_gating() -> None:
     validator.validate(v23_ok)
 
     # 3. Option A rejects egress != "none", mutation != "none", max_depth > 0, ephemeral true
-    for mutate_fn in (
-        lambda a: a.update({"allowed_egress_classes": ["implicit_egress"]}),
-        lambda a: a.update({"allowed_mutation_classes": ["privileged_mutation"]}),
-        lambda a: a.update({"max_depth": 1}),
-        lambda a: a.update({"allow_ephemeral_children": True}),
-    ):
+    bad_overrides: tuple[tuple[str, object], ...] = (
+        ("allowed_egress_classes", ["implicit_egress"]),
+        ("allowed_mutation_classes", ["privileged_mutation"]),
+        ("max_depth", 1),
+        ("allow_ephemeral_children", True),
+    )
+    for field, value in bad_overrides:
         bad = copy.deepcopy(v23_ok)
-        mutate_fn(bad["agents"]["ro-mcp"])
+        bad["agents"]["ro-mcp"][field] = value
         assert list(validator.iter_errors(bad))
