@@ -37,6 +37,9 @@ class Turn:
     explain_vo: str
     state_peek: bool = False
     state_label: str = ""
+    mcp_logs_peek: bool = False
+    expand_mcp_tool: str = ""
+    mcp_label: str = ""
     direct_label: str = ""
     approval_version: str = ""
 
@@ -62,6 +65,9 @@ def load_prompt_config(path: Path) -> tuple[str, str, str, str, list[Turn]]:
             explain_vo=str(item.get("explain_vo", "")),
             state_peek=bool(item.get("state_peek", False)),
             state_label=str(item.get("state_label", "")),
+            mcp_logs_peek=bool(item.get("mcp_logs_peek", False)),
+            expand_mcp_tool=str(item.get("expand_mcp_tool", "")),
+            mcp_label=str(item.get("mcp_label", "")),
             direct_label=str(item.get("direct_label", "")),
             approval_version=str(item.get("approval_version", "")),
         )
@@ -76,15 +82,18 @@ VFX_BOOTSTRAP_JS = r"""
 
   const style = document.createElement('style');
   style.textContent = `
-    .pane-right { flex: 0 0 53% !important; min-width: 0 !important; }
-    .workspace.sidebar-collapsed .pane-chat { flex: 1 1 47% !important; min-width: 0 !important; }
-    .tab-btn { font-size: 12.5px !important; padding: 0 9px !important; }
-    .tab-divider { margin: 0 4px !important; }
+    .pane-right { flex: 0 0 55% !important; min-width: 0 !important; }
+    .workspace.sidebar-collapsed .pane-chat { flex: 1 1 45% !important; min-width: 0 !important; }
+    .tab-btn { font-size: 12px !important; padding: 0 8px !important; }
+    .tab-divider { margin: 0 3px !important; }
     #chat-log .msg-prose { font-size: 13.5px !important; line-height: 1.46 !important; }
     .deny-banner { font-size: 12px !important; }
     .composer-card textarea { font-size: 13.5px !important; min-height: 52px !important; }
-    .ledger-table { font-size: 11.8px !important; table-layout: auto !important; }
-    .ledger-table th, .ledger-table td { padding: 6px 6px !important; }
+    .ledger-table { font-size: 11.4px !important; table-layout: auto !important; }
+    .ledger-table th, .ledger-table td { padding: 6px 5px !important; }
+    .mcp-logs-table { font-size: 10.6px !important; }
+    .mcp-logs-table th, .mcp-logs-table td { padding: 5px 4px !important; }
+    .ledger-detail.is-mcp-log pre { max-height: 410px !important; font-size: 10.4px !important; }
     body.kvfx-hide-sess-col .ledger-table th:nth-child(3),
     body.kvfx-hide-sess-col .ledger-table td:nth-child(3) { display: none !important; }
     #ledger-container { padding-bottom: 24vh !important; }
@@ -422,8 +431,8 @@ async def synth_all(
             p, d = await synth_clip(cid, t.explain_vo, audio_dir, voice, fallback_voice, rate, refresh_tts)
             out[cid] = (p, d, t.explain_vo)
     if outro_vo:
-        p, d = await synth_clip("d17_outro", outro_vo, audio_dir, voice, fallback_voice, rate, refresh_tts)
-        out["d17_outro"] = (p, d, outro_vo)
+        p, d = await synth_clip("d19_outro", outro_vo, audio_dir, voice, fallback_voice, rate, refresh_tts)
+        out["d19_outro"] = (p, d, outro_vo)
     return out
 
 
@@ -771,18 +780,35 @@ def record_demo(
                 dim=False,
                 pad=4,
             )
-            wait_until(page, t0, s_expl + min(3.2, expl_dur * 0.34))
-            vfx_focus(
-                ["#ledger-container"],
-                tag="LEDGER DIFF",
-                label=f"{t.expected_badge} · New Rows Committed to Postgres",
-                tone="teal" if t.tone == "allow" else "crimson",
-                badgePos="below",
-                dim=False,
-                pad=4,
-            )
-            if t.state_peek:
-                wait_until(page, t0, s_expl + expl_dur * 0.60)
+            if t.mcp_logs_peek and t.state_peek:
+                wait_until(page, t0, s_expl + expl_dur * 0.24)
+                vfx_focus(
+                    ["#ledger-container"],
+                    tag="LEDGER DIFF",
+                    label=f"{t.expected_badge} · Caller Partition Only",
+                    tone="teal" if t.tone == "allow" else "crimson",
+                    badgePos="below",
+                    dim=False,
+                    pad=4,
+                )
+                wait_until(page, t0, s_expl + expl_dur * 0.45)
+                page.click(".tab-btn[data-tab='mcp-logs']")
+                page.wait_for_timeout(180)
+                if t.expand_mcp_tool:
+                    row = page.locator("#tab-mcp-logs .ledger-row", has_text=t.expand_mcp_tool).last
+                    if row.count() > 0:
+                        row.click()
+                        page.wait_for_timeout(180)
+                vfx_focus(
+                    ["#tab-mcp-logs"],
+                    tag="MCP LOGS",
+                    label=t.mcp_label or "Sanitized Receipt Metadata",
+                    tone="teal",
+                    badgePos="below",
+                    dim=False,
+                    pad=3,
+                )
+                wait_until(page, t0, s_expl + expl_dur * 0.78)
                 page.click(".tab-btn[data-tab='taints']")
                 page.wait_for_timeout(200)
                 vfx_focus(
@@ -794,15 +820,70 @@ def record_demo(
                     dim=False,
                     pad=3,
                 )
+            elif t.mcp_logs_peek:
+                wait_until(page, t0, s_expl + expl_dur * 0.26)
+                vfx_focus(
+                    ["#ledger-container"],
+                    tag="LEDGER DIFF",
+                    label=f"{t.expected_badge} · New Rows Committed",
+                    tone="teal" if t.tone == "allow" else "crimson",
+                    badgePos="below",
+                    dim=False,
+                    pad=4,
+                )
+                wait_until(page, t0, s_expl + expl_dur * 0.50)
+                page.click(".tab-btn[data-tab='mcp-logs']")
+                page.wait_for_timeout(180)
+                if t.expand_mcp_tool:
+                    row = page.locator("#tab-mcp-logs .ledger-row", has_text=t.expand_mcp_tool).last
+                    if row.count() > 0:
+                        row.click()
+                        page.wait_for_timeout(180)
+                        det = page.locator("#tab-mcp-logs .ledger-detail pre").last
+                        if det.count() > 0:
+                            det.scroll_into_view_if_needed()
+                vfx_focus(
+                    ["#tab-mcp-logs"],
+                    tag="MCP LOGS",
+                    label=t.mcp_label or "Sanitized Receipt Metadata",
+                    tone="teal",
+                    badgePos="below",
+                    dim=False,
+                    pad=3,
+                )
+            else:
+                wait_until(page, t0, s_expl + min(3.2, expl_dur * 0.34))
+                vfx_focus(
+                    ["#ledger-container"],
+                    tag="LEDGER DIFF",
+                    label=f"{t.expected_badge} · New Rows Committed to Postgres",
+                    tone="teal" if t.tone == "allow" else "crimson",
+                    badgePos="below",
+                    dim=False,
+                    pad=4,
+                )
+                if t.state_peek:
+                    wait_until(page, t0, s_expl + expl_dur * 0.60)
+                    page.click(".tab-btn[data-tab='taints']")
+                    page.wait_for_timeout(200)
+                    vfx_focus(
+                        ["#tab-taints"],
+                        tag="STATE",
+                        label=t.state_label,
+                        tone="teal" if t.tone == "allow" else "crimson",
+                        badgePos="below",
+                        dim=False,
+                        pad=3,
+                    )
             finish_clip(f"{t.id}_explain", s_expl, pad=0.55)
             vfx_clear()
 
-        # D16: Audit proof + All Partitions + signed JWS claims
-        t16 = turns[-1]
-        set_ch("Part 2 · Live Demo", "Turn 16/16 · Merkle Audit & Full Signed Ledger")
-        s_exp = play_clip("d16_audit_ledger_expect")
-        chapters.append({"id": t16.id, "start": round(s_exp, 2), "title": t16.title})
-        show_slate(t16)
+        # D18: Audit proof + All Partitions + signed JWS claims
+        t18 = turns[-1]
+        set_ch("Part 2 · Live Demo", "Turn 18/18 · Merkle Audit & Full Signed Ledger")
+        s_exp = play_clip(f"{t18.id}_expect")
+        chapters.append({"id": t18.id, "start": round(s_exp, 2), "title": t18.title})
+        show_slate(t18)
         wait_until(page, t0, s_exp + 4.4)
         hide_slate()
         vfx_focus(
@@ -814,7 +895,7 @@ def record_demo(
             badgeAlign="right",
             pad=5,
         )
-        finish_clip("d16_audit_ledger_expect", s_exp, pad=0.35)
+        finish_clip(f"{t18.id}_expect", s_exp, pad=0.35)
         vfx_clear()
         page.click("#verify-all-btn")
         page.wait_for_function("() => (document.body.textContent || '').includes('MERKLE VERIFIED')", timeout=25000)
@@ -826,9 +907,9 @@ def record_demo(
             exp_btn.first.click()
             page.wait_for_timeout(450)
 
-        s_expl = play_clip("d16_audit_ledger_explain")
-        vfx_focus(["#tab-audit"], tag="MERKLE VERIFIED", label="Zero Failures · Zero Canary Leakage", tone="teal", badgePos="below", dim=False, pad=3)
-        wait_until(page, t0, s_expl + 5.8)
+        s_expl = play_clip(f"{t18.id}_explain")
+        vfx_focus(["#tab-audit"], tag="MERKLE VERIFIED", label="Zero Failures · compliance-writer + mcp-durable Witnessed", tone="teal", badgePos="below", dim=False, pad=3)
+        wait_until(page, t0, s_expl + 7.2)
         page.click(".tab-btn[data-tab='ledgers']")
         chk = page.locator("#diff-only-toggle")
         if chk.is_checked():
@@ -836,8 +917,8 @@ def record_demo(
         page.evaluate("() => document.body.classList.remove('kvfx-hide-sess-col')")
         page.click("#scope-all-btn")
         page.wait_for_selector(".ledger-table tbody tr")
-        vfx_focus(["#scope-all-btn", "#ledger-container"], tag="ALL PARTITIONS", label="Current Rows Highlighted · Readable Cedar Rules", tone="teal", badgePos="below", dim=False, pad=3)
-        wait_until(page, t0, s_expl + 10.6)
+        vfx_focus(["#scope-all-btn", "#ledger-container"], tag="ALL PARTITIONS", label="Current Rows Highlighted · mcp-ro Absent", tone="teal", badgePos="below", dim=False, pad=3)
+        wait_until(page, t0, s_expl + 12.2)
         deny_row = page.locator(".ledger-row", has_text="POST_RESPONSE_ZONE_VIOLATION").last
         if deny_row.count() > 0:
             deny_row.scroll_into_view_if_needed()
@@ -845,19 +926,24 @@ def record_demo(
             page.wait_for_timeout(280)
             page.locator("#ledger-container pre").first.scroll_into_view_if_needed()
         vfx_focus(["#ledger-container pre"], tag="SIGNED JWS", label="Cryptographic Claims for POST_RESPONSE_ZONE_VIOLATION", tone="crimson", badgePos="above", dim=False, pad=3)
-        finish_clip("d16_audit_ledger_explain", s_expl, pad=0.6)
+        finish_clip(f"{t18.id}_explain", s_expl, pad=0.6)
 
-        if "d17_outro" in audio_map:
+        if "d19_outro" in audio_map:
             vfx_clear()
-            set_ch("Part 2 · Live Demo", "5-Step Deep Agents Integration Guide")
+            set_ch("Part 2 · Live Demo", "7-Step Deep Agents + MCP Integration Guide")
             page.click(".tab-btn[data-tab='guide']")
             page.wait_for_selector("#tab-guide .guide-step")
-            s_out = play_clip("d17_outro")
-            chapters.append({"id": "d17_outro", "start": round(s_out, 2), "title": "Deep Agents Integration Guide"})
-            vfx_focus([".tab-btn[data-tab='guide']"], tag="GUIDE TAB", label="5-Step Quickstart + Always-On Invariants", tone="teal", badgePos="below", badgeAlign="right", pad=4)
-            wait_until(page, t0, s_out + 6.0)
+            s_out = play_clip("d19_outro")
+            chapters.append({"id": "d19_outro", "start": round(s_out, 2), "title": "Deep Agents & MCP Integration Guide"})
+            vfx_focus([".tab-btn[data-tab='guide']"], tag="GUIDE TAB", label="7-Step Quickstart · Steps 05–06 Cover MCP v2.3", tone="teal", badgePos="below", badgeAlign="right", pad=4)
+            wait_until(page, t0, s_out + 4.8)
+            step5 = page.locator("#tab-guide .guide-step", has_text="Wrap stateless & durable MCP servers")
+            if step5.count() > 0:
+                step5.first.scroll_into_view_if_needed()
+            vfx_focus(["#tab-guide"], tag="STEPS 05–06", label="StatelessMcpVerifier + KestRuntime + KestMcpClient", tone="teal", badgePos="below", dim=False, pad=3)
+            wait_until(page, t0, s_out + 11.0)
             vfx_clear()
-            finish_clip("d17_outro", s_out, pad=1.3)
+            finish_clip("d19_outro", s_out, pad=1.3)
 
         raw_video_path = Path(page.video.path()) if page.video else None
         ctx.close()
@@ -946,12 +1032,14 @@ def extract_checks(out_mp4: Path, checks_dir: Path, chapters: list[dict[str, Any
     ch = {c["id"]: c["start"] for c in chapters}
     dur = ffprobe_duration(out_mp4)
     picks = [
-        ("01_slate_baseline", ch["d01_baseline"] + 2.0),
-        ("02_typed_web_search", ch["d05_web_search"] + 12.0),
-        ("03_ledger_diff_forbid", ch["d11_forbid_web"] + 21.0),
-        ("04_slate_twophase", ch["d14_crm_all_leak"] + 2.0),
-        ("05b_locked_state", ch["d14_crm_all_leak"] + 28.5),
-        ("06_audit_jws", ch["d16_audit_ledger"] + 29.0),
+        ("01_slate_mcp_stateless", ch["d05_mcp_stateless"] + 2.0),
+        ("02_mcp_logs_stateless", ch["d05_mcp_stateless"] + 28.0),
+        ("03_mcp_logs_durable", ch["d06_mcp_durable"] + 31.0),
+        ("04_mcp_logs_all3", ch["d07_web_search"] + 24.0),
+        ("05_ledger_diff_forbid", ch["d13_forbid_web"] + 21.0),
+        ("06_locked_state", ch["d16_crm_all_leak"] + 28.5),
+        ("07_audit_jws", ch["d18_audit_ledger"] + 30.0),
+        ("08_guide_mcp_outro", ch["d19_outro"] + 8.0),
     ]
     ffmpeg = _require_bin("ffmpeg")
     for name, ts in picks:
@@ -963,7 +1051,7 @@ def extract_checks(out_mp4: Path, checks_dir: Path, chapters: list[dict[str, Any
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Build Part 2 (Interactive 16-Turn Demo v2) Kest v2.2 video (1280x720 16:9).")
+    p = argparse.ArgumentParser(description="Build Part 2 (Interactive 18-Turn Demo incl. MCP v2.3) video (1280x720 16:9).")
     p.add_argument("--prompts", type=Path, default=DEFAULT_PROMPTS)
     p.add_argument("--url", default=DEFAULT_URL)
     p.add_argument("--out-dir", type=Path, default=DEFAULT_OUT_DIR)
@@ -977,11 +1065,11 @@ def main() -> None:
     args = parse_args()
     out_dir: Path = args.out_dir.resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
-    out_mp4 = out_dir / "kest_v2_part2_demo_v2.mp4"
-    out_srt = out_dir / "kest_v2_part2_demo_v2.srt"
-    audio_dir = out_dir / "cache" / "audio_part2"
-    raw_dir = out_dir / "cache" / "raw_part2"
-    checks_dir = out_dir / "checks"
+    out_mp4 = out_dir / "kest_v2_3_part2_demo.mp4"
+    out_srt = out_dir / "kest_v2_3_part2_demo.srt"
+    audio_dir = out_dir / "cache" / "audio_part2_v23"
+    raw_dir = out_dir / "cache" / "raw_part2_v23"
+    checks_dir = out_dir / "checks_v23"
 
     voice, fallback, rate, outro_vo, turns = load_prompt_config(args.prompts.resolve())
     wait_server(args.url)
@@ -990,7 +1078,7 @@ def main() -> None:
     total_narr = sum(d for _p, d, _t in audio_map.values())
     print(f"    {len(audio_map)} clips, {total_narr:.2f}s ({total_narr / 60:.2f} min)")
 
-    print("2/3 Recording 16-turn interactive demo with scenario slates & diff-only ledger...")
+    print(f"2/3 Recording {len(turns) - 1}-turn interactive demo with scenario slates, MCP Logs & diff-only ledger...")
     raw_webm, timings, chapters = record_demo(args.url, turns, audio_map, raw_dir, args.chrome)
 
     print(f"3/3 Muxing {out_mp4.name}...")

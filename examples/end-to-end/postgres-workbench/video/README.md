@@ -3,7 +3,7 @@
 Reproducible scripts, narration prompts, and storyboard for generating the two landscape (`1280×720` `16:9`, mobile-friendly) narrated Kest v2.2 videos:
 
 - **Part 1 — Guide** (`kest_v2_part1_guide.mp4`, `~4m30s`): workbench overview, 4-layer fail-closed Policies & 12 inbuilt invariants, Full Manifest Reference Guide (`01`–`06` + `zone_mode`), raw `manifest.json` / `policy.cedar`, agent charters, `coi:regions`, `research_summary_v1`, and all 5 tools with field-level JSON highlights.
-- **Part 2 — Interactive Multi-Turn Demo v2** (`kest_v2_part2_demo_v2.mp4`, `~8m14s`): 4-beat cadence across all 16 single-session turns (`Scenario Slate → Typed English / Real Popovers → Response → Diff-Only Ledger + State Peeks`), `MERKLE VERIFIED` audit, expanded signed JWS claims, and the 5-step Deep Agents Guide outro.
+- **Part 2 — Interactive 18-Turn Demo (v2.3 incl. MCP)** (`kest_v2_3_part2_demo.mp4`, `~10m24s`): 4-beat cadence across all 18 single-session turns (`Scenario Slate → Typed English / Real Popovers → Response → Diff-Only Ledger / MCP Logs + State Peeks`), introducing `stateless_verifier` (`mcp-ro`), `durable` (`mcp-durable`), `MCP Logs`, `MERKLE VERIFIED` audit, expanded signed JWS claims, and the 7-step Deep Agents + MCP Guide outro.
 
 Generated artifacts (`.mp4`, `.srt`, `.mp3`, `.webm`, `.png`) are written to `out/` and excluded by [`.gitignore`](.gitignore).
 
