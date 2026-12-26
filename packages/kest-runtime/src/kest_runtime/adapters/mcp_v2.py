@@ -300,14 +300,14 @@ class KestMcpClient:
             raw_res = await invoke(name, clean_args, **call_kwargs)
         except KestDeniedError:
             raise
-        except Exception:
+        except Exception as orig_exc:
             if permit is not None and not permit.response_outcome_committed:
-                # nosemgrep: kest-no-fail-open-denied-error
                 try:
                     await permit.inspect_response(b"", receipt_jws=None)
-                except KestDeniedError:
-                    # RECEIPT_MISSING denial is committed; re-raise original dispatch error (fail-closed).
-                    pass
+                except KestDeniedError as denial_exc:
+                    # RECEIPT_MISSING denial is committed; re-raise original dispatch error
+                    # with the denial chained as __cause__ (fail-closed, no swallowed error).
+                    raise orig_exc from denial_exc
             raise
 
         if permit is not None:
