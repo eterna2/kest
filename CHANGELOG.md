@@ -6,6 +6,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Added
+
+- **Cross-Service MCP `McpCall` Wire Protocol & Receipts (`v2.3` Spec 2)**: Added `McpCall` evaluation and signed outbound `_meta["Kest-Receipt"]` attestations (`finalize_mcp_receipt`, `compute_mcp_response_sha256`, `evaluate_mcp_server_response`, `inspect_mcp_two_phase_response`) across `crates/kest-kernel` and `crates/kest-py`, plus `schemas/manifest.v2.schema.json` support for `schema_version: "2.3"`, charter `store_mode` (`"durable"` | `"stateless_verifier"`), and tool `remote_aud`. Added golden vector `11_cross_service_mcp_receipts.json` and 3 new `DenialCode` variants (`RECEIPT_MISSING`, `RECEIPT_VERIFICATION_FAILED`, `STATELESS_STORE_REQUIRED`; `33` total).
+- **Zero-DB `StatelessMcpVerifier` (Option A)**: Exported `StatelessMcpVerifier` from `kest` and `kest-runtime` for internal read-only MCP wrappers with zero database and no ledger signer key. Enforces Option A charter invariants (`mutation_class: "none"`, `egress_class: "none"`, `max_depth: 0`, `allow_ephemeral_children: false`, no `approval_jws`, no `remote_aud` chaining), caller PoP TTL `<= 30s`, pure-Rust lineage/PoP/policy/two-phase response verification, and signed `_meta["Kest-Receipt"]` responses (`witnessed_peer: null`) folded by the calling agent's durable store.
+- **Durable MCP Partitions, Runtime Call Helpers & Cross-Service BDD**: Added `guard_mcp_call(...)` and `_mcp_wire.py` with isolated caller session IDs (`mcp:<len>:<issuer_id>:<session_id>`), `Kest-Approval` forwarding, `KestMcpClient.call_tool(..., permit=permit)` receipt verification, `WitnessedPeer` anchoring across SQLite/PostgreSQL/Memory stores, `kest-devtools` `policy_check` and `explain` replay updates, and `10` new Outside-In BDD scenarios in `tests/bdd/test_uj_mcp_v23.py` (`48` total BDD tests).
+- **`postgres-workbench` `v2.3` Demo, Video Pipeline & Engineering Blog**: Expanded `examples/end-to-end/postgres-workbench/` to `7` tools and `5` agents demonstrating both MCP modes (`mcp-ro` zero-DB + `mcp-durable` PostgreSQL partition) with a sanitized `MCP Logs` UI tab, added the Part 2 `18`-turn video pipeline (`kest_v2_3_part2_demo.mp4`, published at `https://youtu.be/0yrtUyJjWqM`), and published the `v2.3` engineering blog post (`kest-v2-3-stateless-and-durable-mcp`).
+
+### Changed
+
+- **Docs, Architecture & Home Page Sync for `v2.3`**: Updated `website/src/content/docs/guides/mcp-v2.md` (with `StatelessMcpVerifier`, `v2.3` snippet, and metadata-only log hygiene), `website/src/content/docs/architecture/overview.mdx`, `website/src/components/KestHowItWorks.astro` (SQLite WAL / PostgreSQL `14+` / stateless MCP), `examples/README.md`, `examples/snippets/mcp-server/main.py`, the `kest-app-integrate` `mcp-v2` skill reference, and `website/src/pages/index.astro` (`33` denial codes, `48` BDD specs, `14` runnable examples, and the 3 deployment-mode cards).
+
 ## [2.2.1] - 2026-12-23
 
 ### Fixed
