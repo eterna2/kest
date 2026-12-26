@@ -306,15 +306,14 @@ class KestRuntime:
             with active_permit_scope(ctx.permit):
                 yield ctx.permit
             body_succeeded = True
-        except Exception:
+        except Exception as orig_exc:
             if (
                 ctx.permit.remote_aud is not None
                 and ctx.permit.bound_pop_jti is not None
                 and not ctx.permit.response_outcome_committed
             ):
                 # Post-dispatch exception on remote tool commits RECEIPT_MISSING immediately
-                # before re-raising the original error (fail-closed).
-                # nosemgrep: kest-no-fail-open-denied-error
+                # before re-raising the original error with the denial chained as __cause__.
                 try:
                     await self.coordinator.commit_tool_response(
                         bundle,
@@ -330,8 +329,8 @@ class KestRuntime:
                         pre_scoped_zone=pre_scoped_zone,
                         receipt_jws=None,
                     )
-                except KestDeniedError:
-                    pass
+                except KestDeniedError as denial_exc:
+                    raise orig_exc from denial_exc
             raise
         finally:
             ctx.permit.retire()
