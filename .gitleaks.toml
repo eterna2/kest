@@ -4,13 +4,18 @@ title = "Kest v2 Gitleaks Configuration"
 useDefault = true
 
 [allowlist]
-description = "Ignore lockfiles, synthetic CANARY_* test values, and psycopg prepare_threshold=None docs"
+description = "Ignore lockfiles, synthetic test/doc values, and psycopg prepare_threshold=None docs"
 regexes = [
   '''CANARY_[A-Z0-9_]+''',
   '''prepare_threshold=None''',
+  '''replace-with-local-dev-password''',
+  '''ASIAEXAMPLEIMDSKEY''',
+  '''EGM_SYNTHETIC_SECRET''',
+  '''kest-(?:agent|gateway)-secret''',
 ]
 paths = [
-  '''^uv\.lock$''',
-  '''^Cargo\.lock$''',
-  '''^website/bun\.lock$''',
+  '''(^|/)uv\.lock$''',
+  '''(^|/)Cargo\.lock$''',
+  '''(^|/)(.*bun\.lock|package-lock\.json)$''',
 ]
+

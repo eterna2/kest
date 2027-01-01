@@ -218,7 +218,7 @@ Checked directly against `aws/aws-emulator` (`main`):
 Accordingly, this setup uses **real PostgreSQL 17 in Docker** (`postgres:17-alpine`) as the RDS-compatible data plane (auto-started and cleaned up via `docker run --rm` with a random per-run password passed via env var, or via `KEST_E2E_PG_ADMIN_DSN` / `docker compose up -d postgres`), and includes the official AWS Emulator Dockerfile ([`aws-emulator/Dockerfile`](aws-emulator/Dockerfile)) in [`docker-compose.yml`](docker-compose.yml) under `--profile aws-emulator` for optional RDS control-plane API emulation:
 
 ```powershell
-$env:KEST_E2E_PG_PASSWORD = "replace-with-local-dev-password"
+$env:KEST_E2E_PG_PASSWORD = "<your-local-dev-password>"
 $env:PGUSER = "kest_admin"
 $env:PGPASSWORD = $env:KEST_E2E_PG_PASSWORD
 docker compose -f examples/end-to-end/postgres-workbench/docker-compose.yml up -d postgres
